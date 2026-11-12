@@ -425,6 +425,7 @@ TEST_CASE("remote codec preserves scheduled send instants", "[app][remote-codec]
                 .accountId = "account-1",
                 .revision = 1,
                 .draftEmailId = std::nullopt,
+                .supersededDrafts = {},
                 .mode = javelin::jmap::submission::ComposeMode::NewMessage,
                 .editorMode = javelin::jmap::submission::BodyEditorMode::PlainText,
                 .identityId = "identity-1",

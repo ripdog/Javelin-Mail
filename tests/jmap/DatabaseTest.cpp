@@ -115,6 +115,36 @@ TEST_CASE("database connection creates the initial cache schema", "[jmap][cache]
           std::vector<QString>{QStringLiteral("account_id"), QStringLiteral("email_id")});
 }
 
+TEST_CASE("migrations refuse a database written by a newer schema",
+          "[jmap][cache][database][migrations]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+
+    QTemporaryDir temporaryDir;
+    REQUIRE(temporaryDir.isValid());
+    const QString databasePath = temporaryDir.filePath(QStringLiteral("newer-schema.sqlite3"));
+    const QString fixtureConnectionName = makeConnectionName();
+    {
+        QSqlDatabase fixture =
+            QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), fixtureConnectionName);
+        fixture.setDatabaseName(databasePath);
+        REQUIRE(fixture.open());
+
+        const auto currentRunner = javelin::jmap::cache::createDefaultMigrationRunner();
+        REQUIRE_FALSE(currentRunner.migrate(fixture).has_value());
+
+        const javelin::jmap::cache::MigrationRunner olderRunner{
+            std::vector<javelin::jmap::cache::MigrationStep>{currentRunner.steps().begin(),
+                                                             currentRunner.steps().end() - 1}};
+        const auto refused = olderRunner.migrate(fixture);
+        REQUIRE(refused.has_value());
+        CHECK(refused->code == javelin::jmap::cache::DatabaseErrorCode::MigrationFailed);
+        fixture.close();
+    }
+    QSqlDatabase::removeDatabase(fixtureConnectionName);
+}
+
 TEST_CASE("mail cache revision triggers do not block account cascade deletion",
           "[jmap][cache][database][mail-cache-revision]")
 {

@@ -36,6 +36,20 @@ namespace javelin::jmap::sieve
         std::optional<std::string> errorJson;
     };
 
+    // Applies only the change this mutation makes to its own script, leaving every other script in
+    // `scripts` as it is. Rebasing a refreshed server list therefore keeps concurrent server
+    // changes.
+    [[nodiscard]] std::vector<SieveScript> applySieveMutation(std::vector<SieveScript> scripts,
+                                                              const SieveMutationRecord& record);
+
+    // Reverses only the change this mutation made, restoring its script from the base snapshot.
+    [[nodiscard]] std::vector<SieveScript> revertSieveMutation(std::vector<SieveScript> scripts,
+                                                               const SieveMutationRecord& record);
+
+    // True when the server list already contains this mutation's change.
+    [[nodiscard]] bool sieveMutationReflected(const std::vector<SieveScript>& serverScripts,
+                                              const SieveMutationRecord& record);
+
     class SieveMutationJournal
     {
       public:

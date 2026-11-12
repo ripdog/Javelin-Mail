@@ -259,6 +259,7 @@ add_executable(javelin_daemon_app_tests
     app/CalendarNotificationServiceTest.cpp
     app/CalendarPreferenceExecutorTest.cpp
     app/CommandDispatcherTest.cpp
+    app/ComposeApplicationServiceTest.cpp
     app/ContactCommandPreparationTest.cpp
     app/ContactHistoryExecutorTest.cpp
     app/DaemonTrayControllerTest.cpp

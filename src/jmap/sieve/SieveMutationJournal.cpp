@@ -2,6 +2,8 @@
 
 #include <glaze/glaze.hpp>
 
+#include <algorithm>
+
 namespace
 {
     struct RawSieveScript
@@ -116,6 +118,94 @@ namespace javelin::jmap::sieve
         }
     } // namespace
 
+    std::vector<SieveScript> applySieveMutation(std::vector<SieveScript> scripts,
+                                                const SieveMutationRecord& record)
+    {
+        const auto projected =
+            std::ranges::find(record.projectedScripts, record.objectId, &SieveScript::id);
+        const auto target = std::ranges::find(scripts, record.objectId, &SieveScript::id);
+        switch (record.kind)
+        {
+        case SieveMutationKind::Create:
+            if (projected == record.projectedScripts.end() || target != scripts.end())
+                break;
+            // Script names are unique within an account, so a server script with the created name
+            // is the created script once the server has applied the creation.
+            if (std::ranges::find(scripts, projected->name, &SieveScript::name) == scripts.end())
+                scripts.push_back(*projected);
+            break;
+        case SieveMutationKind::Update:
+            if (projected == record.projectedScripts.end() || target == scripts.end())
+                break;
+            target->name = projected->name;
+            target->blobId = projected->blobId;
+            break;
+        case SieveMutationKind::Destroy:
+            if (target != scripts.end())
+                scripts.erase(target);
+            break;
+        case SieveMutationKind::Activate:
+            if (projected == record.projectedScripts.end() || target == scripts.end())
+                break;
+            if (projected->isActive)
+            {
+                for (auto& script : scripts)
+                    script.isActive = script.id == record.objectId;
+            }
+            else
+                target->isActive = false;
+            break;
+        }
+        return scripts;
+    }
+
+    std::vector<SieveScript> revertSieveMutation(std::vector<SieveScript> scripts,
+                                                 const SieveMutationRecord& record)
+    {
+        const auto base = std::ranges::find(record.baseScripts, record.objectId, &SieveScript::id);
+        const auto target = std::ranges::find(scripts, record.objectId, &SieveScript::id);
+        switch (record.kind)
+        {
+        case SieveMutationKind::Create:
+            if (target != scripts.end())
+                scripts.erase(target);
+            break;
+        case SieveMutationKind::Update:
+            if (base == record.baseScripts.end() || target == scripts.end())
+                break;
+            target->name = base->name;
+            target->blobId = base->blobId;
+            break;
+        case SieveMutationKind::Destroy:
+            if (base != record.baseScripts.end() && target == scripts.end())
+                scripts.push_back(*base);
+            break;
+        case SieveMutationKind::Activate:
+            for (auto& script : scripts)
+            {
+                const auto previous =
+                    std::ranges::find(record.baseScripts, script.id, &SieveScript::id);
+                if (previous != record.baseScripts.end())
+                    script.isActive = previous->isActive;
+            }
+            break;
+        }
+        return scripts;
+    }
+
+    bool sieveMutationReflected(const std::vector<SieveScript>& serverScripts,
+                                const SieveMutationRecord& record)
+    {
+        const auto applied = applySieveMutation(serverScripts, record);
+        return std::ranges::equal(applied, serverScripts,
+                                  [](const SieveScript& left, const SieveScript& right)
+                                  {
+                                      return left.id == right.id && left.name == right.name &&
+                                             left.blobId == right.blobId &&
+                                             left.isActive == right.isActive;
+                                  });
+    }
+
     SieveMutationJournal::SieveMutationJournal(cache::DatabaseConnection& connection,
                                                cache::SieveRepository& repository)
         : m_connection(connection), m_repository(repository)
@@ -166,15 +256,19 @@ namespace javelin::jmap::sieve
         if (const auto error = transaction.transition(
                 record.mutationId, sync::MutationStatus::Rejected, acceptedState, errorJson))
             return error;
+        const auto current = m_repository.list(record.accountId);
+        if (const auto* error = std::get_if<cache::DatabaseError>(&current))
+            return *error;
+        const auto restored =
+            revertSieveMutation(std::get<std::vector<SieveScript>>(current), record);
         if (acceptedState.has_value())
         {
-            if (const auto error =
-                    m_repository.replaceAll(transaction.cacheTransaction(), record.accountId,
-                                            record.baseScripts, *acceptedState))
+            if (const auto error = m_repository.replaceAll(
+                    transaction.cacheTransaction(), record.accountId, restored, *acceptedState))
                 return error;
         }
         else if (const auto error = m_repository.project(transaction.cacheTransaction(),
-                                                         record.accountId, record.baseScripts))
+                                                         record.accountId, restored))
             return error;
         const std::array domains{sync::ConsistencyDomain{
             .accountId = record.accountId,

@@ -794,6 +794,24 @@ namespace javelin::gui::compose
         m_previewView->setDocumentHtml(stableEditorHtml().toStdString());
     }
 
+    void ComposeTabWidget::moveSavedDraftToAccount(const std::string& accountId)
+    {
+        // Drafts cannot move between accounts. Keep the draft saved under the previous sender so
+        // the daemon can destroy it once this message is saved or sent from the new one, and
+        // resume a draft this session already saved under the newly selected account.
+        auto& superseded = m_snapshot.supersededDrafts;
+        if (m_snapshot.draftEmailId.has_value())
+            superseded.push_back(
+                {.accountId = m_snapshot.accountId,
+                 .emailId = *std::exchange(m_snapshot.draftEmailId, std::nullopt)});
+        const auto resumed = std::ranges::find(
+            superseded, accountId, &javelin::jmap::submission::SavedDraftReference::accountId);
+        if (resumed == superseded.end())
+            return;
+        m_snapshot.draftEmailId = resumed->emailId;
+        superseded.erase(resumed);
+    }
+
     void ComposeTabWidget::syncSnapshotFromUi()
     {
         const auto selectedAccountId =
@@ -803,13 +821,12 @@ namespace javelin::gui::compose
         if (!selectedAccountId.empty() && !selectedIdentityId.empty())
         {
             const bool selectedAccountChanged = selectedAccountId != m_snapshot.accountId;
+            if (selectedAccountChanged)
+                moveSavedDraftToAccount(selectedAccountId);
             m_snapshot.accountId = selectedAccountId;
             m_snapshot.identityId = selectedIdentityId;
             if (selectedAccountChanged)
-            {
-                m_snapshot.draftEmailId.reset();
                 Q_EMIT accountChanged(QString::fromStdString(m_snapshot.accountId));
-            }
         }
         m_snapshot.to = recipientAddresses(RecipientType::To);
         m_snapshot.cc = recipientAddresses(RecipientType::Cc);

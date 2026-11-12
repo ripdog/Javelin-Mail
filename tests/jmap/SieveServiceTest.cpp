@@ -1,4 +1,5 @@
 #include "jmap/sieve/SieveMutationEngine.h"
+#include "jmap/sieve/SieveMutationJournal.h"
 #include "jmap/sieve/SieveProtocolClient.h"
 
 #include "jmap/api/JmapMethodTransport.h"
@@ -15,6 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -513,4 +515,103 @@ TEST_CASE("ambiguous Sieve activation preserves the projected active script",
         journal.listActive({.accountId = "sieve-account", .dataType = "SieveScript"});
     REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MutationRecord>>(remaining));
     CHECK(std::get<std::vector<javelin::jmap::sync::MutationRecord>>(remaining).empty());
+}
+
+TEST_CASE("Sieve refresh rebases an ambiguous mutation over concurrent server changes",
+          "[jmap][sieve][service][consistency]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto connection = testDatabase(directory, QStringLiteral("sieve-rebase-concurrent-test"));
+    javelin::jmap::cache::SieveRepository repository{connection};
+    REQUIRE_FALSE(
+        repository
+            .replaceAll("sieve-account",
+                        {{.id = "script-1", .name = "main", .blobId = "blob-1", .isActive = false}},
+                        "a")
+            .has_value());
+    FakeResourceTransport resources;
+    resources.results = {
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()},
+    };
+    FakeMethodTransport methods;
+    methods.results = {
+        javelin::jmap::api::TransportError{
+            .code = javelin::jmap::api::TransportErrorCode::NetworkFailure,
+            .message = "Connection closed after dispatch",
+        },
+    };
+    javelin::jmap::sieve::SieveService service{connection, resources, methods};
+    const auto result = QCoro::waitFor(service.setActive(
+        settings(), "owner",
+        {.id = "script-1", .name = "main", .blobId = "blob-1", .isActive = false}, true));
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+
+    // Another client creates a vacation script; the activation outcome is still unconfirmed.
+    resources.results.push_back(
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()});
+    methods.results.push_back(javelin::jmap::api::ResponseEnvelope{
+        .methodResponses =
+            {{.name = "SieveScript/get",
+              .arguments =
+                  R"({"accountId":"sieve-account","state":"b","list":[{"id":"script-1","name":"main","blobId":"blob-1","isActive":false},{"id":"vacation","name":"vacation","blobId":"blob-v","isActive":false}],"notFound":[]})",
+              .callId = "sieve-list"}},
+        .createdIds = std::nullopt,
+        .sessionState = "s3"});
+    const auto refreshed = QCoro::waitFor(service.list(settings(), "owner"));
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(refreshed));
+    const auto& visible = std::get<std::vector<javelin::jmap::sieve::SieveScript>>(refreshed);
+    REQUIRE(visible.size() == 2);
+    const auto main =
+        std::ranges::find(visible, "script-1", &javelin::jmap::sieve::SieveScript::id);
+    REQUIRE(main != visible.end());
+    CHECK(main->isActive);
+    CHECK(std::ranges::contains(visible, "vacation", &javelin::jmap::sieve::SieveScript::id));
+
+    // The server confirms the activation while still holding the concurrent script.
+    resources.results.push_back(
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()});
+    methods.results.push_back(javelin::jmap::api::ResponseEnvelope{
+        .methodResponses =
+            {{.name = "SieveScript/get",
+              .arguments =
+                  R"({"accountId":"sieve-account","state":"c","list":[{"id":"script-1","name":"main","blobId":"blob-1","isActive":true},{"id":"vacation","name":"vacation","blobId":"blob-v","isActive":false}],"notFound":[]})",
+              .callId = "sieve-list"}},
+        .createdIds = std::nullopt,
+        .sessionState = "s4"});
+    const auto confirmed = QCoro::waitFor(service.list(settings(), "owner"));
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(confirmed));
+    CHECK(std::get<std::vector<javelin::jmap::sieve::SieveScript>>(confirmed).size() == 2);
+    javelin::jmap::sync::MutationJournalRepository journal{connection};
+    const auto remaining =
+        journal.listActive({.accountId = "sieve-account", .dataType = "SieveScript"});
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MutationRecord>>(remaining));
+    CHECK(std::get<std::vector<javelin::jmap::sync::MutationRecord>>(remaining).empty());
+}
+
+TEST_CASE("an ambiguous Sieve creation is correlated by its unique name",
+          "[jmap][sieve][service][consistency]")
+{
+    javelin::jmap::sieve::SieveMutationRecord record{
+        .mutationId = "m1",
+        .operationGroupId = std::nullopt,
+        .accountId = "sieve-account",
+        .objectId = "local-1",
+        .kind = javelin::jmap::sieve::SieveMutationKind::Create,
+        .status = javelin::jmap::sync::MutationStatus::Unknown,
+        .baseScripts = {},
+        .projectedScripts = {{.id = "local-1", .name = "filters", .blobId = "upload-blob"}},
+        .baseState = std::nullopt,
+        .acceptedState = std::nullopt,
+        .errorJson = std::nullopt,
+    };
+    // The server stores the content under its own blob id.
+    const std::vector<javelin::jmap::sieve::SieveScript> server{
+        {.id = "S1", .name = "filters", .blobId = "server-blob", .isActive = false}};
+    CHECK(javelin::jmap::sieve::sieveMutationReflected(server, record));
+    CHECK_FALSE(javelin::jmap::sieve::sieveMutationReflected({}, record));
+    CHECK(javelin::jmap::sieve::applySieveMutation({}, record).size() == 1);
+    CHECK(javelin::jmap::sieve::revertSieveMutation(
+              javelin::jmap::sieve::applySieveMutation({}, record), record)
+              .empty());
 }

@@ -404,9 +404,9 @@ namespace javelin::jmap::sieve
 
         [[nodiscard]] std::optional<OperationError>
         acceptMutation(cache::DatabaseConnection& connection, cache::SieveRepository& repository,
-                       const SieveMutationRecord& record,
-                       const std::vector<SieveScript>& acceptedScripts,
-                       const std::string& acceptedState)
+                       const SieveMutationRecord& record, std::vector<SieveScript> acceptedScripts,
+                       const std::string& acceptedState,
+                       std::optional<std::string> createdScriptId = std::nullopt)
         {
             auto transactionResult = sync::MutationProjectionTransaction::begin(
                 connection, QStringLiteral("Accept Sieve mutation"));
@@ -423,47 +423,30 @@ namespace javelin::jmap::sieve
             }};
             if (const auto cacheError = transaction.advance(domains))
                 return operationError(*cacheError);
+            // Apply only this mutation's confirmed change over the current cache so projections of
+            // other active mutations, and restorations of rejected ones, are preserved.
+            const auto current = repository.list(record.accountId);
+            if (const auto* cacheError = std::get_if<cache::DatabaseError>(&current))
+                return operationError(*cacheError);
+            auto visibleScripts = std::get<std::vector<SieveScript>>(current);
+            auto accepted = record;
+            accepted.projectedScripts = std::move(acceptedScripts);
+            if (createdScriptId.has_value())
+            {
+                std::erase_if(visibleScripts, [&record](const SieveScript& script)
+                              { return script.id == record.objectId; });
+                accepted.objectId = std::move(*createdScriptId);
+            }
+            visibleScripts = applySieveMutation(std::move(visibleScripts), accepted);
             if (const auto cacheError =
                     repository.replaceAll(transaction.cacheTransaction(), record.accountId,
-                                          acceptedScripts, acceptedState))
+                                          visibleScripts, acceptedState))
                 return operationError(*cacheError);
             if (const auto cacheError = transaction.remove(record.mutationId))
                 return operationError(*cacheError);
             if (const auto cacheError = transaction.commit())
                 return operationError(*cacheError);
             return std::nullopt;
-        }
-
-        [[nodiscard]] bool sameScripts(std::vector<SieveScript> left,
-                                       std::vector<SieveScript> right)
-        {
-            const auto byId = [](const SieveScript& first, const SieveScript& second)
-            { return first.id < second.id; };
-            std::ranges::sort(left, byId);
-            std::ranges::sort(right, byId);
-            return std::ranges::equal(left, right,
-                                      [](const SieveScript& first, const SieveScript& second)
-                                      {
-                                          return first.id == second.id &&
-                                                 first.name == second.name &&
-                                                 first.blobId == second.blobId &&
-                                                 first.isActive == second.isActive;
-                                      });
-        }
-
-        void correlateCreatedScripts(std::vector<SieveScript>& projected,
-                                     const std::vector<SieveScript>& serverScripts)
-        {
-            for (auto& script : projected)
-            {
-                if (!script.id.starts_with("local-"))
-                    continue;
-                const auto found = std::ranges::find_if(
-                    serverScripts, [&script](const SieveScript& server)
-                    { return server.name == script.name && server.blobId == script.blobId; });
-                if (found != serverScripts.end())
-                    script = *found;
-            }
         }
     } // namespace
 
@@ -540,12 +523,13 @@ namespace javelin::jmap::sieve
         std::vector<const SieveMutationRecord*> acceptedUnknown;
         for (const auto& mutation : active)
         {
-            auto projected = mutation.projectedScripts;
-            correlateCreatedScripts(projected, responseValue.list);
             if (mutation.status == sync::MutationStatus::Unknown &&
-                sameScripts(projected, responseValue.list))
+                sieveMutationReflected(responseValue.list, mutation))
+            {
                 acceptedUnknown.push_back(&mutation);
-            visibleScripts = std::move(projected);
+                continue;
+            }
+            visibleScripts = applySieveMutation(std::move(visibleScripts), mutation);
         }
         auto transactionResult = sync::MutationProjectionTransaction::begin(
             m_connection, QStringLiteral("Rebase Sieve refresh"));
@@ -782,8 +766,9 @@ namespace javelin::jmap::sieve
             std::erase_if(acceptedScripts, [&temporaryId](const SieveScript& value)
                           { return value.id == temporaryId; });
             acceptedScripts.push_back(createdScript);
-            if (const auto acceptedError = acceptMutation(m_connection, repository, mutation,
-                                                          acceptedScripts, response.newState))
+            if (const auto acceptedError =
+                    acceptMutation(m_connection, repository, mutation, std::move(acceptedScripts),
+                                   response.newState, createdScript.id))
                 co_return *acceptedError;
             co_return createdScript;
         }
@@ -825,7 +810,6 @@ namespace javelin::jmap::sieve
                         found->name = updated->second->name;
                     if (!updated->second->blobId.empty())
                         found->blobId = updated->second->blobId;
-                    found->isActive = updated->second->isActive;
                     script = *found;
                 }
             }

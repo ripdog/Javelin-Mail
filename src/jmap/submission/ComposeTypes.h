@@ -47,12 +47,21 @@ namespace javelin::jmap::submission
         std::vector<std::string> references;
     };
 
+    struct SavedDraftReference
+    {
+        std::string accountId;
+        std::string emailId;
+    };
+
     struct DraftSnapshot
     {
         std::string composeSessionId;
         std::string accountId;
         std::uint64_t revision = 1;
         std::optional<std::string> draftEmailId;
+        // Drafts saved under previously selected sender accounts. Drafts cannot move between
+        // accounts, so these are destroyed once this message is saved or sent from `accountId`.
+        std::vector<SavedDraftReference> supersededDrafts;
         ComposeMode mode = ComposeMode::NewMessage;
         BodyEditorMode editorMode = BodyEditorMode::RichText;
         std::string identityId;

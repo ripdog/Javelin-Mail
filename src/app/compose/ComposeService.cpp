@@ -10,6 +10,7 @@
 #include "jmap/submission/ComposeService.h"
 #include "jmap/submission/DraftSnapshotSerialization.h"
 
+#include <QLoggingCategory>
 #include <QUuid>
 
 #include <algorithm>
@@ -17,6 +18,7 @@
 
 namespace javelin::app
 {
+    Q_LOGGING_CATEGORY(logComposeCommands, "application.compose.commands")
 
     namespace
     {
@@ -177,7 +179,17 @@ namespace javelin::app
         else
         {
             m_errorCoordinator.reportSuccess(settings.connectionId);
-            const auto& summary = std::get<javelin::jmap::submission::DraftSaveSummary>(result);
+            auto& summary = std::get<javelin::jmap::submission::DraftSaveSummary>(result);
+            if (!summary.savedSnapshot.supersededDrafts.empty())
+            {
+                summary.savedSnapshot.supersededDrafts = co_await destroySupersededDrafts(
+                    std::move(summary.savedSnapshot.supersededDrafts));
+                if (auto stored = m_service.storeWorkingCopy(summary.savedSnapshot))
+                    qCWarning(logComposeCommands)
+                        << "Failed to store compose session"
+                        << QString::fromStdString(summary.composeSessionId)
+                        << "after destroying superseded drafts:" << stored->message;
+            }
             savedSnapshot = summary.savedSnapshot;
             QStringList affectedMailboxIds;
             affectedMailboxIds.reserve(static_cast<qsizetype>(summary.affectedMailboxIds.size()));
@@ -266,6 +278,48 @@ namespace javelin::app
         co_return result;
     }
 
+    QCoro::Task<std::vector<javelin::jmap::submission::SavedDraftReference>>
+    ComposeService::destroySupersededDrafts(
+        std::vector<javelin::jmap::submission::SavedDraftReference> drafts)
+    {
+        std::vector<javelin::jmap::submission::SavedDraftReference> retained;
+        for (auto& draft : drafts)
+        {
+            const auto settings = m_connectionProvider.connectionSettingsFor(draft.accountId);
+            if (!settings.has_value())
+            {
+                qCWarning(logComposeCommands)
+                    << "Cannot destroy superseded draft" << QString::fromStdString(draft.emailId)
+                    << "because account" << QString::fromStdString(draft.accountId)
+                    << "has no connection settings";
+                retained.push_back(std::move(draft));
+                continue;
+            }
+            auto result = co_await m_service.deleteDraft(
+                toLiveConnectionSettings(*settings), draft.accountId, draft.emailId,
+                QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString());
+            if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
+            {
+                const bool retry = javelin::jmap::isTransientError(*error) ||
+                                   javelin::jmap::isAuthenticationError(*error);
+                qCWarning(logComposeCommands)
+                    << "Failed to destroy superseded draft" << QString::fromStdString(draft.emailId)
+                    << "in account" << QString::fromStdString(draft.accountId) << ":"
+                    << error->message << (retry ? "(will retry)" : "(abandoned)");
+                if (retry)
+                    retained.push_back(std::move(draft));
+                continue;
+            }
+            std::erase_if(m_lastSavedSnapshots,
+                          [&](const auto& value)
+                          {
+                              return value.second.accountId == draft.accountId &&
+                                     value.second.draftEmailId == draft.emailId;
+                          });
+        }
+        co_return retained;
+    }
+
     QCoro::Task<std::variant<javelin::jmap::submission::SendSummary, javelin::jmap::OperationError>>
     ComposeService::send(AccountConnectionSettings settings,
                          javelin::jmap::submission::DraftSnapshot snapshot)
@@ -281,9 +335,10 @@ namespace javelin::app
                                              *error);
             co_return *error;
         }
+        auto& preparedSend = std::get<javelin::jmap::submission::PreparedSend>(prepared);
+        auto supersededDrafts = std::move(preparedSend.draft.savedSnapshot.supersededDrafts);
         auto result = co_await m_deferredSendService.schedule(
-            settings.connectionId,
-            std::get<javelin::jmap::submission::PreparedSend>(std::move(prepared)),
+            settings.connectionId, std::move(preparedSend),
             std::chrono::seconds{ComposePreferences::undoSendDelaySeconds()});
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
             m_errorCoordinator.reportFailure(settings, accountId, QStringLiteral("Send message"),
@@ -292,6 +347,8 @@ namespace javelin::app
         {
             m_errorCoordinator.reportSuccess(settings.connectionId);
             m_lastSavedSnapshots.erase(composeSessionId);
+            if (!supersededDrafts.empty())
+                static_cast<void>(co_await destroySupersededDrafts(std::move(supersededDrafts)));
         }
         co_return result;
     }
@@ -318,9 +375,10 @@ namespace javelin::app
                                              *error);
             co_return *error;
         }
+        auto& preparedSend = std::get<javelin::jmap::submission::PreparedSend>(prepared);
+        auto supersededDrafts = std::move(preparedSend.draft.savedSnapshot.supersededDrafts);
         auto result = co_await m_service.submitPreparedSendAt(
-            toLiveConnectionSettings(settings),
-            std::get<javelin::jmap::submission::PreparedSend>(std::move(prepared)), request.sendAt);
+            toLiveConnectionSettings(settings), std::move(preparedSend), request.sendAt);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
             m_errorCoordinator.reportFailure(settings, accountId,
                                              QStringLiteral("Schedule message"), *error);
@@ -328,6 +386,8 @@ namespace javelin::app
         {
             m_errorCoordinator.reportSuccess(settings.connectionId);
             m_lastSavedSnapshots.erase(composeSessionId);
+            if (!supersededDrafts.empty())
+                static_cast<void>(co_await destroySupersededDrafts(std::move(supersededDrafts)));
         }
         co_return result;
     }

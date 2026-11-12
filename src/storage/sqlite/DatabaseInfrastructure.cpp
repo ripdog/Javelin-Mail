@@ -59,21 +59,6 @@ namespace javelin::jmap::cache
             return std::nullopt;
         }
 
-        [[nodiscard]] std::variant<int, DatabaseError>
-        readCurrentVersion(const QSqlDatabase& database)
-        {
-            QSqlQuery query{database};
-            if (!query.exec(
-                    QStringLiteral("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")))
-            {
-                return makeQueryError(DatabaseErrorCode::QueryFailed,
-                                      QStringLiteral("Read schema version"), query);
-            }
-            if (!query.next())
-                return 0;
-            return query.value(0).toInt();
-        }
-
         [[nodiscard]] QString databaseIdentity(const QString& databasePath)
         {
             if (databasePath == QStringLiteral(":memory:") ||
@@ -433,7 +418,7 @@ namespace javelin::jmap::cache
             return 0;
         }
 
-        const auto versionResult = readCurrentVersion(m_database);
+        const auto versionResult = readSchemaVersion(m_database);
         if (std::holds_alternative<DatabaseError>(versionResult))
             return 0;
         return std::get<int>(versionResult);
@@ -609,7 +594,7 @@ namespace javelin::jmap::cache
             return 0;
         }
 
-        const auto versionResult = readCurrentVersion(m_database);
+        const auto versionResult = readSchemaVersion(m_database);
         if (std::holds_alternative<DatabaseError>(versionResult))
             return 0;
         return std::get<int>(versionResult);

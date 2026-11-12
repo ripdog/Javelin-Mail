@@ -88,6 +88,11 @@ namespace javelin::app
                                javelin::app::undo::CommandOrigin origin) override;
 
       private:
+        // Destroys drafts left under previously selected sender accounts and returns the ones
+        // whose destruction should be retried with the next save or send.
+        [[nodiscard]] QCoro::Task<std::vector<javelin::jmap::submission::SavedDraftReference>>
+        destroySupersededDrafts(std::vector<javelin::jmap::submission::SavedDraftReference> drafts);
+
         javelin::jmap::submission::ComposeService& m_service;
         ApplicationErrorCoordinator& m_errorCoordinator;
         WorkScheduler& m_workScheduler;

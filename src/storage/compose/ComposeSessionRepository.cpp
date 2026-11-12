@@ -223,6 +223,20 @@ namespace javelin::jmap::cache
                 object.insert(QStringLiteral("draftEmailId"),
                               QString::fromStdString(*snapshot.draftEmailId));
             }
+            if (!snapshot.supersededDrafts.empty())
+            {
+                QJsonArray supersededDrafts;
+                for (const auto& draft : snapshot.supersededDrafts)
+                {
+                    QJsonObject superseded;
+                    superseded.insert(QStringLiteral("accountId"),
+                                      QString::fromStdString(draft.accountId));
+                    superseded.insert(QStringLiteral("emailId"),
+                                      QString::fromStdString(draft.emailId));
+                    supersededDrafts.push_back(superseded);
+                }
+                object.insert(QStringLiteral("supersededDrafts"), supersededDrafts);
+            }
             object.insert(QStringLiteral("mode"),
                           QString::fromStdString(
                               std::string{javelin::jmap::submission::toString(snapshot.mode)}));
@@ -280,6 +294,23 @@ namespace javelin::jmap::cache
                 return std::nullopt;
             }
 
+            std::vector<javelin::jmap::submission::SavedDraftReference> supersededDrafts;
+            for (const auto& superseded :
+                 object.value(QStringLiteral("supersededDrafts")).toArray())
+            {
+                const auto supersededObject = superseded.toObject();
+                const auto supersededAccountId =
+                    supersededObject.value(QStringLiteral("accountId")).toString();
+                const auto supersededEmailId =
+                    supersededObject.value(QStringLiteral("emailId")).toString();
+                if (supersededAccountId.isEmpty() || supersededEmailId.isEmpty())
+                    return std::nullopt;
+                supersededDrafts.push_back({
+                    .accountId = supersededAccountId.toStdString(),
+                    .emailId = supersededEmailId.toStdString(),
+                });
+            }
+
             const auto threadingObject = object.value(QStringLiteral("threading")).toObject();
             return javelin::jmap::submission::DraftSnapshot{
                 .composeSessionId = composeSessionId.toStdString(),
@@ -292,6 +323,7 @@ namespace javelin::jmap::cache
                         : std::optional<std::string>{object.value(QStringLiteral("draftEmailId"))
                                                          .toString()
                                                          .toStdString()},
+                .supersededDrafts = std::move(supersededDrafts),
                 .mode = *mode,
                 .editorMode = *editorMode,
                 .identityId = identityId.toStdString(),

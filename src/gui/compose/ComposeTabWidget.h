@@ -137,6 +137,7 @@ namespace javelin::gui::compose
         void populateAttachments();
         void refreshPreview();
         void syncSnapshotFromUi();
+        void moveSavedDraftToAccount(const std::string& accountId);
         void switchBodyFormat(bool richText);
         using RecipientType = ComposeRecipientController::RecipientType;
         void setRecipientText(RecipientType type, const QString& text);

@@ -75,7 +75,9 @@ namespace javelin::app
             std::move(command));
     }
 
-    PreparedContactSetRequest prepareSaveContact(SaveContactCommand command)
+    PreparedContactSetRequest
+    prepareSaveContact(SaveContactCommand command,
+                       const std::optional<std::string_view> currentDocument)
     {
         if (command.accountId.empty())
             return invalidContactCommand("Saving a contact requires an account.");
@@ -103,10 +105,14 @@ namespace javelin::app
         {
             return invalidContactCommand("Updating a contact requires a contact id.");
         }
+        else if (!currentDocument.has_value())
+        {
+            return invalidContactCommand("The contact being updated is no longer cached.");
+        }
         else
         {
             const auto before =
-                javelin::jmap::contacts::prepareContactDocument(command.contact.document, false);
+                javelin::jmap::contacts::prepareContactDocument(*currentDocument, false);
             const auto after = javelin::jmap::contacts::prepareContactDocument(
                 std::get<std::string>(document), false);
             if (!std::holds_alternative<std::string>(before) ||

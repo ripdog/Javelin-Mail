@@ -14,6 +14,7 @@ namespace
             .accountId = "account-1",
             .revision = revision,
             .draftEmailId = std::nullopt,
+            .supersededDrafts = {},
             .mode = ComposeMode::NewMessage,
             .editorMode = BodyEditorMode::RichText,
             .identityId = "identity-1",

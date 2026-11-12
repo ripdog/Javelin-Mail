@@ -995,6 +995,7 @@ namespace javelin::jmap::submission
                 QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString()),
             .accountId = request.accountId,
             .draftEmailId = std::nullopt,
+            .supersededDrafts = {},
             .mode = request.mode,
             .editorMode = request.initialEditorMode,
             .identityId = availableSenderIdentities.front().id,

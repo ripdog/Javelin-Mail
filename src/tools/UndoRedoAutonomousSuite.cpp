@@ -941,6 +941,7 @@ namespace javelin::tools
                 .composeSessionId = composeSessionId,
                 .accountId = target->first,
                 .draftEmailId = std::nullopt,
+                .supersededDrafts = {},
                 .mode = javelin::jmap::submission::ComposeMode::NewMessage,
                 .editorMode = javelin::jmap::submission::BodyEditorMode::RichText,
                 .identityId = target->second,

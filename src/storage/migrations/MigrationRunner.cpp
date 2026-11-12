@@ -56,21 +56,20 @@ namespace javelin::jmap::cache
                 QStringLiteral("Create schema_migrations"));
         }
 
-        [[nodiscard]] std::variant<int, DatabaseError>
-        readCurrentVersion(const QSqlDatabase& database)
-        {
-            QSqlQuery query{database};
-            if (!query.exec(
-                    QStringLiteral("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")))
-            {
-                return makeQueryError(DatabaseErrorCode::QueryFailed,
-                                      QStringLiteral("Read schema version"), query);
-            }
-            if (!query.next())
-                return 0;
-            return query.value(0).toInt();
-        }
     } // namespace
+
+    std::variant<int, DatabaseError> readSchemaVersion(const QSqlDatabase& database)
+    {
+        QSqlQuery query{database};
+        if (!query.exec(QStringLiteral("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")))
+        {
+            return makeQueryError(DatabaseErrorCode::QueryFailed,
+                                  QStringLiteral("Read schema version"), query);
+        }
+        if (!query.next())
+            return 0;
+        return query.value(0).toInt();
+    }
 
     MigrationRunner::MigrationRunner(std::vector<MigrationStep> steps) : m_steps(std::move(steps))
     {
@@ -89,11 +88,21 @@ namespace javelin::jmap::cache
         if (const auto error = ensureMigrationTable(database))
             return error;
 
-        const auto currentVersionResult = readCurrentVersion(database);
+        const auto currentVersionResult = readSchemaVersion(database);
         if (std::holds_alternative<DatabaseError>(currentVersionResult))
             return std::get<DatabaseError>(currentVersionResult);
 
         const int currentVersion = std::get<int>(currentVersionResult);
+        if (currentVersion > latestVersion())
+        {
+            return DatabaseError{
+                .code = DatabaseErrorCode::MigrationFailed,
+                .message = QStringLiteral("The database schema version %1 is newer than the newest "
+                                          "version %2 supported by this build")
+                               .arg(currentVersion)
+                               .arg(latestVersion()),
+            };
+        }
         for (const auto& step : m_steps)
         {
             if (step.version <= currentVersion)

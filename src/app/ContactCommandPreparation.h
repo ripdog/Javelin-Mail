@@ -4,6 +4,8 @@
 #include "jmap/OperationError.h"
 #include "jmap/api/ContactsMethods.h"
 
+#include <optional>
+#include <string_view>
 #include <variant>
 
 namespace javelin::app
@@ -17,7 +19,11 @@ namespace javelin::app
 
     [[nodiscard]] PreparedAddressBookSetRequest
     prepareAddressBookMutation(AddressBookCommand command);
-    [[nodiscard]] PreparedContactSetRequest prepareSaveContact(SaveContactCommand command);
+    // Updates are diffed against the cached document the daemon currently presents, not against
+    // the editor's working document, because the working document already carries edits such as
+    // photo changes and raw JSON changes that must reach the server.
+    [[nodiscard]] PreparedContactSetRequest
+    prepareSaveContact(SaveContactCommand command, std::optional<std::string_view> currentDocument);
     [[nodiscard]] PreparedContactSetRequest
     prepareSetContactsStarred(SetContactsStarredCommand command);
     [[nodiscard]] PreparedContactSetRequest prepareDeleteContacts(DeleteContactsCommand command);

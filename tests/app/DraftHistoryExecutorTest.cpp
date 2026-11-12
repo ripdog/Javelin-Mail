@@ -72,6 +72,7 @@ namespace
             .composeSessionId = "compose-1",
             .accountId = "account-1",
             .draftEmailId = std::move(id),
+            .supersededDrafts = {},
             .mode = javelin::jmap::submission::ComposeMode::EditDraft,
             .editorMode = javelin::jmap::submission::BodyEditorMode::RichText,
             .identityId = "identity-1",

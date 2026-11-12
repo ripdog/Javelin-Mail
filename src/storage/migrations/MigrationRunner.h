@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <span>
+#include <variant>
 #include <vector>
 
 namespace javelin::jmap::cache
@@ -32,5 +33,8 @@ namespace javelin::jmap::cache
     };
 
     [[nodiscard]] MigrationRunner createDefaultMigrationRunner();
+
+    // Highest applied migration version recorded in schema_migrations, or zero when none is.
+    [[nodiscard]] std::variant<int, DatabaseError> readSchemaVersion(const QSqlDatabase& database);
 
 } // namespace javelin::jmap::cache

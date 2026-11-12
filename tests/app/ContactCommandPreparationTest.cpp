@@ -75,11 +75,13 @@ TEST_CASE("new contacts receive a uid during command preparation", "[app][contac
 {
     auto contact = editableContact({});
     contact.document = R"({"kind":"individual","name":{"full":""}})";
-    auto prepared = javelin::app::prepareSaveContact({
-        .accountId = "a1",
-        .contactId = std::nullopt,
-        .contact = std::move(contact),
-    });
+    auto prepared = javelin::app::prepareSaveContact(
+        {
+            .accountId = "a1",
+            .contactId = std::nullopt,
+            .contact = std::move(contact),
+        },
+        std::nullopt);
 
     const auto* request = std::get_if<javelin::jmap::api::ContactCardSetRequest>(&prepared);
     REQUIRE(request != nullptr);
@@ -92,11 +94,13 @@ TEST_CASE("new contacts receive a uid during command preparation", "[app][contac
 
 TEST_CASE("contact save commands prepare protocol requests outside the GUI", "[app][contacts]")
 {
-    auto create = javelin::app::prepareSaveContact({
-        .accountId = "contacts-account",
-        .contactId = std::nullopt,
-        .contact = editableContact(),
-    });
+    auto create = javelin::app::prepareSaveContact(
+        {
+            .accountId = "contacts-account",
+            .contactId = std::nullopt,
+            .contact = editableContact(),
+        },
+        std::nullopt);
     REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(create));
     const auto& createRequest = std::get<javelin::jmap::api::ContactCardSetRequest>(create);
     REQUIRE(createRequest.create.size() == 1);
@@ -104,11 +108,14 @@ TEST_CASE("contact save commands prepare protocol requests outside the GUI", "[a
     CHECK(createDocument.find("Alice Example") != std::string::npos);
     CHECK(createDocument.find(R"("id")") == std::string::npos);
 
-    auto update = javelin::app::prepareSaveContact({
-        .accountId = "contacts-account",
-        .contactId = "contact-1",
-        .contact = editableContact(),
-    });
+    const auto cached = editableContact().document;
+    auto update = javelin::app::prepareSaveContact(
+        {
+            .accountId = "contacts-account",
+            .contactId = "contact-1",
+            .contact = editableContact(),
+        },
+        cached);
     REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(update));
     CHECK(std::get<javelin::jmap::api::ContactCardSetRequest>(update).update.contains("contact-1"));
 }
@@ -119,11 +126,14 @@ TEST_CASE("clearing a contact field prepares an explicit removal patch", "[app][
     contact.document =
         R"({"id":"contact-1","uid":"contact-uid","kind":"individual","addressBookIds":{"book-1":true},"name":{"full":"Alice Example"},"emails":{"test":{"address":"old@example.test","label":"Test"}}})";
     contact.emails.clear();
-    auto prepared = javelin::app::prepareSaveContact({
-        .accountId = "contacts-account",
-        .contactId = "contact-1",
-        .contact = std::move(contact),
-    });
+    const auto cached = contact.document;
+    auto prepared = javelin::app::prepareSaveContact(
+        {
+            .accountId = "contacts-account",
+            .contactId = "contact-1",
+            .contact = std::move(contact),
+        },
+        cached);
     REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(prepared));
     const auto& patch =
         std::get<javelin::jmap::api::ContactCardSetRequest>(prepared).update.at("contact-1").json;
@@ -135,6 +145,44 @@ TEST_CASE("clearing a contact field prepares an explicit removal patch", "[app][
         patch);
     REQUIRE(std::holds_alternative<std::string>(projected));
     CHECK(std::get<std::string>(projected).find(R"("emails")") == std::string::npos);
+}
+
+TEST_CASE("contact updates include working-document edits absent from the cached card",
+          "[app][contacts]")
+{
+    auto contact = editableContact();
+    const std::string cached =
+        R"({"id":"contact-1","uid":"contact-uid","kind":"individual","addressBookIds":{"book-1":true},"name":{"full":"Alice Example"}})";
+    // The editor's working document already carries an uploaded photo.
+    contact.document =
+        R"({"id":"contact-1","uid":"contact-uid","kind":"individual","addressBookIds":{"book-1":true},"name":{"full":"Alice Example"},"media":{"photo":{"kind":"photo","blobId":"blob-1","mediaType":"image/png"}}})";
+    auto prepared = javelin::app::prepareSaveContact(
+        {
+            .accountId = "contacts-account",
+            .contactId = "contact-1",
+            .contact = std::move(contact),
+        },
+        cached);
+    REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(prepared));
+    const auto& patch =
+        std::get<javelin::jmap::api::ContactCardSetRequest>(prepared).update.at("contact-1").json;
+    CHECK(patch.find("blob-1") != std::string::npos);
+
+    const auto projected = javelin::jmap::api::applyPatchObject(cached, patch);
+    REQUIRE(std::holds_alternative<std::string>(projected));
+    CHECK(std::get<std::string>(projected).find("blob-1") != std::string::npos);
+}
+
+TEST_CASE("contact updates fail clearly without a cached card", "[app][contacts]")
+{
+    auto prepared = javelin::app::prepareSaveContact(
+        {
+            .accountId = "contacts-account",
+            .contactId = "contact-1",
+            .contact = editableContact(),
+        },
+        std::nullopt);
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(prepared));
 }
 
 TEST_CASE("contact commands validate documents before protocol submission", "[app][contacts]")

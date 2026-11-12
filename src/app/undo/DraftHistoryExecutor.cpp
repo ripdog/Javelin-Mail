@@ -50,6 +50,8 @@ namespace javelin::app::undo
         {
             snapshot.composeSessionId = composeSessionId;
             snapshot.draftEmailId = currentDraftEmailId;
+            // Superseded drafts are compose-session cleanup state, never server draft content.
+            snapshot.supersededDrafts.clear();
             for (auto& attachment : snapshot.attachments)
                 attachment.localFilePath.clear();
             return snapshot;

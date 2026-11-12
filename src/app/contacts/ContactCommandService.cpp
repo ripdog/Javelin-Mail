@@ -178,7 +178,23 @@ namespace javelin::app
     QCoro::Task<javelin::jmap::contacts::ContactMutationResult>
     ContactCommandService::saveContact(std::string ownerAccountId, SaveContactCommand command)
     {
-        auto prepared = prepareSaveContact(std::move(command));
+        std::optional<std::string> currentDocument;
+        if (command.contactId.has_value() && !command.contactId->empty())
+        {
+            const auto cached =
+                m_contactRepository.findContact(command.accountId, *command.contactId);
+            if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&cached))
+                co_return javelin::jmap::operationError(*error);
+            const auto& contact =
+                std::get<std::optional<javelin::jmap::contacts::ContactSummary>>(cached);
+            if (!contact.has_value())
+                co_return javelin::jmap::OperationError{
+                    .code = javelin::jmap::OperationErrorCode::NotFound,
+                    .message = i18n("The contact is no longer available."),
+                };
+            currentDocument = contact->document;
+        }
+        auto prepared = prepareSaveContact(std::move(command), currentDocument);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&prepared))
             co_return *error;
         co_return co_await submitContactCards(
