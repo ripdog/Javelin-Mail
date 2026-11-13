@@ -82,6 +82,32 @@ namespace javelin::jmap::api
         std::vector<std::string> notFound;
     };
 
+    // Server-computed UTC timing for CalendarEvent objects. JMAP Calendars forbids requesting
+    // "recurrenceOverrides" together with "utcStart"/"utcEnd", so clients that need both read
+    // the timing through a separate CalendarEvent/get in the same request.
+    struct CalendarEventTimingGetRequest
+    {
+        std::string accountId;
+        std::optional<std::vector<std::string>> ids;
+        std::optional<GetRequest::ResultReference> idsReference;
+        calendar::TimeZoneId timeZone{.value = "Etc/UTC"};
+    };
+
+    struct CalendarEventTiming
+    {
+        std::string id;
+        std::optional<calendar::UtcInstant> utcStart;
+        std::optional<calendar::UtcInstant> utcEnd;
+    };
+
+    struct CalendarEventTimingGetResponse
+    {
+        std::string accountId;
+        std::string state;
+        std::vector<CalendarEventTiming> list;
+        std::vector<std::string> notFound;
+    };
+
     struct CalendarEventChangesResponse : ChangesResponse
     {
     };
@@ -229,6 +255,13 @@ namespace javelin::jmap::api
     calendarEventQuery(const CalendarEventQueryRequest& request);
     [[nodiscard]] std::optional<MethodRequest<CalendarEventGetResponse>>
     calendarEventGet(const CalendarEventGetRequest& request);
+    [[nodiscard]] std::optional<MethodRequest<CalendarEventTimingGetResponse>>
+    calendarEventTimingGet(const CalendarEventTimingGetRequest& request);
+    // Copies UTC timing from a timing read of the same objects onto the events. Returns a
+    // diagnostic when the two reads do not describe the same account, state, and object set.
+    [[nodiscard]] std::optional<std::string>
+    mergeCalendarEventTimings(CalendarEventGetResponse& events,
+                              const CalendarEventTimingGetResponse& timings);
     [[nodiscard]] std::optional<MethodRequest<CalendarEventChangesResponse>>
     calendarEventChanges(const ChangesRequest& request);
     [[nodiscard]] std::optional<MethodRequest<CalendarEventSetResponse>>
@@ -252,6 +285,8 @@ namespace javelin::jmap::api
     parseCalendarEventQueryResponse(std::string_view json);
     [[nodiscard]] ParsedEnvelope<CalendarEventGetResponse>
     parseCalendarEventGetResponse(std::string_view json);
+    [[nodiscard]] ParsedEnvelope<CalendarEventTimingGetResponse>
+    parseCalendarEventTimingGetResponse(std::string_view json);
     [[nodiscard]] ParsedEnvelope<CalendarEventChangesResponse>
     parseCalendarEventChangesResponse(std::string_view json);
     [[nodiscard]] ParsedEnvelope<CalendarEventSetResponse>
@@ -315,6 +350,14 @@ namespace javelin::jmap::api
         static ParsedEnvelope<CalendarEventGetResponse> parse(std::string_view json)
         {
             return parseCalendarEventGetResponse(json);
+        }
+    };
+    template <> struct MethodResponseTraits<CalendarEventTimingGetResponse>
+    {
+        static constexpr std::string_view methodName = "CalendarEvent/get";
+        static ParsedEnvelope<CalendarEventTimingGetResponse> parse(std::string_view json)
+        {
+            return parseCalendarEventTimingGetResponse(json);
         }
     };
     template <> struct MethodResponseTraits<CalendarEventChangesResponse>

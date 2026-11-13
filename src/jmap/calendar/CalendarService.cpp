@@ -306,7 +306,40 @@ namespace javelin::jmap::calendar
             return operationError(value);
         }
 
-        const std::vector<std::string>& calendarEventReadProperties()
+        // JMAP Calendars forbids requesting "recurrenceOverrides" together with "utcStart" or
+        // "utcEnd". Base events need their overrides, so they are read with these properties
+        // and their UTC timing is read by a separate timing get in the same request.
+        const std::vector<std::string>& calendarEventDefinitionProperties()
+        {
+            static const std::vector<std::string> properties{
+                "id",
+                "baseEventId",
+                "recurrenceId",
+                "uid",
+                "calendarIds",
+                "title",
+                "description",
+                "locations",
+                "start",
+                "duration",
+                "timeZone",
+                "showWithoutTime",
+                "isDraft",
+                "isOrigin",
+                "status",
+                "organizerCalendarAddress",
+                "useDefaultAlerts",
+                "alerts",
+                "recurrenceRule",
+                "recurrenceOverrides",
+                "participants",
+            };
+            return properties;
+        }
+
+        // Reads whose overrides are not needed: server-expanded instances, whose
+        // "recurrenceOverrides" the server returns as null, and post-update timing reads.
+        const std::vector<std::string>& calendarEventTimedProperties()
         {
             static const std::vector<std::string> properties{
                 "id",
@@ -330,18 +363,24 @@ namespace javelin::jmap::calendar
                 "utcStart",
                 "utcEnd",
                 "recurrenceRule",
-                "recurrenceOverrides",
                 "participants",
             };
             return properties;
         }
+
+        enum class CalendarEventReadScope
+        {
+            ExpandedInstances,
+            BaseEvents,
+        };
 
         template <typename IsCurrent>
         QCoro::Task<BatchedCalendarEvents> getCalendarEventsBatched(
             CalendarProtocolClient& protocolClient, const LiveConnectionSettings& settings,
             const api::Session& session, const std::string& accountId,
             const std::vector<std::string>& ids, const TimeZoneId& displayTimeZone,
-            const std::size_t batchLimit, const std::string_view callId, IsCurrent isCurrent)
+            const std::size_t batchLimit, const CalendarEventReadScope scope,
+            const std::string_view callId, IsCurrent isCurrent)
         {
             if (batchLimit == 0)
                 co_return error(OperationErrorCode::UnsupportedCapability,
@@ -357,15 +396,17 @@ namespace javelin::jmap::calendar
                 std::vector<std::string> batch{ids.begin() + static_cast<std::ptrdiff_t>(offset),
                                                ids.begin() +
                                                    static_cast<std::ptrdiff_t>(offset + count)};
-                const auto request =
-                    api::calendarEventGet({.accountId = accountId,
-                                           .ids = std::move(batch),
-                                           .idsReference = std::nullopt,
-                                           .properties = calendarEventReadProperties(),
-                                           .recurrenceOverridesBefore = std::nullopt,
-                                           .recurrenceOverridesAfter = std::nullopt,
-                                           .reduceParticipants = false,
-                                           .timeZone = displayTimeZone});
+                const bool baseEvents = scope == CalendarEventReadScope::BaseEvents;
+                const auto request = api::calendarEventGet(
+                    {.accountId = accountId,
+                     .ids = batch,
+                     .idsReference = std::nullopt,
+                     .properties = baseEvents ? calendarEventDefinitionProperties()
+                                              : calendarEventTimedProperties(),
+                     .recurrenceOverridesBefore = std::nullopt,
+                     .recurrenceOverridesAfter = std::nullopt,
+                     .reduceParticipants = false,
+                     .timeZone = displayTimeZone});
                 if (!request)
                     co_return error(OperationErrorCode::InvalidRequest,
                                     QStringLiteral("Unable to serialize the calendar event "
@@ -373,6 +414,20 @@ namespace javelin::jmap::calendar
                 api::RequestBuilder builder;
                 builder.useCore().useCapability(std::string{api::calendarsCapabilityUri});
                 const auto handle = builder.call(*request, std::string{callId});
+                std::optional<api::CallHandle<api::CalendarEventTimingGetResponse>> timingHandle;
+                if (baseEvents)
+                {
+                    const auto timingRequest =
+                        api::calendarEventTimingGet({.accountId = accountId,
+                                                     .ids = std::move(batch),
+                                                     .idsReference = std::nullopt,
+                                                     .timeZone = displayTimeZone});
+                    if (!timingRequest)
+                        co_return error(OperationErrorCode::InvalidRequest,
+                                        QStringLiteral("Unable to serialize the calendar event "
+                                                       "timing request."));
+                    timingHandle = builder.call(*timingRequest, std::string{callId} + "-timing");
+                }
                 const auto result = co_await protocolClient.call(
                     context(settings, session, accountId), std::move(builder));
                 if (!isCurrent())
@@ -380,10 +435,21 @@ namespace javelin::jmap::calendar
                 const auto* envelope = std::get_if<api::ResponseEnvelope>(&result);
                 if (!envelope)
                     co_return callError(result);
-                const auto read = api::ResponseReader{*envelope}.require(handle);
+                const api::ResponseReader reader{*envelope};
+                const auto read = reader.require(handle);
                 if (const auto* readError = std::get_if<api::ResponseReaderError>(&read))
                     co_return responseError(*readError);
                 auto response = std::get<api::CalendarEventGetResponse>(read);
+                if (timingHandle)
+                {
+                    const auto timingRead = reader.require(*timingHandle);
+                    if (const auto* readError = std::get_if<api::ResponseReaderError>(&timingRead))
+                        co_return responseError(*readError);
+                    if (const auto mergeError = api::mergeCalendarEventTimings(
+                            response, std::get<api::CalendarEventTimingGetResponse>(timingRead)))
+                        co_return error(OperationErrorCode::ProtocolViolation,
+                                        QString::fromStdString(*mergeError));
+                }
                 if (!firstBatch && response.state != combined.state)
                     co_return error(
                         OperationErrorCode::ProtocolViolation,
@@ -2100,7 +2166,8 @@ namespace javelin::jmap::calendar
                 : std::numeric_limits<std::size_t>::max();
         auto result = co_await getCalendarEventsBatched(
             *this, settings, session, accountId, eventIds, TimeZoneId{.value = "Etc/UTC"},
-            batchLimit, "calendar-history-get", [] { return true; });
+            batchLimit, CalendarEventReadScope::BaseEvents, "calendar-history-get",
+            [] { return true; });
         if (const auto* serviceError = std::get_if<OperationError>(&result))
             co_return *serviceError;
         if (std::holds_alternative<SupersededRefresh>(result))
@@ -3755,7 +3822,8 @@ namespace javelin::jmap::calendar
                     : std::numeric_limits<std::size_t>::max();
             auto getResult = co_await getCalendarEventsBatched(
                 m_protocolClient, settings, session, accountId, eventIds, displayTimeZone,
-                batchLimit, "calendar-event-get", [this, &ownerAccountId, generation]
+                batchLimit, CalendarEventReadScope::ExpandedInstances, "calendar-event-get",
+                [this, &ownerAccountId, generation]
                 { return isCurrentRefresh(ownerAccountId, generation); });
             if (std::holds_alternative<SupersededRefresh>(getResult))
                 co_return summary;
@@ -3764,7 +3832,8 @@ namespace javelin::jmap::calendar
             auto events = std::get<api::CalendarEventGetResponse>(std::move(getResult));
             auto baseGetResult = co_await getCalendarEventsBatched(
                 m_protocolClient, settings, session, accountId, baseEventIds, displayTimeZone,
-                batchLimit, "calendar-base-event-get", [this, &ownerAccountId, generation]
+                batchLimit, CalendarEventReadScope::BaseEvents, "calendar-base-event-get",
+                [this, &ownerAccountId, generation]
                 { return isCurrentRefresh(ownerAccountId, generation); });
             if (std::holds_alternative<SupersededRefresh>(baseGetResult))
                 co_return summary;
@@ -3841,8 +3910,8 @@ namespace javelin::jmap::calendar
             {
                 auto recoveredGetResult = co_await getCalendarEventsBatched(
                     m_protocolClient, settings, session, accountId, recoveredBaseIds,
-                    displayTimeZone, batchLimit, "calendar-base-event-recovery-get",
-                    [this, &ownerAccountId, generation]
+                    displayTimeZone, batchLimit, CalendarEventReadScope::BaseEvents,
+                    "calendar-base-event-recovery-get", [this, &ownerAccountId, generation]
                     { return isCurrentRefresh(ownerAccountId, generation); });
                 if (std::holds_alternative<SupersededRefresh>(recoveredGetResult))
                     co_return summary;
@@ -4650,7 +4719,7 @@ namespace javelin::jmap::calendar
                 .accountId = request.accountId,
                 .ids = timingUpdateIds,
                 .idsReference = std::nullopt,
-                .properties = calendarEventReadProperties(),
+                .properties = calendarEventTimedProperties(),
                 .recurrenceOverridesBefore = std::nullopt,
                 .recurrenceOverridesAfter = std::nullopt,
                 .reduceParticipants = false,
@@ -4689,7 +4758,7 @@ namespace javelin::jmap::calendar
                 .accountId = request.accountId,
                 .ids = std::nullopt,
                 .idsReference = api::resultReference(*queryHandle, "/ids"),
-                .properties = calendarEventReadProperties(),
+                .properties = calendarEventTimedProperties(),
                 .recurrenceOverridesBefore = std::nullopt,
                 .recurrenceOverridesAfter = std::nullopt,
                 .reduceParticipants = false,

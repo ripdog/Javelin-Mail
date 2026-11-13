@@ -3,7 +3,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 TEST_CASE("calendar event notification methods serialize draft-26 arguments",
           "[jmap][calendar][invitation]")
@@ -167,6 +170,104 @@ TEST_CASE("calendar event get serializes result-referenced query ids", "[jmap][c
             R"("#ids":{"resultOf":"expanded-query","name":"CalendarEvent/query","path":"/ids"})") !=
         std::string::npos);
     CHECK(request->arguments.find(R"("ids")") == std::string::npos);
+}
+
+TEST_CASE("calendar event get refuses recurrence overrides with UTC timing", "[jmap][calendar]")
+{
+    // JMAP Calendars, CalendarEvent/get: if "utcStart" or "utcEnd" is requested,
+    // "recurrenceOverrides" MUST NOT be requested.
+    const auto get = [](std::vector<std::string> properties)
+    {
+        return javelin::jmap::api::calendarEventGet({
+            .accountId = "a1",
+            .ids = std::vector<std::string>{"e1"},
+            .idsReference = std::nullopt,
+            .properties = std::move(properties),
+            .recurrenceOverridesBefore = std::nullopt,
+            .recurrenceOverridesAfter = std::nullopt,
+            .reduceParticipants = false,
+            .timeZone = {.value = "Pacific/Auckland"},
+        });
+    };
+
+    CHECK_FALSE(get({"id", "utcStart", "recurrenceOverrides"}).has_value());
+    CHECK_FALSE(get({"id", "utcEnd", "recurrenceOverrides"}).has_value());
+    CHECK(get({"id", "utcStart", "utcEnd", "recurrenceRule"}).has_value());
+    CHECK(get({"id", "recurrenceRule", "recurrenceOverrides"}).has_value());
+}
+
+TEST_CASE("calendar event timing get reads only UTC timing", "[jmap][calendar]")
+{
+    const auto request = javelin::jmap::api::calendarEventTimingGet({
+        .accountId = "a1",
+        .ids = std::vector<std::string>{"e1", "e2"},
+        .idsReference = std::nullopt,
+        .timeZone = {.value = "Pacific/Auckland"},
+    });
+
+    REQUIRE(request.has_value());
+    CHECK(request->name == "CalendarEvent/get");
+    CHECK(request->arguments.find(R"("ids":["e1","e2"])") != std::string::npos);
+    CHECK(request->arguments.find(R"("properties":["id","utcStart","utcEnd"])") !=
+          std::string::npos);
+    CHECK(request->arguments.find(R"("timeZone":"Pacific/Auckland")") != std::string::npos);
+
+    const auto parsed = javelin::jmap::api::parseCalendarEventTimingGetResponse(
+        R"({"accountId":"a1","state":"s1","list":[{"id":"e1","utcStart":"2026-03-02T20:00:00Z","utcEnd":"2026-03-02T21:00:00Z"},{"id":"e2"}],"notFound":["e3"]})");
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.value->list.size() == 2);
+    CHECK(parsed.value->list[0].id == "e1");
+    REQUIRE(parsed.value->list[0].utcStart.has_value());
+    CHECK(parsed.value->list[0].utcStart->value == "2026-03-02T20:00:00Z");
+    REQUIRE(parsed.value->list[0].utcEnd.has_value());
+    CHECK(parsed.value->list[0].utcEnd->value == "2026-03-02T21:00:00Z");
+    CHECK_FALSE(parsed.value->list[1].utcStart.has_value());
+    CHECK_FALSE(parsed.value->list[1].utcEnd.has_value());
+    CHECK(parsed.value->notFound == std::vector<std::string>{"e3"});
+}
+
+TEST_CASE("calendar event timing merge requires the same read", "[jmap][calendar]")
+{
+    const auto events = []
+    {
+        auto parsed = javelin::jmap::api::parseCalendarEventGetResponse(
+            R"({"accountId":"a1","state":"s1","list":[{"@type":"Event","id":"e1","uid":"u1","calendarIds":{"work":true},"title":"Weekly","start":"2026-03-03T09:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","recurrenceRule":{"@type":"RecurrenceRule","frequency":"weekly"},"recurrenceOverrides":{"2026-03-10T09:00:00":{"title":"Moved"}}}],"notFound":["gone"]})");
+        REQUIRE(parsed.ok());
+        return *parsed.value;
+    };
+    const javelin::jmap::api::CalendarEventTimingGetResponse timings{
+        .accountId = "a1",
+        .state = "s1",
+        .list = {{.id = "e1",
+                  .utcStart = javelin::jmap::calendar::UtcInstant{.value = "2026-03-02T20:00:00Z"},
+                  .utcEnd = javelin::jmap::calendar::UtcInstant{.value = "2026-03-02T21:00:00Z"}}},
+        .notFound = {"gone"},
+    };
+
+    auto merged = events();
+    REQUIRE_FALSE(javelin::jmap::api::mergeCalendarEventTimings(merged, timings).has_value());
+    REQUIRE(merged.list.size() == 1);
+    REQUIRE(merged.list.front().utcStart.has_value());
+    CHECK(merged.list.front().utcStart->value == "2026-03-02T20:00:00Z");
+    REQUIRE(merged.list.front().utcEnd.has_value());
+    CHECK(merged.list.front().utcEnd->value == "2026-03-02T21:00:00Z");
+    CHECK(merged.list.front().recurrenceOverrides.contains("2026-03-10T09:00:00"));
+
+    auto otherState = timings;
+    otherState.state = "s2";
+    auto stateTarget = events();
+    CHECK(javelin::jmap::api::mergeCalendarEventTimings(stateTarget, otherState).has_value());
+
+    auto otherObject = timings;
+    otherObject.list.front().id = "e2";
+    auto objectTarget = events();
+    CHECK(javelin::jmap::api::mergeCalendarEventTimings(objectTarget, otherObject).has_value());
+
+    auto missingObject = timings;
+    missingObject.list.clear();
+    missingObject.notFound.push_back("e1");
+    auto missingTarget = events();
+    CHECK(javelin::jmap::api::mergeCalendarEventTimings(missingTarget, missingObject).has_value());
 }
 
 TEST_CASE("participant identity get uses the calendars account", "[jmap][calendar][scheduling]")

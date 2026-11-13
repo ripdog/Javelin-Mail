@@ -93,6 +93,8 @@ namespace javelin::app
             co_return std::get<Response>(read);
         }
 
+        // JMAP Calendars forbids requesting "recurrenceOverrides" together with "utcStart" or
+        // "utcEnd"; getEvents reads UTC timing with a separate timing get in the same request.
         [[nodiscard]] const std::vector<std::string>& eventProperties()
         {
             static const std::vector<std::string> properties{"id",
@@ -113,8 +115,6 @@ namespace javelin::app
                                                              "organizerCalendarAddress",
                                                              "useDefaultAlerts",
                                                              "alerts",
-                                                             "utcStart",
-                                                             "utcEnd",
                                                              "recurrenceRule",
                                                              "recurrenceOverrides",
                                                              "participants"};
@@ -167,22 +167,46 @@ namespace javelin::app
                                                    static_cast<std::ptrdiff_t>(offset + count)};
                 const auto method =
                     javelin::jmap::api::calendarEventGet({.accountId = accountId,
-                                                          .ids = std::move(batch),
+                                                          .ids = batch,
                                                           .idsReference = std::nullopt,
                                                           .properties = eventProperties(),
                                                           .recurrenceOverridesBefore = std::nullopt,
                                                           .recurrenceOverridesAfter = std::nullopt,
                                                           .reduceParticipants = false,
                                                           .timeZone = zone});
-                if (!method)
+                const auto timingMethod =
+                    javelin::jmap::api::calendarEventTimingGet({.accountId = accountId,
+                                                                .ids = std::move(batch),
+                                                                .idsReference = std::nullopt,
+                                                                .timeZone = zone});
+                if (!method || !timingMethod)
                     co_return CallFailure{
                         .message = QStringLiteral("Unable to serialize CalendarEvent/get")};
-                auto response = co_await call(protocolClient, settings, session, accountId, *method,
-                                              "calendar-invitation-event-get");
-                if (const auto* failure = std::get_if<CallFailure>(&response))
-                    co_return *failure;
-                auto page =
-                    std::get<javelin::jmap::api::CalendarEventGetResponse>(std::move(response));
+                javelin::jmap::api::RequestBuilder builder;
+                builder.useCore().useCapability(
+                    std::string{javelin::jmap::api::calendarsCapabilityUri});
+                const auto handle = builder.call(*method, "calendar-invitation-event-get");
+                const auto timingHandle =
+                    builder.call(*timingMethod, "calendar-invitation-event-get-timing");
+                const auto result = co_await protocolClient.call(
+                    context(settings, session, accountId), std::move(builder));
+                const auto* envelope = std::get_if<javelin::jmap::api::ResponseEnvelope>(&result);
+                if (envelope == nullptr)
+                    co_return CallFailure{.message =
+                                              QStringLiteral("JMAP calendar request failed")};
+                const javelin::jmap::api::ResponseReader reader{*envelope};
+                const auto read = reader.require(handle);
+                if (const auto* error = std::get_if<javelin::jmap::api::ResponseReaderError>(&read))
+                    co_return CallFailure{.message = QString::fromStdString(error->message)};
+                const auto timingRead = reader.require(timingHandle);
+                if (const auto* error =
+                        std::get_if<javelin::jmap::api::ResponseReaderError>(&timingRead))
+                    co_return CallFailure{.message = QString::fromStdString(error->message)};
+                auto page = std::get<javelin::jmap::api::CalendarEventGetResponse>(read);
+                if (const auto mergeError = javelin::jmap::api::mergeCalendarEventTimings(
+                        page,
+                        std::get<javelin::jmap::api::CalendarEventTimingGetResponse>(timingRead)))
+                    co_return CallFailure{.message = QString::fromStdString(*mergeError)};
                 if (first)
                 {
                     combined.state = page.state;

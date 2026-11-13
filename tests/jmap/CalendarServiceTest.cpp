@@ -10,6 +10,8 @@
 #include "jmap/sync/ConsistencyDomain.h"
 #include "jmap/sync/MutationJournal.h"
 
+#include "CalendarEventTimingFixture.h"
+
 #include <QCoroTask>
 
 #include <QCoreApplication>
@@ -21,6 +23,8 @@
 #include <algorithm>
 #include <functional>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -629,13 +633,14 @@ TEST_CASE("calendar metadata refresh is independent from visible range materiali
                              .callId = "calendar-event-get"}},
         .createdIds = std::nullopt,
         .sessionState = "s3"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses = {{.name = "CalendarEvent/get",
-                             .arguments =
-                                 R"({"accountId":"a1","state":"e1","list":[],"notFound":[]})",
-                             .callId = "calendar-base-event-get"}},
-        .createdIds = std::nullopt,
-        .sessionState = "s3"});
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses = {{.name = "CalendarEvent/get",
+                                 .arguments =
+                                     R"({"accountId":"a1","state":"e1","list":[],"notFound":[]})",
+                                 .callId = "calendar-base-event-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "s3"}));
 
     const auto range = QCoro::waitFor(sync.refresh(
         settings, "a1",
@@ -704,13 +709,14 @@ TEST_CASE("authoritative calendar range refresh replaces stale metadata at the s
                              .callId = "calendar-event-get"}},
         .createdIds = std::nullopt,
         .sessionState = "s2"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses = {{.name = "CalendarEvent/get",
-                             .arguments =
-                                 R"({"accountId":"a1","state":"e1","list":[],"notFound":[]})",
-                             .callId = "calendar-base-event-get"}},
-        .createdIds = std::nullopt,
-        .sessionState = "s2"});
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses = {{.name = "CalendarEvent/get",
+                                 .arguments =
+                                     R"({"accountId":"a1","state":"e1","list":[],"notFound":[]})",
+                                 .callId = "calendar-base-event-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "s2"}));
 
     javelin::jmap::calendar::CalendarProtocolClient protocol{connection, transport};
     javelin::jmap::calendar::CalendarSyncEngine sync{connection, protocol};
@@ -776,13 +782,14 @@ TEST_CASE("calendar reminder horizon respects the server expansion duration limi
                              .callId = "calendar-event-get"}},
         .createdIds = std::nullopt,
         .sessionState = "s2"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses = {{.name = "CalendarEvent/get",
-                             .arguments =
-                                 R"({"accountId":"a1","state":"e1","list":[],"notFound":[]})",
-                             .callId = "calendar-base-event-get"}},
-        .createdIds = std::nullopt,
-        .sessionState = "s2"});
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses = {{.name = "CalendarEvent/get",
+                                 .arguments =
+                                     R"({"accountId":"a1","state":"e1","list":[],"notFound":[]})",
+                                 .callId = "calendar-base-event-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "s2"}));
 
     javelin::jmap::calendar::CalendarProtocolClient protocol{connection, transport};
     javelin::jmap::calendar::CalendarSyncEngine sync{connection, protocol};
@@ -1256,14 +1263,15 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
               .callId = "calendar-event-get"}},
         .createdIds = std::nullopt,
         .sessionState = "session-6"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses =
-            {{.name = "CalendarEvent/get",
-              .arguments =
-                  R"({"accountId":"a1","state":"event-state-9","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Changed remotely","start":"2026-07-13T10:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true}],"notFound":[]})",
-              .callId = "calendar-base-event-get"}},
-        .createdIds = std::nullopt,
-        .sessionState = "session-7"});
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "CalendarEvent/get",
+                  .arguments =
+                      R"({"accountId":"a1","state":"event-state-9","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Changed remotely","start":"2026-07-13T10:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true}],"notFound":[]})",
+                  .callId = "calendar-base-event-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-7"}));
     const auto changed = QCoro::waitFor(sync.refreshChanged(
         {.sessionUrl = "https://example.test/.well-known/jmap",
          .loginEmail = "alice@example.test",
@@ -1274,8 +1282,9 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
     REQUIRE(std::holds_alternative<javelin::jmap::calendar::RefreshedRange>(changed));
     CHECK(std::get<javelin::jmap::calendar::RefreshedRange>(changed).accountCount == 1);
     REQUIRE(transport.request.has_value());
-    REQUIRE(transport.request->envelope.methodCalls.size() == 1);
-    CHECK(transport.request->envelope.methodCalls.front().name == "CalendarEvent/get");
+    REQUIRE(transport.request->envelope.methodCalls.size() == 2);
+    CHECK(transport.request->envelope.methodCalls[0].callId == "calendar-base-event-get");
+    CHECK(transport.request->envelope.methodCalls[1].callId == "calendar-base-event-get-timing");
     const auto changedWindow =
         calendars.loadWindow("a1", {.value = "2026-06-29T00:00:00"},
                              {.value = "2026-08-10T00:00:00"}, {.value = "Pacific/Auckland"});
@@ -1374,10 +1383,10 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
         getResponse("calendar-event-get", "expanded-1", "expanded-uid-1", "2026-07-20T09:00:00"));
     transport.results.push_back(
         getResponse("calendar-event-get", "expanded-2", "expanded-uid-2", "2026-07-21T09:00:00"));
-    transport.results.push_back(
-        getResponse("calendar-base-event-get", "base-1", "base-uid-1", "2026-07-20T09:00:00"));
-    transport.results.push_back(
-        getResponse("calendar-base-event-get", "base-2", "base-uid-2", "2026-07-21T09:00:00"));
+    transport.results.push_back(javelin::test::withCalendarEventTimings(
+        getResponse("calendar-base-event-get", "base-1", "base-uid-1", "2026-07-20T09:00:00")));
+    transport.results.push_back(javelin::test::withCalendarEventTimings(
+        getResponse("calendar-base-event-get", "base-2", "base-uid-2", "2026-07-21T09:00:00")));
 
     const auto batched = QCoro::waitFor(sync.refresh(settings, "a1", interval, zone));
 
@@ -1386,10 +1395,18 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
     REQUIRE(transport.requests.size() == requestCount + 5);
     for (auto index = requestCount + 1; index < transport.requests.size(); ++index)
     {
-        REQUIRE(transport.requests[index].envelope.methodCalls.size() == 1);
-        const auto& arguments = transport.requests[index].envelope.methodCalls.front().arguments;
-        CHECK_FALSE(arguments.find(R"("expanded-1","expanded-2")") != std::string::npos);
-        CHECK_FALSE(arguments.find(R"("base-1","base-2")") != std::string::npos);
+        const auto& calls = transport.requests[index].envelope.methodCalls;
+        // Base reads pair each batch with a timing get for exactly the same ids.
+        REQUIRE(calls.size() == (index < requestCount + 3 ? 1U : 2U));
+        for (const auto& call : calls)
+        {
+            CHECK_FALSE(call.arguments.find(R"("expanded-1","expanded-2")") != std::string::npos);
+            CHECK_FALSE(call.arguments.find(R"("base-1","base-2")") != std::string::npos);
+        }
+        if (calls.size() == 2)
+            CHECK(calls[1].arguments.find(index == requestCount + 3
+                                              ? R"("ids":["base-1"])"
+                                              : R"("ids":["base-2"])") != std::string::npos);
     }
 
     const auto editable = event();
@@ -1552,12 +1569,16 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
     for (const auto* callId :
          {"calendar-event-get", "calendar-base-event-get", "calendar-history-get"})
     {
+        javelin::jmap::api::ResponseEnvelope envelope{
+            .methodResponses = {{.name = "CalendarEvent/get",
+                                 .arguments = sameStateEvent,
+                                 .callId = callId}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-same-get"};
         transport.results.push_back(
-            javelin::jmap::api::ResponseEnvelope{.methodResponses = {{.name = "CalendarEvent/get",
-                                                                      .arguments = sameStateEvent,
-                                                                      .callId = callId}},
-                                                 .createdIds = std::nullopt,
-                                                 .sessionState = "session-same-get"});
+            std::string_view{callId} == "calendar-event-get"
+                ? std::move(envelope)
+                : javelin::test::withCalendarEventTimings(std::move(envelope)));
     }
 
     const auto sameStateRefresh = QCoro::waitFor(sync.refresh(settings, "a1", interval, zone));
@@ -1609,22 +1630,24 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
               .callId = "calendar-event-get"}},
         .createdIds = std::nullopt,
         .sessionState = "session-stale-expanded"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses =
-            {{.name = "CalendarEvent/get",
-              .arguments =
-                  R"({"accountId":"a1","state":"event-stale","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Stale","start":"2026-07-13T09:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true,"recurrenceRule":{"@type":"RecurrenceRule","frequency":"daily","interval":1,"count":3}}],"notFound":[]})",
-              .callId = "calendar-base-event-get"}},
-        .createdIds = std::nullopt,
-        .sessionState = "session-stale-base"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses =
-            {{.name = "CalendarEvent/get",
-              .arguments =
-                  R"({"accountId":"a1","state":"event-stale","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Stale","start":"2026-07-13T09:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true,"recurrenceRule":{"@type":"RecurrenceRule","frequency":"daily","interval":1,"count":3}}],"notFound":[]})",
-              .callId = "calendar-history-get"}},
-        .createdIds = std::nullopt,
-        .sessionState = "session-stale-authoritative"});
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "CalendarEvent/get",
+                  .arguments =
+                      R"({"accountId":"a1","state":"event-stale","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Stale","start":"2026-07-13T09:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true,"recurrenceRule":{"@type":"RecurrenceRule","frequency":"daily","interval":1,"count":3}}],"notFound":[]})",
+                  .callId = "calendar-base-event-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-stale-base"}));
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "CalendarEvent/get",
+                  .arguments =
+                      R"({"accountId":"a1","state":"event-stale","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Stale","start":"2026-07-13T09:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true,"recurrenceRule":{"@type":"RecurrenceRule","frequency":"daily","interval":1,"count":3}}],"notFound":[]})",
+                  .callId = "calendar-history-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-stale-authoritative"}));
 
     const auto staleRefresh = QCoro::waitFor(sync.refresh(settings, "a1", interval, zone));
 
@@ -2128,14 +2151,15 @@ TEST_CASE("calendar event changes rematerialize the visible range in its display
               .callId = "calendar-event-get"}},
         .createdIds = std::nullopt,
         .sessionState = "session-4"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses =
-            {{.name = "CalendarEvent/get",
-              .arguments =
-                  R"({"accountId":"a1","state":"event-state-2","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Changed remotely","start":"2026-09-01T08:30:00","duration":"PT1H","timeZone":"America/Los_Angeles","showWithoutTime":false,"isDraft":false,"isOrigin":true,"utcStart":"2026-09-01T15:30:00Z","utcEnd":"2026-09-01T16:30:00Z"}],"notFound":[]})",
-              .callId = "calendar-base-event-get"}},
-        .createdIds = std::nullopt,
-        .sessionState = "session-5"});
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "CalendarEvent/get",
+                  .arguments =
+                      R"({"accountId":"a1","state":"event-state-2","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Changed remotely","start":"2026-09-01T08:30:00","duration":"PT1H","timeZone":"America/Los_Angeles","showWithoutTime":false,"isDraft":false,"isOrigin":true,"utcStart":"2026-09-01T15:30:00Z","utcEnd":"2026-09-01T16:30:00Z"}],"notFound":[]})",
+                  .callId = "calendar-base-event-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-5"}));
 
     javelin::jmap::calendar::CalendarProtocolClient protocol{connection, transport};
     javelin::jmap::calendar::CalendarSyncEngine sync{connection, protocol};
@@ -2155,10 +2179,28 @@ TEST_CASE("calendar event changes rematerialize the visible range in its display
     CHECK(transport.requests[1].envelope.methodCalls[0].name == "Calendar/get");
     CHECK(transport.requests[1].envelope.methodCalls[1].name == "CalendarEvent/query");
     CHECK(transport.requests[1].envelope.methodCalls[2].name == "CalendarEvent/query");
+    // JMAP Calendars forbids requesting recurrenceOverrides together with utcStart/utcEnd.
+    const auto requestsProperty =
+        [](const javelin::jmap::api::MethodInvocation& call, const std::string_view property)
+    { return call.arguments.find("\"" + std::string{property} + "\"") != std::string::npos; };
     REQUIRE(transport.requests[2].envelope.methodCalls.size() == 1);
-    CHECK(transport.requests[2].envelope.methodCalls.front().name == "CalendarEvent/get");
-    REQUIRE(transport.requests[3].envelope.methodCalls.size() == 1);
-    CHECK(transport.requests[3].envelope.methodCalls.front().name == "CalendarEvent/get");
+    const auto& expandedGet = transport.requests[2].envelope.methodCalls.front();
+    CHECK(expandedGet.name == "CalendarEvent/get");
+    CHECK(requestsProperty(expandedGet, "utcStart"));
+    CHECK_FALSE(requestsProperty(expandedGet, "recurrenceOverrides"));
+    REQUIRE(transport.requests[3].envelope.methodCalls.size() == 2);
+    const auto& baseGet = transport.requests[3].envelope.methodCalls[0];
+    CHECK(baseGet.name == "CalendarEvent/get");
+    CHECK(baseGet.callId == "calendar-base-event-get");
+    CHECK(requestsProperty(baseGet, "recurrenceOverrides"));
+    CHECK_FALSE(requestsProperty(baseGet, "utcStart"));
+    CHECK_FALSE(requestsProperty(baseGet, "utcEnd"));
+    const auto& baseTimingGet = transport.requests[3].envelope.methodCalls[1];
+    CHECK(baseTimingGet.name == "CalendarEvent/get");
+    CHECK(baseTimingGet.callId == "calendar-base-event-get-timing");
+    CHECK(baseTimingGet.arguments.find(R"("properties":["id","utcStart","utcEnd"])") !=
+          std::string::npos);
+    CHECK(baseTimingGet.arguments.find(R"("ids":["event-1"])") != std::string::npos);
 
     const auto listed = calendars.listCalendars("a1");
     REQUIRE(std::holds_alternative<std::vector<javelin::jmap::calendar::Calendar>>(listed));
@@ -2171,6 +2213,8 @@ TEST_CASE("calendar event changes rematerialize the visible range in its display
     REQUIRE(cached.has_value());
     REQUIRE(cached->events.size() == 1);
     CHECK(cached->events.front().title == "Changed remotely");
+    REQUIRE(cached->events.front().utcEnd.has_value());
+    CHECK(cached->events.front().utcEnd->value == "2026-09-01T16:30:00Z");
     REQUIRE(cached->occurrences.size() == 1);
     CHECK(cached->occurrences.front().localStart.value == "2026-09-01T08:30:00");
     REQUIRE(cached->occurrences.front().utcStart.has_value());
@@ -2283,14 +2327,15 @@ TEST_CASE("calendar event state mismatch refreshes rebases and retries",
               .callId = "calendar-event-get"}},
         .createdIds = std::nullopt,
         .sessionState = "session-refresh-expanded-get"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses =
-            {{.name = "CalendarEvent/get",
-              .arguments =
-                  R"({"accountId":"a1","state":"event-state-2","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Remote title","start":"2026-07-13T09:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true,"useDefaultAlerts":false}],"notFound":[]})",
-              .callId = "calendar-base-event-get"}},
-        .createdIds = std::nullopt,
-        .sessionState = "session-refresh-base-get"});
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "CalendarEvent/get",
+                  .arguments =
+                      R"({"accountId":"a1","state":"event-state-2","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Remote title","start":"2026-07-13T09:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true,"useDefaultAlerts":false}],"notFound":[]})",
+                  .callId = "calendar-base-event-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-refresh-base-get"}));
     transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
         .methodResponses =
             {{.name = "CalendarEvent/set",
@@ -3867,13 +3912,15 @@ TEST_CASE("calendar refresh recovers a recurring base omitted by the bounded bas
               .callId = "calendar-event-get"}},
         .createdIds = std::nullopt,
         .sessionState = "session-water-expanded-get"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses =
-            {{.name = "CalendarEvent/get",
-              .arguments = R"({"accountId":"a1","state":"event-water","list":[],"notFound":[]})",
-              .callId = "calendar-base-event-get"}},
-        .createdIds = std::nullopt,
-        .sessionState = "session-water-empty-base-get"});
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "CalendarEvent/get",
+                  .arguments =
+                      R"({"accountId":"a1","state":"event-water","list":[],"notFound":[]})",
+                  .callId = "calendar-base-event-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-water-empty-base-get"}));
     transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
         .methodResponses =
             {{.name = "CalendarEvent/query",
@@ -3882,14 +3929,15 @@ TEST_CASE("calendar refresh recovers a recurring base omitted by the bounded bas
               .callId = "calendar-base-event-recovery-query"}},
         .createdIds = std::nullopt,
         .sessionState = "session-water-recovery-query"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses =
-            {{.name = "CalendarEvent/get",
-              .arguments =
-                  R"({"accountId":"a1","state":"event-water","list":[{"@type":"Event","id":"base-water","uid":"water-series-uid","calendarIds":{"work":true},"title":"Water Softener Running","start":"2026-01-08T02:20:00","duration":"PT2H10M","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true,"recurrenceRule":{"@type":"RecurrenceRule","frequency":"daily","interval":3}}],"notFound":[]})",
-              .callId = "calendar-base-event-recovery-get"}},
-        .createdIds = std::nullopt,
-        .sessionState = "session-water-recovery-get"});
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "CalendarEvent/get",
+                  .arguments =
+                      R"({"accountId":"a1","state":"event-water","list":[{"@type":"Event","id":"base-water","uid":"water-series-uid","calendarIds":{"work":true},"title":"Water Softener Running","start":"2026-01-08T02:20:00","duration":"PT2H10M","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true,"recurrenceRule":{"@type":"RecurrenceRule","frequency":"daily","interval":3}}],"notFound":[]})",
+                  .callId = "calendar-base-event-recovery-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-water-recovery-get"}));
 
     javelin::jmap::calendar::CalendarCacheReader reader{connection};
     javelin::jmap::calendar::CalendarProtocolClient protocol{connection, transport};

@@ -8,6 +8,8 @@
 #include "jmap/calendar/CalendarProtocolClient.h"
 #include "storage/sqlite/DatabaseConnection.h"
 
+#include "CalendarEventTimingFixture.h"
+
 #include <QCoroTask>
 
 #include <QCoreApplication>
@@ -19,6 +21,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
@@ -83,11 +86,15 @@ namespace
     javelin::jmap::api::ResponseEnvelope response(std::string name, std::string arguments,
                                                   std::string callId)
     {
-        return {.methodResponses = {{.name = std::move(name),
-                                     .arguments = std::move(arguments),
-                                     .callId = std::move(callId)}},
-                .createdIds = std::nullopt,
-                .sessionState = "session-2"};
+        const bool eventRead = callId == "calendar-invitation-event-get";
+        javelin::jmap::api::ResponseEnvelope envelope{
+            .methodResponses = {{.name = std::move(name),
+                                 .arguments = std::move(arguments),
+                                 .callId = std::move(callId)}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-2"};
+        // Invitation event reads pair the event get with its UTC timing get.
+        return eventRead ? javelin::test::withCalendarEventTimings(std::move(envelope)) : envelope;
     }
 
     javelin::jmap::api::Session calendarSession()
@@ -454,6 +461,25 @@ TEST_CASE("calendar invitation service resolves the next recurring occurrence fo
     CHECK(invitation.displayRecurrenceId->value == "2099-09-03T09:00:00");
     CHECK(invitation.displayTime.value == "2099-09-03T09:00:00");
     CHECK(transport.results.empty());
+
+    // JMAP Calendars forbids requesting recurrenceOverrides together with utcStart/utcEnd, so
+    // each event read is paired with a timing read of the same ids.
+    std::size_t eventReads = 0;
+    for (const auto& request : transport.requests)
+    {
+        const auto& calls = request.envelope.methodCalls;
+        if (calls.empty() || calls.front().callId != "calendar-invitation-event-get")
+            continue;
+        ++eventReads;
+        REQUIRE(calls.size() == 2);
+        CHECK(calls[0].arguments.find(R"("recurrenceOverrides")") != std::string::npos);
+        CHECK(calls[0].arguments.find(R"("utcStart")") == std::string::npos);
+        CHECK(calls[0].arguments.find(R"("utcEnd")") == std::string::npos);
+        CHECK(calls[1].callId == "calendar-invitation-event-get-timing");
+        CHECK(calls[1].arguments.find(R"("properties":["id","utcStart","utcEnd"])") !=
+              std::string::npos);
+    }
+    CHECK(eventReads == 2);
 }
 
 TEST_CASE("calendar invitation missing or empty baseline keeps authoritative state tokens",

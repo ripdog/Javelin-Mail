@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <array>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 
 namespace javelin::jmap::api::detail
@@ -282,6 +284,21 @@ namespace javelin::jmap::api::detail
         std::vector<std::string> notFound;
     };
 
+    struct RawEventTiming
+    {
+        std::string id;
+        std::optional<std::string> utcStart;
+        std::optional<std::string> utcEnd;
+    };
+
+    struct RawEventTimingGetResponse
+    {
+        std::string accountId;
+        std::string state;
+        std::vector<RawEventTiming> list;
+        std::vector<std::string> notFound;
+    };
+
     struct RawCalendarEventNotificationPerson
     {
         std::string name;
@@ -496,6 +513,9 @@ JAVELIN_GLZ_META(RawEventWrite, "@type", &T::type, "uid", &T::uid, "calendarIds"
                  &T::recurrenceRule, "recurrenceOverrides", &T::recurrenceOverrides, "participants",
                  &T::participants, "useDefaultAlerts", &T::useDefaultAlerts, "alerts", &T::alerts);
 JAVELIN_GLZ_META(RawEventGetResponse, "accountId", &T::accountId, "state", &T::state, "list",
+                 &T::list, "notFound", &T::notFound);
+JAVELIN_GLZ_META(RawEventTiming, "id", &T::id, "utcStart", &T::utcStart, "utcEnd", &T::utcEnd);
+JAVELIN_GLZ_META(RawEventTimingGetResponse, "accountId", &T::accountId, "state", &T::state, "list",
                  &T::list, "notFound", &T::notFound);
 JAVELIN_GLZ_META(RawCalendarEventNotificationPerson, "name", &T::name, "email", &T::email,
                  "principalId", &T::principalId, "calendarAddress", &T::calendarAddress);
@@ -1283,6 +1303,18 @@ namespace javelin::jmap::api
     std::optional<MethodRequest<CalendarEventGetResponse>>
     calendarEventGet(const CalendarEventGetRequest& request)
     {
+        if (request.properties)
+        {
+            const auto requests = [&](const std::string_view property)
+            {
+                return std::ranges::find(*request.properties, property) !=
+                       request.properties->end();
+            };
+            // JMAP Calendars, CalendarEvent/get: if "utcStart" or "utcEnd" is requested,
+            // "recurrenceOverrides" MUST NOT be requested.
+            if (requests("recurrenceOverrides") && (requests("utcStart") || requests("utcEnd")))
+                return std::nullopt;
+        }
         const auto arguments = serialize(detail::RawEventGetRequest{
             .accountId = request.accountId,
             .ids = request.ids,
@@ -1305,6 +1337,58 @@ namespace javelin::jmap::api
         return arguments ? std::optional{MethodRequest<CalendarEventGetResponse>{
                                .name = "CalendarEvent/get", .arguments = *arguments}}
                          : std::nullopt;
+    }
+
+    std::optional<MethodRequest<CalendarEventTimingGetResponse>>
+    calendarEventTimingGet(const CalendarEventTimingGetRequest& request)
+    {
+        const auto arguments = serialize(detail::RawEventGetRequest{
+            .accountId = request.accountId,
+            .ids = request.ids,
+            .idsReference = request.idsReference ? std::optional{detail::RawResultReference{
+                                                       .resultOf = request.idsReference->resultOf,
+                                                       .name = request.idsReference->name,
+                                                       .path = request.idsReference->path,
+                                                   }}
+                                                 : std::nullopt,
+            .properties = std::vector<std::string>{"id", "utcStart", "utcEnd"},
+            .recurrenceOverridesBefore = std::nullopt,
+            .recurrenceOverridesAfter = std::nullopt,
+            .reduceParticipants = false,
+            .timeZone = request.timeZone.value});
+        return arguments ? std::optional{MethodRequest<CalendarEventTimingGetResponse>{
+                               .name = "CalendarEvent/get", .arguments = *arguments}}
+                         : std::nullopt;
+    }
+
+    std::optional<std::string>
+    mergeCalendarEventTimings(CalendarEventGetResponse& events,
+                              const CalendarEventTimingGetResponse& timings)
+    {
+        if (events.accountId != timings.accountId)
+            return "CalendarEvent timing read returned a different account";
+        if (events.state != timings.state)
+            return "CalendarEvent timing read returned a different state";
+        std::unordered_set<std::string_view> eventNotFound{events.notFound.begin(),
+                                                           events.notFound.end()};
+        std::unordered_set<std::string_view> timingNotFound{timings.notFound.begin(),
+                                                            timings.notFound.end()};
+        if (eventNotFound != timingNotFound || events.list.size() != timings.list.size())
+            return "CalendarEvent timing read returned a different object set";
+        std::unordered_map<std::string_view, const CalendarEventTiming*> timingById;
+        timingById.reserve(timings.list.size());
+        for (const auto& timing : timings.list)
+            if (!timingById.emplace(timing.id, &timing).second)
+                return "CalendarEvent timing read returned a duplicate object";
+        for (auto& event : events.list)
+        {
+            const auto timing = timingById.find(event.id);
+            if (timing == timingById.end())
+                return "CalendarEvent timing read returned a different object set";
+            event.utcStart = timing->second->utcStart;
+            event.utcEnd = timing->second->utcEnd;
+        }
+        return std::nullopt;
     }
 
     std::optional<MethodRequest<CalendarEventChangesResponse>>
@@ -1549,6 +1633,29 @@ namespace javelin::jmap::api
                         .error = "Failed to decode a CalendarEvent recurrence override"};
             result.list.push_back(std::move(*parsedEvent));
         }
+        return {.value = std::move(result), .error = std::nullopt};
+    }
+
+    ParsedEnvelope<CalendarEventTimingGetResponse>
+    parseCalendarEventTimingGetResponse(std::string_view json)
+    {
+        auto raw = parseRaw<detail::RawEventTimingGetResponse>(json);
+        if (!raw.ok())
+            return {.value = std::nullopt, .error = raw.error};
+        CalendarEventTimingGetResponse result{.accountId = std::move(raw.value->accountId),
+                                              .state = std::move(raw.value->state),
+                                              .list = {},
+                                              .notFound = std::move(raw.value->notFound)};
+        result.list.reserve(raw.value->list.size());
+        for (auto& item : raw.value->list)
+            result.list.push_back({
+                .id = std::move(item.id),
+                .utcStart = item.utcStart
+                                ? std::optional<calendar::UtcInstant>{{.value = *item.utcStart}}
+                                : std::nullopt,
+                .utcEnd = item.utcEnd ? std::optional<calendar::UtcInstant>{{.value = *item.utcEnd}}
+                                      : std::nullopt,
+            });
         return {.value = std::move(result), .error = std::nullopt};
     }
 
