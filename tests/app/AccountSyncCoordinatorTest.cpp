@@ -362,9 +362,12 @@ namespace
                                !summary.changedEmailIds.empty() ||
                                summary.effects.emailObjectsChanged;
                 if (!summary.requiresFullRefresh)
+                {
+                    ++completedRefreshes;
                     co_return javelin::app::CanonicalMailboxRefreshSummary{
                         .cacheChanged = cacheChanged,
                     };
+                }
                 forceFullRefresh = true;
             }
             co_return javelin::jmap::OperationError{
@@ -374,6 +377,7 @@ namespace
         }
 
         std::size_t refreshCalls = 0;
+        std::size_t completedRefreshes = 0;
         std::size_t supersededRefreshes = 0;
 
       private:
@@ -563,6 +567,37 @@ TEST_CASE("full coordinator demands reconcile Email before refreshing all mailbo
     REQUIRE(std::get<std::optional<javelin::jmap::cache::SyncStateRecord>>(emailState).has_value());
     CHECK(std::get<std::optional<javelin::jmap::cache::SyncStateRecord>>(emailState)->stateToken ==
           "email-state-2");
+}
+
+TEST_CASE("new-mail notification delivery waits for the notification mailbox window refresh",
+          "[app][account][sync][notification][ordering]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    CoordinatorFixture fixture;
+    REQUIRE(waitUntil(
+        [&fixture]
+        {
+            return fixture.transport.successfulEmailDeltas >= 1 &&
+                   fixture.transport.presentationRequests >= 1;
+        }));
+
+    const auto refreshesBefore = fixture.queryRefreshPort.completedRefreshes;
+    std::optional<std::size_t> refreshesAtDelivery;
+    QObject connectionContext;
+    QObject::connect(&fixture.coordinator,
+                     &javelin::app::AccountSyncCoordinator::notificationEventsCommitted,
+                     &connectionContext,
+                     [&fixture, &refreshesAtDelivery](const QString&)
+                     {
+                         if (!refreshesAtDelivery.has_value())
+                             refreshesAtDelivery = fixture.queryRefreshPort.completedRefreshes;
+                     });
+
+    REQUIRE(fixture.coordinator.requestSynchronization());
+    REQUIRE(waitUntil([&refreshesAtDelivery] { return refreshesAtDelivery.has_value(); }));
+    CHECK(fixture.transport.notificationCommittedBeforePresentation);
+    CHECK(*refreshesAtDelivery > refreshesBefore);
 }
 
 TEST_CASE("a superseded mailbox refresh is replaced without reporting an error",

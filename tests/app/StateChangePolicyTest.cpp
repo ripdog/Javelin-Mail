@@ -124,6 +124,30 @@ TEST_CASE("explicit mailbox refresh includes unwatched destinations", "[app][syn
           std::vector<std::pair<std::string, std::string>>{{"inbox", "Inbox"}, {"archive", ""}});
 }
 
+TEST_CASE("mailbox refresh order puts notification mailboxes first",
+          "[app][sync][mail][notification]")
+{
+    const std::vector<std::pair<std::string, std::string>> targets{
+        {"archive", "Archive"}, {"inbox", "Inbox"}, {"junk", "Junk"}, {"lists", "Lists"}};
+    const std::vector<std::string> affected{"archive", "inbox", "lists"};
+    const std::unordered_set<std::string> notificationMailboxes{"lists", "inbox", "junk"};
+
+    const auto order =
+        javelin::app::mailboxRefreshOrder(targets, false, affected, {}, notificationMailboxes);
+    CHECK(order.mailboxIds == std::vector<std::string>{"inbox", "lists", "archive"});
+    CHECK(order.notificationMailboxCount == 2);
+
+    const auto everything =
+        javelin::app::mailboxRefreshOrder(targets, true, {}, {}, notificationMailboxes);
+    CHECK(everything.mailboxIds == std::vector<std::string>{"inbox", "junk", "lists", "archive"});
+    CHECK(everything.notificationMailboxCount == 3);
+
+    const auto unaffected = javelin::app::mailboxRefreshOrder(
+        targets, false, std::vector<std::string>{"archive"}, {}, notificationMailboxes);
+    CHECK(unaffected.mailboxIds == std::vector<std::string>{"archive"});
+    CHECK(unaffected.notificationMailboxCount == 0);
+}
+
 TEST_CASE("mailbox watch updates only materialize newly watched mailboxes", "[app][sync][mail]")
 {
     const std::vector<std::pair<std::string, std::string>> previous{{"inbox", "Inbox"},

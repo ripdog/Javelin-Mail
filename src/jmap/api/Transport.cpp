@@ -383,8 +383,8 @@ namespace javelin::jmap::api
             networkRequest.setRawHeader(header.name, header.value);
         }
 
-        qCInfo(logTransport) << "request" << (request.method == HttpMethod::Get ? "GET" : "POST")
-                             << "bodyBytes=" << request.body.size();
+        qCDebug(logTransport) << "request" << (request.method == HttpMethod::Get ? "GET" : "POST")
+                              << "bodyBytes=" << request.body.size();
 
         QNetworkReply* reply = nullptr;
         switch (request.method)
@@ -451,7 +451,7 @@ namespace javelin::jmap::api
         const auto statusCodeAttribute = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
         const int statusCode = statusCodeAttribute.isValid() ? statusCodeAttribute.toInt() : 0;
         const QByteArray responseBody = reply->readAll();
-        qCInfo(logTransport).noquote() << "success" << statusCode;
+        qCDebug(logTransport).noquote() << "success" << statusCode;
         if (statusCode >= 400)
         {
             qCWarning(logTransport).noquote() << "HTTP failure" << request.url.toString()
@@ -558,7 +558,7 @@ namespace javelin::jmap::api
         const auto statusCodeAttribute = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
         const int statusCode = statusCodeAttribute.isValid() ? statusCodeAttribute.toInt() : 0;
         const QByteArray responseBody = reply->readAll();
-        qCInfo(logTransport).noquote() << "success" << statusCode;
+        qCDebug(logTransport).noquote() << "success" << statusCode;
         if (statusCode >= 400)
         {
             qCWarning(logTransport).noquote() << "HTTP failure" << request.url.toString()

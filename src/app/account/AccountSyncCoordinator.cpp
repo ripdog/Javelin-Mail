@@ -20,6 +20,7 @@
 #include <QMetaObject>
 #include <QNetworkAccessManager>
 #include <QPointer>
+#include <QScopeGuard>
 
 #include <chrono>
 #include <ranges>
@@ -611,11 +612,25 @@ namespace javelin::app
                     destination.push_back(mailboxId);
             }
         };
+        // New-mail notifications must not appear before the mailbox views show the new
+        // messages. A committed delta marks the affected canonical windows stale, so delivery is
+        // released only after the notification mailboxes' windows have been refreshed below, or
+        // when this pass ends early for any reason. The events themselves are already durable.
+        bool notificationDeliveryPending = false;
+        const auto releaseNotificationDelivery =
+            [this, &self, &committedAccountId, &notificationDeliveryPending]()
+        {
+            if (!self || !std::exchange(notificationDeliveryPending, false))
+                return;
+            Q_EMIT notificationEventsCommitted(committedAccountId);
+        };
+        const auto notificationDeliveryGuard = qScopeGuard(releaseNotificationDelivery);
         const auto publishDeltaCommit =
-            [this, &committedAccountId](const javelin::jmap::sync::MailDeltaRefreshSummary& delta)
+            [this, &committedAccountId, &notificationDeliveryPending](
+                const javelin::jmap::sync::MailDeltaRefreshSummary& delta)
         {
             if (delta.notificationEventsCreated)
-                Q_EMIT notificationEventsCommitted(committedAccountId);
+                notificationDeliveryPending = true;
             if (!delta.mailboxChanged && !delta.emailChanged)
                 return;
 
@@ -778,14 +793,15 @@ namespace javelin::app
             co_return;
         }
 
-        const auto refreshMailboxes =
-            mailboxRefreshTargets(runContext->configuration.mailboxes, demand.mailboxIds);
-        for (const auto& [mailboxId, mailboxName] : refreshMailboxes)
+        const auto refreshOrder = mailboxRefreshOrder(
+            mailboxRefreshTargets(runContext->configuration.mailboxes, demand.mailboxIds),
+            refreshEveryMailbox, queryAffectedMailboxIds, demand.mailboxIds,
+            runContext->configuration.notificationMailboxIds);
+        for (std::size_t index = 0; index < refreshOrder.mailboxIds.size(); ++index)
         {
-            static_cast<void>(mailboxName);
-            if (!shouldRefreshMailboxWindow(refreshEveryMailbox, queryAffectedMailboxIds,
-                                            demand.mailboxIds, mailboxId))
-                continue;
+            if (index == refreshOrder.notificationMailboxCount)
+                releaseNotificationDelivery();
+            const auto& mailboxId = refreshOrder.mailboxIds[index];
             const auto refreshResult = co_await m_mailQueryRefreshPort.refreshCanonicalMailbox(
                 runContext->configuration.accountId, mailboxId);
             if (!self)
@@ -822,6 +838,7 @@ namespace javelin::app
             if (!isCurrentRun(*runContext))
                 co_return;
         }
+        releaseNotificationDelivery();
 
         if (endpointRequestSucceeded)
             recordRefreshSuccess(retryLease);
