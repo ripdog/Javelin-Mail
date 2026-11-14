@@ -442,6 +442,7 @@ add_executable(javelin_gui_widget_tests
     gui/MailboxMessageDropTest.cpp
     gui/MailboxPendingCreateTest.cpp
     gui/MailboxPropertiesDialogTest.cpp
+    gui/SearchDialogTest.cpp
     gui/SendingIdentitiesDialogTest.cpp
     gui/UndoSendDialogTest.cpp
 )

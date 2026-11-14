@@ -32,7 +32,7 @@
 #include "gui/messages/MessageListPanePresenter.h"
 #include "gui/messages/MessageSelectionRestoration.h"
 #include "gui/messageview/MessageViewContainer.h"
-#include "gui/search/AdvancedSearchDialog.h"
+#include "gui/search/SearchDialog.h"
 #include "gui/settings/ConnectionSettingsAdapter.h"
 #include "gui/settings/GuiSettings.h"
 #include "gui/settings/PreferencesDialog.h"
@@ -501,7 +501,7 @@ namespace javelin::gui::shell
         connect(m_composeTabController, &ComposeTabController::manageIdentitiesRequested, this,
                 &MainWindow::openSendingIdentitiesFor);
         m_messageListTabBindingPresenter = std::make_unique<MessageListTabBindingPresenter>(
-            *m_mailboxModel, *m_mailboxView, *m_mailboxSearchEdit, *m_messageModel, *m_mailboxPane);
+            *m_mailboxModel, *m_mailboxView, *m_messageModel, *m_mailboxPane);
         m_messageSelectionController = std::make_unique<MessageSelectionController>(
             *m_mailboxModel, *m_mailboxView, *m_messageModel, *m_messageView);
         m_messageNavigationController = std::make_unique<MessageNavigationController>(
@@ -903,18 +903,6 @@ namespace javelin::gui::shell
         actionCollection()->setDefaultShortcut(m_focusMessageReaderAction,
                                                QKeySequence{Qt::ALT | Qt::Key_3});
 
-        m_focusSearchAction = new QAction(QIcon::fromTheme(QStringLiteral("edit-find")),
-                                          i18nc("@action", "Focus Search Field"), this);
-        connect(m_focusSearchAction, &QAction::triggered, this,
-                [this]
-                {
-                    m_mailboxSearchEdit->setFocus(Qt::ShortcutFocusReason);
-                    m_mailboxSearchEdit->selectAll();
-                });
-        actionCollection()->addAction(QStringLiteral("focus_search_field"), m_focusSearchAction);
-        actionCollection()->setDefaultShortcut(m_focusSearchAction,
-                                               QKeySequence{Qt::ALT | Qt::Key_0});
-
         m_findInMessageAction = KStandardAction::find(
             m_messageViewContainer, &javelin::gui::messageview::MessageViewContainer::showFindBar,
             this);
@@ -1171,11 +1159,14 @@ namespace javelin::gui::shell
                                       m_findSenderContextAction);
         KActionCollection::setShortcutsConfigurable(m_findSenderContextAction, false);
 
-        m_advancedSearchAction =
+        m_searchAction =
             new QAction(thunderbirdIcon(QStringLiteral(":/icons/thunderbird-icons/search.svg")),
-                        i18n("Advanced Search"), this);
-        connect(m_advancedSearchAction, &QAction::triggered, this, &MainWindow::showAdvancedSearch);
-        actionCollection()->addAction(QStringLiteral("advanced_search"), m_advancedSearchAction);
+                        i18nc("@action", "Search…"), this);
+        m_searchAction->setIconText(i18nc("@action:intoolbar", "Search"));
+        m_searchAction->setToolTip(i18nc("@info:tooltip", "Search mail on the server"));
+        connect(m_searchAction, &QAction::triggered, this, &MainWindow::showSearchDialog);
+        actionCollection()->addAction(QStringLiteral("search_mail"), m_searchAction);
+        actionCollection()->setDefaultShortcut(m_searchAction, QKeySequence{Qt::CTRL | Qt::Key_K});
 
         m_composeSendAction = new QAction(QIcon::fromTheme(QStringLiteral("mail-send")),
                                           i18nc("@action", "Send"), this);
@@ -1435,7 +1426,7 @@ namespace javelin::gui::shell
             {m_junkAction, QStringLiteral(":/icons/thunderbird-icons/spam.svg")},
             {m_tagsAction, QStringLiteral(":/icons/thunderbird-icons/tag.svg")},
             {m_deleteAction, QStringLiteral(":/icons/thunderbird-icons/delete.svg")},
-            {m_advancedSearchAction, QStringLiteral(":/icons/thunderbird-icons/search.svg")},
+            {m_searchAction, QStringLiteral(":/icons/thunderbird-icons/search.svg")},
         });
     }
 
@@ -1598,10 +1589,6 @@ namespace javelin::gui::shell
                         session->ensureThreadMaterialized(threadId.toStdString());
                 });
 
-        m_mailboxSearchEdit = new QLineEdit(this);
-        m_mailboxSearchEdit->setClearButtonEnabled(true);
-        m_mailboxSearchEdit->setPlaceholderText(i18n("Search this account on the server"));
-
         m_tabBar = new QTabBar(this);
         m_tabBar->setDocumentMode(true);
         m_tabBar->setTabsClosable(true);
@@ -1630,7 +1617,6 @@ namespace javelin::gui::shell
         auto* mailboxLayout = new QVBoxLayout(m_mailboxPane);
         mailboxLayout->setContentsMargins(0, 0, 0, 0);
         mailboxLayout->setSpacing(6);
-        mailboxLayout->addWidget(m_mailboxSearchEdit);
         mailboxLayout->addWidget(m_mailboxView);
 
         m_messageView = new javelin::gui::messages::MessageDragListView(this);
@@ -2093,17 +2079,6 @@ namespace javelin::gui::shell
                     if (auto* tab = activeTab(); tab != nullptr)
                         static_cast<void>(m_mailWorkspaceController->promoteSearch(*tab));
                 });
-        connect(m_mailboxSearchEdit, &QLineEdit::returnPressed, this,
-                [this] { executeSearch(m_mailboxSearchEdit->text()); });
-        connect(m_mailboxSearchEdit, &QLineEdit::textChanged, this,
-                [this](const QString& text)
-                {
-                    if (text.trimmed().isEmpty())
-                    {
-                        clearSearch();
-                    }
-                });
-
         connect(m_mailboxView->selectionModel(), &QItemSelectionModel::currentChanged, this,
                 [this](const QModelIndex& current, const QModelIndex&)
                 {
@@ -2672,7 +2647,6 @@ namespace javelin::gui::shell
         m_focusMailboxTreeAction->setEnabled(mailContext);
         m_focusMessageListAction->setEnabled(mailContext);
         m_focusMessageReaderAction->setEnabled(mailContext);
-        m_focusSearchAction->setEnabled(mailContext);
         const bool readerActionsAvailable =
             mailContext && m_messageViewContainer->readerActionsAvailable();
         m_findInMessageAction->setEnabled(readerActionsAvailable);
@@ -2684,7 +2658,7 @@ namespace javelin::gui::shell
         m_calendarAction->setEnabled(calendarAvailable);
         m_newMessageAction->setEnabled(preferredSubmissionAccount.has_value());
         m_sendingIdentitiesAction->setEnabled(preferredSubmissionAccount.has_value());
-        m_advancedSearchAction->setEnabled(preferredMailAccount.has_value());
+        m_searchAction->setEnabled(preferredMailAccount.has_value());
         m_sieveAction->setEnabled(preferredMailAccount.has_value());
         m_refreshAction->setEnabled(context == ToolbarContext::Contacts ||
                                     context == ToolbarContext::Calendar ||
@@ -3299,61 +3273,86 @@ namespace javelin::gui::shell
         return false;
     }
 
-    void MainWindow::executeSearch(const QString& text)
+    void MainWindow::showSearchDialog()
     {
-        const QString trimmed = text.trimmed();
-        if (trimmed.isEmpty())
-        {
-            clearSearch();
-            return;
-        }
-
-        const auto accountId = preferredMailAccountId();
-        if (!accountId.has_value())
+        const auto preferredAccountId = preferredMailAccountId();
+        if (!preferredAccountId.has_value())
         {
             m_statusBar->showMessage(i18n("Select an account before searching."), 5000);
             return;
         }
 
-        openOrActivateSearchTab(*accountId, trimmed, true);
-    }
+        const auto* tab = activeTab();
+        const auto* search = tab == nullptr ? nullptr : std::get_if<SearchTabState>(&tab->content);
+        const bool editsExistingSearch =
+            search != nullptr && search->session != nullptr && m_activeTabIndex.has_value();
+        const auto* editedSession = editsExistingSearch ? search->session : nullptr;
 
-    void MainWindow::showAdvancedSearch()
-    {
-        const auto accountId = preferredMailAccountId();
-        if (!accountId.has_value())
+        std::vector<javelin::gui::search::SearchAccountChoice> accounts;
+        accounts.reserve(m_mailAccountNames.size());
+        for (const auto& [accountId, name] : m_mailAccountNames)
         {
-            m_statusBar->showMessage(i18n("Select an account before searching."), 5000);
-            return;
+            const auto configuredName =
+                m_settings.accountForCachedId(QString::fromStdString(accountId)).displayName;
+            accounts.push_back({
+                .accountId = accountId,
+                .label = !configuredName.isEmpty() ? configuredName
+                         : name.empty()            ? i18n("Unnamed account")
+                                                   : QString::fromStdString(name),
+            });
         }
 
-        javelin::gui::search::AdvancedSearchDialog dialog{this};
+        javelin::gui::search::SearchDialog dialog{
+            {
+                .accounts = std::move(accounts),
+                .selectedAccountId =
+                    editsExistingSearch ? search->session->accountId() : *preferredAccountId,
+                .criteria = editsExistingSearch ? search->session->criteria()
+                                                : javelin::jmap::search::EmailSearchCriteria{},
+                .editsExistingSearch = editsExistingSearch,
+            },
+            this};
         if (dialog.exec() != QDialog::Accepted)
-        {
             return;
-        }
 
         auto criteria = dialog.criteria();
-        if (javelin::jmap::search::isEmpty(criteria))
+        auto accountId = dialog.accountId();
+        if (javelin::jmap::search::isEmpty(criteria) || accountId.empty())
+            return;
+
+        // The dialog is modal, but notification routing can still change the active tab while it
+        // is open. Only replace the search that was edited.
+        const auto* currentTab = activeTab();
+        const auto* currentSearch =
+            currentTab == nullptr ? nullptr : std::get_if<SearchTabState>(&currentTab->content);
+        const bool replacesActiveSearch =
+            editsExistingSearch && !dialog.opensNewTab() && currentSearch != nullptr &&
+            currentSearch->session == editedSession && m_activeTabIndex.has_value();
+        if (!replacesActiveSearch)
         {
-            m_statusBar->showMessage(i18n("Enter at least one search field."), 5000);
+            openOrActivateSearchTab(std::move(accountId), std::move(criteria), true);
             return;
         }
 
-        openOrActivateSearchTab(*accountId, std::move(criteria), true);
-    }
+        const int oldIndex = *m_activeTabIndex;
+        const int newIndex =
+            m_mailWorkspaceController->openSearch(std::move(accountId), std::move(criteria));
+        if (newIndex != oldIndex)
+        {
+            const auto replacementIndex =
+                activeTabIndexAfterClose(m_tabs.size(), newIndex, oldIndex);
+            closeTab(oldIndex);
+            if (replacementIndex.has_value() &&
+                static_cast<std::size_t>(*replacementIndex) < m_tabs.size())
+            {
+                updateTabBar();
+                activateTab(*replacementIndex, true);
+            }
+            return;
+        }
 
-    void MainWindow::clearSearch()
-    {
-        const auto* tab = activeTab();
-        if (tab != nullptr && std::holds_alternative<SearchTabState>(tab->content))
-        {
-            closeTab(*m_activeTabIndex);
-        }
-        else
-        {
-            m_mailboxSearchEdit->clear();
-        }
+        updateTabBar();
+        activateTab(newIndex, true);
     }
 
     void MainWindow::showSortMenu()
@@ -3477,6 +3476,7 @@ namespace javelin::gui::shell
     bool MainWindow::refreshAccountActionAccounts()
     {
         m_accountActionAccounts.clear();
+        m_mailAccountNames.clear();
         const auto accountsResult = m_accountReader.listAll();
         const auto* accounts =
             std::get_if<std::vector<javelin::jmap::cache::CachedAccount>>(&accountsResult);
@@ -3492,6 +3492,8 @@ namespace javelin::gui::shell
                 .hasMailCapability = account.hasMailCapability,
                 .hasSubmissionCapability = account.hasSubmissionCapability,
             });
+            if (account.hasMailCapability)
+                m_mailAccountNames.emplace_back(account.accountId, account.name);
         }
         return true;
     }
@@ -3631,7 +3633,7 @@ namespace javelin::gui::shell
                 static_cast<void>(m_mailWorkspaceController->promoteSearch(*tab));
             return;
         case MessageListEmptyAction::EditSearch:
-            editActiveSearch();
+            showSearchDialog();
             return;
         case MessageListEmptyAction::Retry:
             refreshActiveTabFromServer();
@@ -3644,45 +3646,6 @@ namespace javelin::gui::shell
             }
             return;
         }
-    }
-
-    void MainWindow::editActiveSearch()
-    {
-        auto* tab = activeTab();
-        auto* search = tab == nullptr ? nullptr : std::get_if<SearchTabState>(&tab->content);
-        if (search == nullptr || search->session == nullptr || !m_activeTabIndex.has_value())
-            return;
-
-        javelin::gui::search::AdvancedSearchDialog dialog{search->session->criteria(), this};
-        if (dialog.exec() != QDialog::Accepted)
-            return;
-
-        auto criteria = dialog.criteria();
-        if (javelin::jmap::search::isEmpty(criteria))
-        {
-            m_statusBar->showMessage(i18n("Enter at least one search field."), 5000);
-            return;
-        }
-
-        const int oldIndex = *m_activeTabIndex;
-        const int newIndex = m_mailWorkspaceController->openSearch(search->session->accountId(),
-                                                                   std::move(criteria));
-        if (newIndex != oldIndex)
-        {
-            const auto replacementIndex =
-                activeTabIndexAfterClose(m_tabs.size(), newIndex, oldIndex);
-            closeTab(oldIndex);
-            if (replacementIndex.has_value() &&
-                static_cast<std::size_t>(*replacementIndex) < m_tabs.size())
-            {
-                updateTabBar();
-                activateTab(*replacementIndex, true);
-            }
-            return;
-        }
-
-        updateTabBar();
-        activateTab(newIndex, true);
     }
 
     void MainWindow::updateMessageListHeader()

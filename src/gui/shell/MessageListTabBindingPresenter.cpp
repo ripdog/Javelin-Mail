@@ -7,7 +7,6 @@
 #include "gui/messages/MessageListModel.h"
 
 #include <QItemSelectionModel>
-#include <QLineEdit>
 #include <QSignalBlocker>
 #include <QTreeView>
 #include <QWidget>
@@ -27,10 +26,9 @@ namespace javelin::gui::shell
 
     MessageListTabBindingPresenter::MessageListTabBindingPresenter(
         javelin::gui::mailboxes::MailboxTreeModel& mailboxModel, QTreeView& mailboxView,
-        QLineEdit& searchEdit, javelin::gui::messages::MessageListModel& messageModel,
-        QWidget& mailboxPane)
-        : m_mailboxModel(mailboxModel), m_mailboxView(mailboxView), m_searchEdit(searchEdit),
-          m_messageModel(messageModel), m_mailboxPane(mailboxPane)
+        javelin::gui::messages::MessageListModel& messageModel, QWidget& mailboxPane)
+        : m_mailboxModel(mailboxModel), m_mailboxView(mailboxView), m_messageModel(messageModel),
+          m_mailboxPane(mailboxPane)
     {
     }
 
@@ -42,7 +40,6 @@ namespace javelin::gui::shell
             return;
 
         QSignalBlocker mailboxBlocker{m_mailboxView.selectionModel()};
-        QSignalBlocker searchBlocker{&m_searchEdit};
         if (auto* mailbox = std::get_if<MailboxTabState>(&tab->content);
             mailbox != nullptr && mailbox->session != nullptr)
         {
@@ -54,7 +51,6 @@ namespace javelin::gui::shell
                 m_mailboxView.setCurrentIndex(index);
                 m_mailboxView.scrollTo(index);
             }
-            m_searchEdit.clear();
             return;
         }
 
@@ -68,11 +64,7 @@ namespace javelin::gui::shell
                 m_mailboxView.setCurrentIndex(index);
                 m_mailboxView.scrollTo(index);
             }
-            m_searchEdit.setText(QString::fromStdString(search->session->query()));
-            return;
         }
-
-        m_searchEdit.clear();
     }
 
     void MessageListTabBindingPresenter::applyItems(TabState* tab) const

@@ -253,9 +253,7 @@ namespace javelin::gui::shell
         void
         markTabsStaleForAccount(std::string_view accountId,
                                 std::optional<std::string_view> refreshedMailboxId = std::nullopt);
-        void executeSearch(const QString& text);
-        void showAdvancedSearch();
-        void clearSearch();
+        void showSearchDialog();
         void showSortMenu();
         void setEmailListSort(javelin::jmap::query::EmailListSort sort);
         void updateTabBar();
@@ -328,7 +326,6 @@ namespace javelin::gui::shell
         void savePersistentState() const;
         void updateEmptyStates();
         void activateMessageListEmptyAction();
-        void editActiveSearch();
         void updateMessageListHeader();
         void updateSortButton();
         void closeEvent(QCloseEvent* event) override;
@@ -356,6 +353,7 @@ namespace javelin::gui::shell
         javelin::app::MailApplicationEventsPort& m_mailEvents;
         std::unordered_map<std::string, javelin::app::MailAccountStatus> m_accountStatuses;
         std::vector<AccountActionAccount> m_accountActionAccounts;
+        std::vector<std::pair<std::string, std::string>> m_mailAccountNames;
         javelin::app::MessageNavigationPort& m_messageNavigationPort;
         javelin::app::UndoCommandPort& m_undoCommandPort;
         std::unique_ptr<MailWorkspaceController> m_mailWorkspaceController;
@@ -386,7 +384,6 @@ namespace javelin::gui::shell
         javelin::gui::messages::MessageListModel* m_messageModel = nullptr;
         javelin::gui::messageview::MessageViewContainer* m_messageViewContainer = nullptr;
         QTabBar* m_tabBar = nullptr;
-        QLineEdit* m_mailboxSearchEdit = nullptr;
         QTreeView* m_mailboxView = nullptr;
         QListView* m_messageView = nullptr;
         ElidingLabel* m_messageListTitleLabel = nullptr;
@@ -415,7 +412,6 @@ namespace javelin::gui::shell
         QAction* m_focusMailboxTreeAction = nullptr;
         QAction* m_focusMessageListAction = nullptr;
         QAction* m_focusMessageReaderAction = nullptr;
-        QAction* m_focusSearchAction = nullptr;
         QAction* m_findInMessageAction = nullptr;
         QAction* m_printMessageAction = nullptr;
         QAction* m_zoomMessageInAction = nullptr;
@@ -464,7 +460,7 @@ namespace javelin::gui::shell
         QAction* m_calendarEventDeclineAction = nullptr;
         QAction* m_calendarEventCopyDetailsAction = nullptr;
         QAction* m_calendarEventDeleteAction = nullptr;
-        QAction* m_advancedSearchAction = nullptr;
+        QAction* m_searchAction = nullptr;
         QAction* m_composeSendAction = nullptr;
         QAction* m_composeScheduleSendAction = nullptr;
         QAction* m_composeAttachFilesAction = nullptr;

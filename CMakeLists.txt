@@ -688,8 +688,8 @@ set(JAVELIN_FORMAT_FILES
     src/gui/messageview/MessageViewPresentation.h
     src/gui/messageview/PlainTextLinkifier.cpp
     src/gui/messageview/PlainTextLinkifier.h
-    src/gui/search/AdvancedSearchDialog.cpp
-    src/gui/search/AdvancedSearchDialog.h
+    src/gui/search/SearchDialog.cpp
+    src/gui/search/SearchDialog.h
     src/app/messages/SearchSession.cpp
     src/app/SearchSession.h
     src/app/MessageListSession.h
@@ -1536,8 +1536,8 @@ add_library(javelin_gui STATIC
     src/gui/messageview/MessageViewPresentation.h
     src/gui/messageview/PlainTextLinkifier.cpp
     src/gui/messageview/PlainTextLinkifier.h
-    src/gui/search/AdvancedSearchDialog.cpp
-    src/gui/search/AdvancedSearchDialog.h
+    src/gui/search/SearchDialog.cpp
+    src/gui/search/SearchDialog.h
     src/gui/search/SearchSessionPersistence.cpp
     src/gui/search/SearchSessionPersistence.h
     src/gui/settings/PreferencesDialog.cpp
