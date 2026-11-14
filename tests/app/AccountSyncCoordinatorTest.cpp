@@ -235,8 +235,9 @@ namespace
                         m_unknownEmailPending = true;
                     }
                     const bool unknownPresentationFetch =
-                        m_unknownEmailPending && (invocation.callId == "thread-ids-get" ||
-                                                  invocation.callId == "updated-emails-get");
+                        m_unknownEmailPending &&
+                        (invocation.callId.starts_with("thread-ids-get") ||
+                         invocation.callId.starts_with("updated-emails-get"));
                     const bool unknownMoveFetch =
                         m_unknownMoveFetchPending && invocation.callId == "relevant-updated-emails";
                     const std::string objects =
@@ -316,14 +317,21 @@ namespace
         {
         }
 
-        [[nodiscard]] QCoro::Task<javelin::app::CanonicalMailboxRefreshResult>
-        refreshCanonicalMailbox(std::string accountId, std::string mailboxId) override
+        [[nodiscard]] QCoro::Task<std::vector<javelin::app::CanonicalMailboxRefreshOutcome>>
+        refreshCanonicalMailboxes(std::string accountId,
+                                  std::vector<std::string> mailboxIds) override
         {
             ++refreshCalls;
+            refreshedMailboxIds.push_back(mailboxIds);
+            std::vector<javelin::app::CanonicalMailboxRefreshOutcome> outcomes;
             if (supersededRefreshes > 0)
             {
                 --supersededRefreshes;
-                co_return javelin::app::CanonicalMailboxRefreshSuperseded{};
+                for (auto& mailboxId : mailboxIds)
+                    outcomes.push_back(
+                        {.mailboxId = std::move(mailboxId),
+                         .result = javelin::app::CanonicalMailboxRefreshSuperseded{}});
+                co_return outcomes;
             }
             javelin::jmap::api::MethodCaller caller{m_transport};
             const javelin::jmap::api::ApiRequestContext context{
@@ -347,37 +355,42 @@ namespace
                     },
             };
             javelin::jmap::sync::MailboxRefreshExecutor executor{m_connection, caller, context};
-            bool forceFullRefresh = false;
-            bool cacheChanged = false;
-            for (unsigned int attempt = 0; attempt < 2; ++attempt)
+            std::vector<javelin::jmap::sync::MailboxRefreshTarget> targets;
+            for (const auto& mailboxId : mailboxIds)
+                targets.push_back({.mailboxId = mailboxId, .forceFullRefresh = false});
+            auto result = co_await executor.refreshCollapsedMailboxes(accountId, std::move(targets),
+                                                                      {}, accountId);
+            if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
             {
-                const auto result = co_await executor.refreshCollapsedMailbox(
-                    accountId, mailboxId, {}, forceFullRefresh, accountId);
-                if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
-                    co_return *error;
-                const auto& summary = std::get<javelin::jmap::sync::MailboxRefreshSummary>(result);
-                if (summary.superseded)
-                    co_return javelin::app::CanonicalMailboxRefreshSuperseded{};
-                cacheChanged = cacheChanged || summary.canonicalWindowMaterialized ||
-                               !summary.changedEmailIds.empty() ||
-                               summary.effects.emailObjectsChanged;
-                if (!summary.requiresFullRefresh)
-                {
-                    ++completedRefreshes;
-                    co_return javelin::app::CanonicalMailboxRefreshSummary{
-                        .cacheChanged = cacheChanged,
-                    };
-                }
-                forceFullRefresh = true;
+                for (auto& mailboxId : mailboxIds)
+                    outcomes.push_back({.mailboxId = std::move(mailboxId), .result = *error});
+                co_return outcomes;
             }
-            co_return javelin::jmap::OperationError{
-                .code = javelin::jmap::OperationErrorCode::Conflict,
-                .message = QStringLiteral("The test mailbox refresh did not converge."),
-            };
+            auto& batch = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+            if (batch.superseded)
+            {
+                for (auto& mailboxId : mailboxIds)
+                    outcomes.push_back(
+                        {.mailboxId = std::move(mailboxId),
+                         .result = javelin::app::CanonicalMailboxRefreshSuperseded{}});
+                co_return outcomes;
+            }
+            for (auto& failure : batch.failures)
+                outcomes.push_back({.mailboxId = std::move(failure.mailboxId),
+                                    .result = std::move(failure.error)});
+            for (const auto& mailbox : batch.mailboxes)
+            {
+                ++completedRefreshes;
+                outcomes.push_back(
+                    {.mailboxId = mailbox.mailboxId,
+                     .result = javelin::app::CanonicalMailboxRefreshSummary{.cacheChanged = true}});
+            }
+            co_return outcomes;
         }
 
         std::size_t refreshCalls = 0;
         std::size_t completedRefreshes = 0;
+        std::vector<std::vector<std::string>> refreshedMailboxIds;
         std::size_t supersededRefreshes = 0;
 
       private:
@@ -400,7 +413,7 @@ namespace
         std::unique_ptr<javelin::app::AccountSyncCoordinator> ownedCoordinator;
         javelin::app::AccountSyncCoordinator& coordinator;
 
-        CoordinatorFixture()
+        explicit CoordinatorFixture(std::vector<std::string> watchedMailboxIds = {"inbox"})
             : connection(openDatabase()), accounts(connection), mailboxes(connection),
               workScheduler(connection, nullptr, std::chrono::milliseconds{0}),
               queryRefreshPort(connection, transport),
@@ -413,7 +426,7 @@ namespace
               coordinator(*ownedCoordinator)
         {
             transport.connection = &connection;
-            seed();
+            seed(watchedMailboxIds);
             coordinator.applySettings({.connectionId = "account-1",
                                        .revision = 0,
                                        .sessionUrl = "http://127.0.0.1:9/session",
@@ -422,7 +435,7 @@ namespace
                                        .refreshToken = {},
                                        .tokenEndpoint = {},
                                        .oauthClientId = {}},
-                                      "account-1", {"inbox"}, {"inbox"});
+                                      "account-1", std::move(watchedMailboxIds), {"inbox"});
         }
 
         ~CoordinatorFixture()
@@ -451,7 +464,7 @@ namespace
             return std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
         }
 
-        void seed()
+        void seed(const std::vector<std::string>& watchedMailboxIds)
         {
             QSqlQuery account{connection.database()};
             REQUIRE(account.exec(QStringLiteral(
@@ -503,20 +516,25 @@ namespace
             javelin::jmap::cache::SessionRepository sessions{connection};
             REQUIRE_FALSE(sessions.replace("account-1", session).has_value());
 
+            std::vector<javelin::jmap::domain::Mailbox> watchedMailboxes;
+            for (const auto& mailboxId : watchedMailboxIds)
+            {
+                watchedMailboxes.push_back({.id = mailboxId,
+                                            .name = mailboxId,
+                                            .parentId = std::nullopt,
+                                            .role = mailboxId == "inbox"
+                                                        ? std::optional<std::string>{"inbox"}
+                                                        : std::nullopt,
+                                            .sortOrder = 0,
+                                            .totalEmails = 0,
+                                            .unreadEmails = 0,
+                                            .totalThreads = 0,
+                                            .unreadThreads = 0,
+                                            .isSubscribed = true,
+                                            .myRights = {}});
+            }
             javelin::jmap::cache::MailboxRepository mailboxRepository{connection};
-            REQUIRE_FALSE(mailboxRepository
-                              .replaceAll("account-1", {{.id = "inbox",
-                                                         .name = "Inbox",
-                                                         .parentId = std::nullopt,
-                                                         .role = "inbox",
-                                                         .sortOrder = 0,
-                                                         .totalEmails = 0,
-                                                         .unreadEmails = 0,
-                                                         .totalThreads = 0,
-                                                         .unreadThreads = 0,
-                                                         .isSubscribed = true,
-                                                         .myRights = {}}})
-                              .has_value());
+            REQUIRE_FALSE(mailboxRepository.replaceAll("account-1", watchedMailboxes).has_value());
             javelin::jmap::cache::SyncStateRepository states{connection};
             REQUIRE_FALSE(
                 states
@@ -598,6 +616,45 @@ TEST_CASE("new-mail notification delivery waits for the notification mailbox win
     REQUIRE(waitUntil([&refreshesAtDelivery] { return refreshesAtDelivery.has_value(); }));
     CHECK(fixture.transport.notificationCommittedBeforePresentation);
     CHECK(*refreshesAtDelivery > refreshesBefore);
+}
+
+TEST_CASE("a synchronization reconciles every watched mailbox in one batched refresh",
+          "[app][account][sync][batch]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    CoordinatorFixture fixture{{"inbox", "archive"}};
+    REQUIRE(waitUntil(
+        [&fixture]
+        {
+            return fixture.transport.successfulEmailDeltas >= 1 &&
+                   fixture.transport.presentationRequests >= 1;
+        }));
+    const auto refreshCallsBefore = fixture.queryRefreshPort.refreshCalls;
+    const auto completedBefore = fixture.queryRefreshPort.completedRefreshes;
+    const auto requestsBefore = fixture.transport.requestMethods.size();
+
+    REQUIRE(fixture.coordinator.requestSynchronization());
+    REQUIRE(
+        waitUntil([&fixture, completedBefore]
+                  { return fixture.queryRefreshPort.completedRefreshes >= completedBefore + 2; }));
+    CHECK(fixture.queryRefreshPort.refreshCalls == refreshCallsBefore + 1);
+
+    const auto& reconciled = fixture.queryRefreshPort.refreshedMailboxIds.back();
+    CHECK(std::ranges::is_permutation(reconciled, std::vector<std::string>{"inbox", "archive"}));
+    std::size_t presentationRequests = 0;
+    for (auto index = requestsBefore; index < fixture.transport.requestMethods.size(); ++index)
+    {
+        const auto& methods = fixture.transport.requestMethods[index];
+        const auto queries = std::ranges::count_if(
+            methods, [](const std::string& method)
+            { return method == "Email/query" || method == "Email/queryChanges"; });
+        if (queries == 0)
+            continue;
+        ++presentationRequests;
+        CHECK(queries == 2);
+    }
+    CHECK(presentationRequests == 1);
 }
 
 TEST_CASE("a superseded mailbox refresh is replaced without reporting an error",

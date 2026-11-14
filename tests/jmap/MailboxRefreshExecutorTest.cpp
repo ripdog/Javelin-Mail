@@ -13,6 +13,7 @@
 #include "jmap/domain/MailEntityParsers.h"
 #include "jmap/sync/ConsistencyDomain.h"
 #include "jmap/sync/EmailMutationJournal.h"
+#include "jmap/sync/MailCacheRevision.h"
 #include "jmap/sync/MailDeltaRefreshExecutor.h"
 #include "jmap/sync/MailboxQueryDescriptor.h"
 
@@ -24,10 +25,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -345,7 +350,8 @@ TEST_CASE("mailbox refresh executor bootstraps a collapsed mailbox into the cach
                                                                              .arguments =
                                                                                  R"({"accountId":"account-1","queryState":"query-state-1","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
                                                                              .callId =
-                                                                                 "mailbox-query",
+                                                                                 "mailbox-query:"
+                                                                                 "mbx-inbox",
                                                                          },
                                                                      javelin::
                                                                          jmap::api::MethodInvocation{
@@ -353,12 +359,14 @@ TEST_CASE("mailbox refresh executor bootstraps a collapsed mailbox into the cach
                                                                              .arguments =
                                                                                  emailGetArguments("email-state-1",
                                                                                                    javelin::tests::loadFixture("jmap/entities/email.json")),
-                                                                             .callId =
-                                                                                 "thread-ids-get",
+                                                                             .callId = "thread-ids-"
+                                                                                       "get:mbx-"
+                                                                                       "inbox",
                                                                          },
                                                                      javelin::jmap::
                                                                          api::MethodInvocation{
-                                                                             .name = "Thread/get",
+                                                                             .name = "Thread/"
+                                                                                     "get",
                                                                              .arguments =
                                                                                  R"({"accountId":"account-1","state":"thread-state-1","list":[{"id":"thr-123","emailIds":["eml-1"]}],"notFound":[]})",
                                                                              .callId =
@@ -366,7 +374,8 @@ TEST_CASE("mailbox refresh executor bootstraps a collapsed mailbox into the cach
                                                                          },
                                                                      javelin::jmap::
                                                                          api::MethodInvocation{
-                                                                             .name = "Email/get",
+                                                                             .name = "Email/"
+                                                                                     "get",
                                                                              .arguments = emailGetArguments("email-state-1",
                                                                                                             javelin::
                                                                                                                 tests::loadFixture(
@@ -393,7 +402,6 @@ TEST_CASE("mailbox refresh executor bootstraps a collapsed mailbox into the cach
     CHECK(summary.canonicalWindow->representativeCount == 1);
     CHECK_FALSE(summary.usedIncrementalRefresh);
     CHECK(summary.canonicalWindowMaterialized);
-    CHECK(summary.changedEmailIds.empty());
     CHECK(summary.insertedEmailIds.empty());
     CHECK(summary.removedEmailIds.empty());
     REQUIRE(transport.requests.size() == 1);
@@ -480,14 +488,14 @@ TEST_CASE("full mailbox materialization cannot advance account Email state",
                                             .name = "Email/query",
                                             .arguments =
                                                 R"({"accountId":"account-1","queryState":"query-state-2","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
-                                            .callId = "mailbox-query",
+                                            .callId = "mailbox-query:mbx-inbox",
                                         },
                                         {
                                             .name = "Email/get",
                                             .arguments =
                                                 emailGetArguments("email-state-2", javelin::
                                                                                        tests::loadFixture("jmap/entities/email.json")),
-                                            .callId = "thread-ids-get",
+                                            .callId = "thread-ids-get:mbx-inbox",
                                         },
                                         {
                                             .name = "Thread/get",
@@ -625,13 +633,13 @@ TEST_CASE("mailbox refresh materializes representatives within get limits",
                         .name = "Email/query",
                         .arguments =
                             R"({"accountId":"account-1","queryState":"query-state-1","canCalculateChanges":true,"position":0,"ids":["eml-1","eml-4"],"total":2,"limit":2})",
-                        .callId = "mailbox-query",
+                        .callId = "mailbox-query:mbx-inbox",
                     },
                     {
                         .name = "Email/get",
                         .arguments = emailGetArguments("email-state-1",
                                                        {firstRepresentative, secondRepresentative}),
-                        .callId = "thread-ids-get",
+                        .callId = "thread-ids-get:mbx-inbox",
                     },
                 },
             .createdIds = std::nullopt,
@@ -666,9 +674,10 @@ TEST_CASE("mailbox refresh materializes representatives within get limits",
     CHECK(requestEnvelope.value->methodCalls[0].arguments.find(R"("limit":2)") !=
           std::string::npos);
     CHECK(requestEnvelope.value->methodCalls[1].name == "Email/get");
-    CHECK(requestEnvelope.value->methodCalls[1].arguments.find(
-              R"("#ids":{"resultOf":"mailbox-query","name":"Email/query","path":"/ids"})") !=
-          std::string::npos);
+    CHECK(
+        requestEnvelope.value->methodCalls[1].arguments.find(
+            R"("#ids":{"resultOf":"mailbox-query:mbx-inbox","name":"Email/query","path":"/ids"})") !=
+        std::string::npos);
 
     javelin::jmap::cache::MailboxWindowRepository windows{databaseContext.connection};
     const auto windowResult = windows.find("account-1", mailboxQueryKey(), 0, 100);
@@ -738,7 +747,17 @@ TEST_CASE("mailbox refresh executor discards a response superseded by an accepte
                                                                                        "u"
                                                                                        "e"
                                                                                        "r"
-                                                                                       "y",
+                                                                                       "y"
+                                                                                       ":"
+                                                                                       "m"
+                                                                                       "b"
+                                                                                       "x"
+                                                                                       "-"
+                                                                                       "i"
+                                                                                       "n"
+                                                                                       "b"
+                                                                                       "o"
+                                                                                       "x",
                                                                          },
                                                                      javelin::
                                                                          jmap::api::MethodInvocation{
@@ -750,20 +769,9 @@ TEST_CASE("mailbox refresh executor discards a response superseded by an accepte
                                                                                                             javelin::
                                                                                                                 tests::loadFixture(
                                                                                                                     "jmap/entities/email.json")),
-                                                                             .callId = "t"
-                                                                                       "h"
-                                                                                       "r"
-                                                                                       "e"
-                                                                                       "a"
-                                                                                       "d"
-                                                                                       "-"
-                                                                                       "i"
-                                                                                       "d"
-                                                                                       "s"
-                                                                                       "-"
-                                                                                       "g"
-                                                                                       "e"
-                                                                                       "t",
+                                                                             .callId = "thread-ids-"
+                                                                                       "get:mbx-"
+                                                                                       "inbox",
                                                                          },
                                                                      javelin::jmap::api::
                                                                          MethodInvocation{
@@ -931,7 +939,8 @@ TEST_CASE("mailbox refresh executor reapplies pending keyword mutations after a 
                                                                              .arguments =
                                                                                  R"({"accountId":"account-1","queryState":"query-state-1","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
                                                                              .callId =
-                                                                                 "mailbox-query",
+                                                                                 "mailbox-query:"
+                                                                                 "mbx-inbox",
                                                                          },
                                                                      javelin::
                                                                          jmap::api::MethodInvocation{
@@ -939,12 +948,14 @@ TEST_CASE("mailbox refresh executor reapplies pending keyword mutations after a 
                                                                              .arguments =
                                                                                  emailGetArguments("email-state-1",
                                                                                                    javelin::tests::loadFixture("jmap/entities/email.json")),
-                                                                             .callId =
-                                                                                 "thread-ids-get",
+                                                                             .callId = "thread-ids-"
+                                                                                       "get:mbx-"
+                                                                                       "inbox",
                                                                          },
                                                                      javelin::jmap::
                                                                          api::MethodInvocation{
-                                                                             .name = "Thread/get",
+                                                                             .name = "Thread/"
+                                                                                     "get",
                                                                              .arguments =
                                                                                  R"({"accountId":"account-1","state":"thread-state-1","list":[{"id":"thr-123","emailIds":["eml-1"]}],"notFound":[]})",
                                                                              .callId =
@@ -952,7 +963,8 @@ TEST_CASE("mailbox refresh executor reapplies pending keyword mutations after a 
                                                                          },
                                                                      javelin::jmap::
                                                                          api::MethodInvocation{
-                                                                             .name = "Email/get",
+                                                                             .name = "Email/"
+                                                                                     "get",
                                                                              .arguments = emailGetArguments("email-state-1",
                                                                                                             javelin::
                                                                                                                 tests::loadFixture(
@@ -1033,8 +1045,8 @@ TEST_CASE("mailbox query refresh does not own account Email deltas",
                                         javelin::jmap::api::MethodInvocation{
                                             .name = "Email/queryChanges",
                                             .arguments =
-                                                R"({"accountId":"account-1","oldQueryState":"query-state-1","newQueryState":"query-state-2","added":[],"removed":[],"hasMoreChanges":false,"total":500})",
-                                            .callId = "mailbox-query-changes",
+                                                R"({"accountId":"account-1","oldQueryState":"query-state-1","newQueryState":"query-state-2","added":[],"removed":[],"hasMoreChanges":false,"total":1})",
+                                            .callId = "mailbox-query-changes:mbx-inbox",
                                         },
                                     },
                                 .createdIds = std::nullopt,
@@ -1050,11 +1062,10 @@ TEST_CASE("mailbox query refresh does not own account Email deltas",
 
     REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxRefreshSummary>(result));
     const auto& summary = std::get<javelin::jmap::sync::MailboxRefreshSummary>(result);
-    CHECK(summary.representativeCount == 500);
+    CHECK(summary.representativeCount == 1);
     REQUIRE(summary.canonicalWindow.has_value());
-    CHECK(summary.canonicalWindow->total == std::optional<std::size_t>{500});
+    CHECK(summary.canonicalWindow->total == std::optional<std::size_t>{1});
     CHECK(summary.usedIncrementalRefresh);
-    CHECK(summary.changedEmailIds.empty());
     CHECK(summary.insertedEmailIds.empty());
     CHECK(summary.removedEmailIds.empty());
     REQUIRE(transport.requests.size() == 1);
@@ -1067,7 +1078,7 @@ TEST_CASE("mailbox query refresh does not own account Email deltas",
     const auto& window =
         std::get<std::optional<javelin::jmap::cache::MailboxWindowRecord>>(windowResult);
     REQUIRE(window.has_value());
-    CHECK(window->total == std::optional<std::size_t>{500});
+    CHECK(window->total == std::optional<std::size_t>{1});
 
     const auto updatedEmailResult = emailRepository.find("account-1", "eml-1");
     REQUIRE(
@@ -1117,7 +1128,7 @@ TEST_CASE("mailbox query tooManyChanges falls back without advancing Email state
                         .name = "error",
                         .arguments =
                             R"({"type":"tooManyChanges","description":"query delta too large"})",
-                        .callId = "mailbox-query-changes",
+                        .callId = "mailbox-query-changes:mbx-inbox",
                     },
                 },
             .createdIds = std::nullopt,
@@ -1133,13 +1144,13 @@ TEST_CASE("mailbox query tooManyChanges falls back without advancing Email state
                         .name = "Email/query",
                         .arguments =
                             R"({"accountId":"account-1","queryState":"query-state-2","canCalculateChanges":true,"position":0,"ids":[],"total":0})",
-                        .callId = "mailbox-query",
+                        .callId = "mailbox-query:mbx-inbox",
                     },
                     {
                         .name = "Email/get",
                         .arguments =
                             R"({"accountId":"account-1","state":"email-state-2","list":[],"notFound":[]})",
-                        .callId = "thread-ids-get",
+                        .callId = "thread-ids-get:mbx-inbox",
                     },
                 },
             .createdIds = std::nullopt,
@@ -1214,7 +1225,7 @@ TEST_CASE("mailbox query rebuild cannot manufacture notifications from historica
                         .name = "error",
                         .arguments =
                             R"({"type":"cannotCalculateChanges","description":"query delta unavailable"})",
-                        .callId = "mailbox-query-changes",
+                        .callId = "mailbox-query-changes:mbx-inbox",
                     },
                 },
             .createdIds = std::nullopt,
@@ -1230,13 +1241,13 @@ TEST_CASE("mailbox query rebuild cannot manufacture notifications from historica
                         .name = "Email/query",
                         .arguments =
                             R"({"accountId":"account-1","queryState":"query-state-2","canCalculateChanges":true,"position":0,"ids":["eml-2"],"total":1})",
-                        .callId = "mailbox-query",
+                        .callId = "mailbox-query:mbx-inbox",
                     },
                     {
                         .name = "Email/get",
                         .arguments =
                             emailGetArguments("email-state-1", newRepresentativeEmailFixture()),
-                        .callId = "thread-ids-get",
+                        .callId = "thread-ids-get:mbx-inbox",
                     },
                 },
             .createdIds = std::nullopt,
@@ -1303,7 +1314,7 @@ TEST_CASE("mailbox query refresh fetches missing query additions without advanci
                         .name = "Email/queryChanges",
                         .arguments =
                             R"({"accountId":"account-1","oldQueryState":"query-state-1","newQueryState":"query-state-2","added":[{"id":"eml-2","index":0}],"removed":[],"hasMoreChanges":false,"total":2})",
-                        .callId = "mailbox-query-changes",
+                        .callId = "mailbox-query-changes:mbx-inbox",
                     },
                 },
             .createdIds = std::nullopt,
@@ -1319,7 +1330,7 @@ TEST_CASE("mailbox query refresh fetches missing query additions without advanci
                         .name = "Email/get",
                         .arguments =
                             emailGetArguments("email-state-2", newRepresentativeEmailFixture()),
-                        .callId = "updated-emails-get",
+                        .callId = "updated-emails-get:0",
                     },
                 },
             .createdIds = std::nullopt,
@@ -1336,7 +1347,6 @@ TEST_CASE("mailbox query refresh fetches missing query additions without advanci
     REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxRefreshSummary>(result));
     const auto& summary = std::get<javelin::jmap::sync::MailboxRefreshSummary>(result);
     CHECK(summary.usedIncrementalRefresh);
-    CHECK(summary.changedEmailIds.empty());
     CHECK(summary.insertedEmailIds == std::vector<std::string>{"eml-2"});
     CHECK(summary.removedEmailIds.empty());
     REQUIRE(transport.requests.size() == 2);
@@ -1395,7 +1405,7 @@ TEST_CASE("mailbox refresh executor reuses an account Email state refreshed by a
                                             .name = "Email/queryChanges",
                                             .arguments =
                                                 R"({"accountId":"account-1","oldQueryState":"query-state-1","newQueryState":"query-state-2","added":[],"removed":[],"hasMoreChanges":false,"total":1})",
-                                            .callId = "mailbox-query-changes",
+                                            .callId = "mailbox-query-changes:mbx-inbox",
                                         },
                                     },
                                 .createdIds = std::nullopt,
@@ -1502,9 +1512,11 @@ TEST_CASE("sequential watched mailbox refreshes never advance account Email stat
                       .has_value());
 
     FakeTransport transport;
-    for (const auto& [oldState, newState] :
-         {std::pair{std::string{"inbox-query-1"}, std::string{"inbox-query-2"}},
-          std::pair{std::string{"archive-query-1"}, std::string{"archive-query-2"}}})
+    for (const auto& [mailboxId, oldState, newState] :
+         {std::tuple{std::string{"mbx-inbox"}, std::string{"inbox-query-1"},
+                     std::string{"inbox-query-2"}},
+          std::tuple{std::string{"mbx-archive"}, std::string{"archive-query-1"},
+                     std::string{"archive-query-2"}}})
     {
         transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
             .statusCode = 200,
@@ -1514,7 +1526,7 @@ TEST_CASE("sequential watched mailbox refreshes never advance account Email stat
                       .arguments = std::string{R"({"accountId":"account-1","oldQueryState":")"} +
                                    oldState + R"(","newQueryState":")" + newState +
                                    R"(","added":[],"removed":[],"hasMoreChanges":false,"total":1})",
-                      .callId = "mailbox-query-changes"}},
+                      .callId = "mailbox-query-changes:" + mailboxId}},
                 .createdIds = std::nullopt,
                 .sessionState = "session-state-2",
             }))});
@@ -1544,8 +1556,9 @@ TEST_CASE("sequential watched mailbox refreshes never advance account Email stat
     CHECK_FALSE(transport.requests[1].body.contains("\"Email/changes\""));
 }
 
-TEST_CASE("mailbox refresh executor preserves change hints when delta falls back to full fetch",
-          "[jmap][sync][refresh]")
+TEST_CASE(
+    "mailbox refresh executor completes a paged query delta with a full query in the same refresh",
+    "[jmap][sync][refresh]")
 {
     ApplicationGuard application;
     Q_UNUSED(application);
@@ -1576,11 +1589,6 @@ TEST_CASE("mailbox refresh executor preserves change hints when delta falls back
                       .has_value());
     seedCanonicalWindow(databaseContext.connection, {"eml-1", "eml-removed"});
 
-    auto addedEmailFixture = javelin::tests::loadFixture("jmap/entities/email.json");
-    const auto fixtureId = addedEmailFixture.find("\"eml-1\"");
-    REQUIRE(fixtureId != std::string::npos);
-    addedEmailFixture.replace(fixtureId, std::string{"\"eml-1\""}.size(), "\"eml-new\"");
-
     FakeTransport transport;
     transport.queuedResults
         .push_back(
@@ -1596,28 +1604,13 @@ TEST_CASE("mailbox refresh executor preserves change hints when delta falls back
                                             .name = "Email/queryChanges",
                                             .arguments =
                                                 R"({"accountId":"account-1","oldQueryState":"query-state-1","newQueryState":"query-state-2","added":[{"id":"eml-new","index":0}],"removed":["eml-removed"],"hasMoreChanges":true,"total":500})",
-                                            .callId = "mailbox-query-changes",
+                                            .callId = "mailbox-query-changes:mbx-inbox",
                                         },
                                     },
                                 .createdIds = std::nullopt,
                                 .sessionState = "session-state-2",
                             })),
             });
-    transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
-        .statusCode = 200,
-        .body = QByteArray::fromStdString(serializeResponseEnvelope({
-            .methodResponses =
-                {
-                    javelin::jmap::api::MethodInvocation{
-                        .name = "Email/get",
-                        .arguments = emailGetArguments("email-state-2", addedEmailFixture),
-                        .callId = "updated-emails-get",
-                    },
-                },
-            .createdIds = std::nullopt,
-            .sessionState = "session-state-2",
-        })),
-    });
     transport
         .queuedResults.push_back(javelin::jmap::
                                      api::
@@ -1635,7 +1628,8 @@ TEST_CASE("mailbox refresh executor preserves change hints when delta falls back
                                                                              .arguments =
                                                                                  R"({"accountId":"account-1","queryState":"query-state-2","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":500})",
                                                                              .callId =
-                                                                                 "mailbox-query",
+                                                                                 "mailbox-query:"
+                                                                                 "mbx-inbox",
                                                                          },
                                                                      javelin::
                                                                          jmap::api::MethodInvocation{
@@ -1643,12 +1637,14 @@ TEST_CASE("mailbox refresh executor preserves change hints when delta falls back
                                                                              .arguments =
                                                                                  emailGetArguments("email-state-2",
                                                                                                    javelin::tests::loadFixture("jmap/entities/email.json")),
-                                                                             .callId =
-                                                                                 "thread-ids-get",
+                                                                             .callId = "thread-ids-"
+                                                                                       "get:mbx-"
+                                                                                       "inbox",
                                                                          },
                                                                      javelin::jmap::
                                                                          api::MethodInvocation{
-                                                                             .name = "Thread/get",
+                                                                             .name = "Thread/"
+                                                                                     "get",
                                                                              .arguments =
                                                                                  R"({"accountId":"account-1","state":"thread-state-2","list":[{"id":"thr-123","emailIds":["eml-1"]}],"notFound":[]})",
                                                                              .callId =
@@ -1656,7 +1652,8 @@ TEST_CASE("mailbox refresh executor preserves change hints when delta falls back
                                                                          },
                                                                      javelin::jmap::
                                                                          api::MethodInvocation{
-                                                                             .name = "Email/get",
+                                                                             .name = "Email/"
+                                                                                     "get",
                                                                              .arguments = emailGetArguments("email-state-2",
                                                                                                             javelin::
                                                                                                                 tests::loadFixture(
@@ -1673,26 +1670,19 @@ TEST_CASE("mailbox refresh executor preserves change hints when delta falls back
     javelin::jmap::api::MethodCaller methodCaller{transport};
     javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, methodCaller,
                                                          makeRequestContext()};
-    const auto incrementalResult =
-        QCoro::waitFor(executor.refreshCollapsedMailbox("account-1", "mbx-inbox", {}));
-
-    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxRefreshSummary>(incrementalResult));
-    const auto& incrementalSummary =
-        std::get<javelin::jmap::sync::MailboxRefreshSummary>(incrementalResult);
-    CHECK(incrementalSummary.requiresFullRefresh);
-    CHECK_FALSE(incrementalSummary.canonicalWindow.has_value());
-    CHECK(incrementalSummary.changedEmailIds.empty());
-    CHECK(incrementalSummary.insertedEmailIds == std::vector<std::string>{"eml-new"});
-    CHECK(incrementalSummary.removedEmailIds == std::vector<std::string>{"eml-removed"});
-    REQUIRE(transport.requests.size() == 2);
-
     const auto result =
-        QCoro::waitFor(executor.refreshCollapsedMailbox("account-1", "mbx-inbox", {}, true));
+        QCoro::waitFor(executor.refreshCollapsedMailbox("account-1", "mbx-inbox", {}));
     REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxRefreshSummary>(result));
     const auto& summary = std::get<javelin::jmap::sync::MailboxRefreshSummary>(result);
-    CHECK_FALSE(summary.requiresFullRefresh);
+    CHECK_FALSE(summary.usedIncrementalRefresh);
+    CHECK(summary.canonicalWindowMaterialized);
     CHECK(summary.representativeCount == 1);
-    REQUIRE(transport.requests.size() == 3);
+    CHECK(summary.insertedEmailIds.empty());
+    REQUIRE(summary.canonicalWindow.has_value());
+    CHECK(summary.canonicalWindow->queryState == "query-state-2");
+    REQUIRE(transport.requests.size() == 2);
+    CHECK(transport.requests[0].body.contains("\"Email/queryChanges\""));
+    CHECK(transport.requests[1].body.contains("\"Email/query\""));
     const auto removedResult = emailRepository.find("account-1", "eml-removed");
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Email>>(removedResult));
     CHECK(std::get<std::optional<javelin::jmap::domain::Email>>(removedResult).has_value());
@@ -1751,7 +1741,7 @@ TEST_CASE("mailbox refresh executor derives inserted email ids from full fetch f
                                             .name = "error",
                                             .arguments =
                                                 R"({"type":"cannotCalculateChanges","description":"delta unavailable"})",
-                                            .callId = "mailbox-query-changes",
+                                            .callId = "mailbox-query-changes:mbx-inbox",
                                         },
                                     },
                                 .createdIds = std::nullopt,
@@ -1772,8 +1762,7 @@ TEST_CASE("mailbox refresh executor derives inserted email ids from full fetch f
                                                        .name = "Email/query",
                                                        .arguments =
                                                            R"({"accountId":"account-1","queryState":"query-state-2","canCalculateChanges":true,"position":0,"ids":["eml-2"],"total":1})",
-                                                       .callId = "mailbox"
-                                                                 "-query",
+                                                       .callId = "mailbox-query:mbx-inbox",
                                                    },
                                                    javelin::
                                                        jmap::api::MethodInvocation{
@@ -1784,8 +1773,7 @@ TEST_CASE("mailbox refresh executor derives inserted email ids from full fetch f
                                                                                  "-stat"
                                                                                  "e-2",
                                                                                  {newRepresentativeEmailFixture()}),
-                                                           .callId = "thread-"
-                                                                     "ids-get",
+                                                           .callId = "thread-ids-get:mbx-inbox",
                                                        },
                                                    javelin::
                                                        jmap::
@@ -1917,7 +1905,7 @@ TEST_CASE("mailbox refresh executor full fallback preserves unrelated account ca
                                             .name = "error",
                                             .arguments =
                                                 R"({"type":"cannotCalculateChanges","description":"delta unavailable"})",
-                                            .callId = "mailbox-query-changes",
+                                            .callId = "mailbox-query-changes:mbx-inbox",
                                         },
                                     },
                                 .createdIds = std::nullopt,
@@ -1938,7 +1926,7 @@ TEST_CASE("mailbox refresh executor full fallback preserves unrelated account ca
                                                        .name = "Email/query",
                                                        .arguments =
                                                            R"({"accountId":"account-1","queryState":"query-state-2","canCalculateChanges":true,"position":0,"ids":["eml-2"],"total":1})",
-                                                       .callId = "mailbox-query",
+                                                       .callId = "mailbox-query:mbx-inbox",
                                                    },
                                                    javelin::
                                                        jmap::api::MethodInvocation{
@@ -1946,7 +1934,7 @@ TEST_CASE("mailbox refresh executor full fallback preserves unrelated account ca
                                                            .arguments =
                                                                emailGetArguments("email-state-2",
                                                                                  {newRepresentativeEmailFixture()}),
-                                                           .callId = "thread-ids-get",
+                                                           .callId = "thread-ids-get:mbx-inbox",
                                                        },
                                                    javelin::
                                                        jmap::
@@ -2083,7 +2071,7 @@ TEST_CASE("mailbox refresh executor preserves windows when shared membership is 
                                                        .name = "Email/query",
                                                        .arguments =
                                                            R"({"accountId":"account-1","queryState":"query-state-2","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
-                                                       .callId = "mailbox-query",
+                                                       .callId = "mailbox-query:mbx-inbox",
                                                    },
                                                    javelin::
                                                        jmap::api::MethodInvocation{
@@ -2091,7 +2079,7 @@ TEST_CASE("mailbox refresh executor preserves windows when shared membership is 
                                                            .arguments =
                                                                emailGetArguments("email-state-2",
                                                                                  sharedFixture),
-                                                           .callId = "thread-ids-get",
+                                                           .callId = "thread-ids-get:mbx-inbox",
                                                        },
                                                    javelin::
                                                        jmap::
@@ -2130,4 +2118,406 @@ TEST_CASE("mailbox refresh executor preserves windows when shared membership is 
         std::get<std::optional<javelin::jmap::cache::MailboxWindowRecord>>(archiveWindowResult);
     REQUIRE(archiveWindow.has_value());
     CHECK(archiveWindow->coverage == javelin::jmap::cache::QueryWindowCoverage::Server);
+}
+
+namespace
+{
+    const std::string inboxMailboxId = "mbx-inbox";
+    const std::string archiveMailboxId = "mbx-archive";
+
+    [[nodiscard]] std::string canonicalQueryKey(const std::string& mailboxId)
+    {
+        return javelin::jmap::sync::mailboxQueryKey({
+            .mailboxId = mailboxId,
+            .sortProperty = "receivedAt",
+            .isAscending = false,
+            .collapseThreads = true,
+        });
+    }
+
+    // Seeds a canonical window and its tracked query state, then marks the window stale the way
+    // an Email delta does when it touches the mailbox.
+    void seedStaleCanonicalWindow(javelin::jmap::cache::DatabaseConnection& connection,
+                                  const std::string& mailboxId, const std::string& queryState,
+                                  std::vector<std::string> emailIds, const std::size_t total)
+    {
+        javelin::jmap::cache::SyncStateRepository states{connection};
+        REQUIRE_FALSE(states
+                          .upsert({.accountId = "account-1",
+                                   .objectType = "EmailQuery",
+                                   .queryKey = canonicalQueryKey(mailboxId)},
+                                  queryState)
+                          .has_value());
+        javelin::jmap::cache::MailboxWindowRepository windows{connection};
+        const auto returnedLimit = emailIds.size();
+        REQUIRE_FALSE(windows
+                          .replace({
+                              .accountId = "account-1",
+                              .mailboxId = mailboxId,
+                              .queryKey = canonicalQueryKey(mailboxId),
+                              .requestedOffset = 0,
+                              .requestedLimit = 100,
+                              .position = 0,
+                              .returnedLimit = returnedLimit,
+                              .total = total,
+                              .queryState = queryState,
+                              .coverage = javelin::jmap::cache::QueryWindowCoverage::Server,
+                              .emailIds = std::move(emailIds),
+                          })
+                          .has_value());
+        REQUIRE_FALSE(windows.invalidateMailbox("account-1", mailboxId).has_value());
+    }
+
+    [[nodiscard]] javelin::jmap::cache::MailboxWindowRecord
+    canonicalWindow(javelin::jmap::cache::DatabaseConnection& connection,
+                    const std::string& mailboxId)
+    {
+        javelin::jmap::cache::MailboxWindowRepository windows{connection};
+        const auto result = windows.find("account-1", canonicalQueryKey(mailboxId), 0, 100);
+        REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::MailboxWindowRecord>>(
+            result));
+        const auto& window =
+            std::get<std::optional<javelin::jmap::cache::MailboxWindowRecord>>(result);
+        REQUIRE(window.has_value());
+        return *window;
+    }
+
+    [[nodiscard]] javelin::jmap::api::MethodInvocation
+    queryChangesResponse(const std::string& mailboxId, const std::string& oldState,
+                         const std::string& newState, const std::string& added,
+                         const std::string& removed, const std::size_t total)
+    {
+        return {
+            .name = "Email/queryChanges",
+            .arguments = R"({"accountId":"account-1","oldQueryState":")" + oldState +
+                         R"(","newQueryState":")" + newState + R"(","added":[)" + added +
+                         R"(],"removed":[)" + removed + R"(],"hasMoreChanges":false,"total":)" +
+                         std::to_string(total) + "}",
+            .callId = "mailbox-query-changes:" + mailboxId,
+        };
+    }
+
+    [[nodiscard]] javelin::jmap::api::HttpResponse
+    responseWith(std::vector<javelin::jmap::api::MethodInvocation> invocations)
+    {
+        return {
+            .statusCode = 200,
+            .body = QByteArray::fromStdString(serializeResponseEnvelope({
+                .methodResponses = std::move(invocations),
+                .createdIds = std::nullopt,
+                .sessionState = "session-state",
+            })),
+        };
+    }
+
+    [[nodiscard]] std::size_t methodCount(const javelin::jmap::api::HttpRequest& request,
+                                          const std::string_view method)
+    {
+        const auto envelope = javelin::jmap::api::parseRequestEnvelope(request.body.toStdString());
+        REQUIRE(envelope.ok());
+        REQUIRE(envelope.value.has_value());
+        return static_cast<std::size_t>(std::ranges::count(
+            envelope.value->methodCalls, method, &javelin::jmap::api::MethodInvocation::name));
+    }
+
+    [[nodiscard]] const javelin::jmap::sync::MailboxRefreshOutcome&
+    outcomeFor(const javelin::jmap::sync::MailboxBatchRefreshSummary& summary,
+               const std::string& mailboxId)
+    {
+        const auto outcome = std::ranges::find(
+            summary.mailboxes, mailboxId, &javelin::jmap::sync::MailboxRefreshOutcome::mailboxId);
+        REQUIRE(outcome != summary.mailboxes.end());
+        return *outcome;
+    }
+} // namespace
+
+TEST_CASE("batched mailbox reconciliation rebases delta-stale windows of every mailbox in one "
+          "request",
+          "[jmap][sync][refresh][batch]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    javelin::jmap::cache::EmailRepository emails{databaseContext.connection};
+    REQUIRE_FALSE(emails.replaceAll("account-1", {loadEmailFixture()}).has_value());
+    seedStaleCanonicalWindow(databaseContext.connection, inboxMailboxId, "inbox-1", {"eml-1"}, 1);
+    seedStaleCanonicalWindow(databaseContext.connection, archiveMailboxId, "archive-1",
+                             {"eml-archived"}, 1);
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(responseWith({
+        queryChangesResponse(inboxMailboxId, "inbox-1", "inbox-2", R"({"id":"eml-2","index":0})",
+                             "", 2),
+        queryChangesResponse(archiveMailboxId, "archive-1", "archive-2", "", R"("eml-archived")",
+                             0),
+    }));
+    transport.queuedResults.push_back(responseWith({{
+        .name = "Email/get",
+        .arguments = emailGetArguments("email-state-2", emailFixtureWithIdentity("eml-2", "thr-2")),
+        .callId = "updated-emails-get:0",
+    }}));
+
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext()};
+    const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+        "account-1", {{.mailboxId = inboxMailboxId}, {.mailboxId = archiveMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+    CHECK_FALSE(summary.superseded);
+    CHECK(summary.failures.empty());
+    REQUIRE(summary.mailboxes.size() == 2);
+    const auto& inbox = outcomeFor(summary, inboxMailboxId);
+    CHECK(inbox.usedIncrementalRefresh);
+    CHECK(inbox.insertedEmailIds == std::vector<std::string>{"eml-2"});
+    CHECK(inbox.canonicalWindow.queryState == "inbox-2");
+    const auto& archive = outcomeFor(summary, archiveMailboxId);
+    CHECK(archive.usedIncrementalRefresh);
+    CHECK(archive.removedEmailIds == std::vector<std::string>{"eml-archived"});
+
+    REQUIRE(transport.requests.size() == 2);
+    CHECK(methodCount(transport.requests[0], "Email/queryChanges") == 2);
+    CHECK(methodCount(transport.requests[0], "Email/query") == 0);
+    CHECK(methodCount(transport.requests[1], "Email/get") == 1);
+    CHECK(transport.requests[1].body.contains("\"eml-2\""));
+    CHECK_FALSE(transport.requests[1].body.contains("\"eml-1\""));
+
+    const auto inboxWindow = canonicalWindow(databaseContext.connection, inboxMailboxId);
+    CHECK(inboxWindow.coverage == javelin::jmap::cache::QueryWindowCoverage::Server);
+    CHECK(inboxWindow.queryState == "inbox-2");
+    CHECK(inboxWindow.emailIds == std::vector<std::string>{"eml-2", "eml-1"});
+    CHECK(inboxWindow.total == std::optional<std::size_t>{2});
+    const auto archiveWindow = canonicalWindow(databaseContext.connection, archiveMailboxId);
+    CHECK(archiveWindow.coverage == javelin::jmap::cache::QueryWindowCoverage::Server);
+    CHECK(archiveWindow.emailIds.empty());
+    CHECK(archiveWindow.total == std::optional<std::size_t>{0});
+
+    const auto fetched = emails.find("account-1", "eml-2");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Email>>(fetched));
+    CHECK(std::get<std::optional<javelin::jmap::domain::Email>>(fetched).has_value());
+}
+
+TEST_CASE("batched mailbox reconciliation re-queries only a window a removal leaves unproven",
+          "[jmap][sync][refresh][batch][fallback]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    std::vector<std::string> fullPage;
+    for (std::size_t index = 0; index < 100; ++index)
+        fullPage.push_back("eml-page-" + std::to_string(index));
+    seedStaleCanonicalWindow(databaseContext.connection, inboxMailboxId, "inbox-1", fullPage, 150);
+    seedStaleCanonicalWindow(databaseContext.connection, archiveMailboxId, "archive-1", {}, 0);
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(responseWith({
+        queryChangesResponse(inboxMailboxId, "inbox-1", "inbox-2", "", R"("eml-page-0")", 149),
+        queryChangesResponse(archiveMailboxId, "archive-1", "archive-2", "", "", 0),
+    }));
+    transport.queuedResults.push_back(responseWith({
+        {
+            .name = "Email/query",
+            .arguments =
+                R"({"accountId":"account-1","queryState":"inbox-3","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
+            .callId = "mailbox-query:mbx-inbox",
+        },
+        {
+            .name = "Email/get",
+            .arguments = emailGetArguments("email-state-2",
+                                           javelin::tests::loadFixture("jmap/entities/email.json")),
+            .callId = "thread-ids-get:mbx-inbox",
+        },
+    }));
+
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext()};
+    const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+        "account-1", {{.mailboxId = inboxMailboxId}, {.mailboxId = archiveMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+    REQUIRE(summary.mailboxes.size() == 2);
+    CHECK_FALSE(outcomeFor(summary, inboxMailboxId).usedIncrementalRefresh);
+    CHECK(outcomeFor(summary, archiveMailboxId).usedIncrementalRefresh);
+    REQUIRE(transport.requests.size() == 2);
+    CHECK(methodCount(transport.requests[1], "Email/query") == 1);
+    CHECK_FALSE(transport.requests[1].body.contains(archiveMailboxId));
+
+    const auto inboxWindow = canonicalWindow(databaseContext.connection, inboxMailboxId);
+    CHECK(inboxWindow.queryState == "inbox-3");
+    CHECK(inboxWindow.emailIds == std::vector<std::string>{"eml-1"});
+    CHECK(inboxWindow.coverage == javelin::jmap::cache::QueryWindowCoverage::Server);
+    CHECK(canonicalWindow(databaseContext.connection, archiveMailboxId).queryState == "archive-2");
+}
+
+TEST_CASE("batched mailbox reconciliation falls back when the server cannot calculate changes",
+          "[jmap][sync][refresh][batch][fallback]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    seedStaleCanonicalWindow(databaseContext.connection, inboxMailboxId, "inbox-1", {"eml-old"}, 1);
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(responseWith({{
+        .name = "error",
+        .arguments = R"({"type":"cannotCalculateChanges"})",
+        .callId = "mailbox-query-changes:mbx-inbox",
+    }}));
+    transport.queuedResults.push_back(responseWith({
+        {
+            .name = "Email/query",
+            .arguments =
+                R"({"accountId":"account-1","queryState":"inbox-2","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
+            .callId = "mailbox-query:mbx-inbox",
+        },
+        {
+            .name = "Email/get",
+            .arguments = emailGetArguments("email-state-2",
+                                           javelin::tests::loadFixture("jmap/entities/email.json")),
+            .callId = "thread-ids-get:mbx-inbox",
+        },
+    }));
+
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext()};
+    const auto result = QCoro::waitFor(
+        executor.refreshCollapsedMailboxes("account-1", {{.mailboxId = inboxMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+    CHECK(summary.failures.empty());
+    REQUIRE(summary.mailboxes.size() == 1);
+    CHECK_FALSE(summary.mailboxes.front().usedIncrementalRefresh);
+    CHECK(summary.mailboxes.front().insertedEmailIds == std::vector<std::string>{"eml-1"});
+    REQUIRE(transport.requests.size() == 2);
+    const auto window = canonicalWindow(databaseContext.connection, inboxMailboxId);
+    CHECK(window.queryState == "inbox-2");
+    CHECK(window.emailIds == std::vector<std::string>{"eml-1"});
+}
+
+TEST_CASE("batched mailbox reconciliation isolates one mailbox's method error",
+          "[jmap][sync][refresh][batch][failure]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    seedStaleCanonicalWindow(databaseContext.connection, inboxMailboxId, "inbox-1", {}, 0);
+    seedStaleCanonicalWindow(databaseContext.connection, archiveMailboxId, "archive-1", {}, 0);
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(responseWith({
+        {
+            .name = "error",
+            .arguments = R"({"type":"serverFail"})",
+            .callId = "mailbox-query-changes:mbx-inbox",
+        },
+        queryChangesResponse(archiveMailboxId, "archive-1", "archive-2", "", "", 0),
+    }));
+
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext()};
+    const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+        "account-1", {{.mailboxId = inboxMailboxId}, {.mailboxId = archiveMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+    REQUIRE(summary.failures.size() == 1);
+    CHECK(summary.failures.front().mailboxId == inboxMailboxId);
+    REQUIRE(summary.mailboxes.size() == 1);
+    CHECK(summary.mailboxes.front().mailboxId == archiveMailboxId);
+    CHECK(transport.requests.size() == 1);
+
+    const auto inboxWindow = canonicalWindow(databaseContext.connection, inboxMailboxId);
+    CHECK(inboxWindow.queryState == "inbox-1");
+    CHECK(inboxWindow.coverage == javelin::jmap::cache::QueryWindowCoverage::Stale);
+    const auto archiveWindow = canonicalWindow(databaseContext.connection, archiveMailboxId);
+    CHECK(archiveWindow.queryState == "archive-2");
+    CHECK(archiveWindow.coverage == javelin::jmap::cache::QueryWindowCoverage::Server);
+}
+
+TEST_CASE("batched mailbox reconciliation splits calls at the server's request limit",
+          "[jmap][sync][refresh][batch][limits]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    seedStaleCanonicalWindow(databaseContext.connection, inboxMailboxId, "inbox-1", {}, 0);
+    seedStaleCanonicalWindow(databaseContext.connection, archiveMailboxId, "archive-1", {}, 0);
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(
+        responseWith({queryChangesResponse(inboxMailboxId, "inbox-1", "inbox-2", "", "", 0)}));
+    transport.queuedResults.push_back(responseWith(
+        {queryChangesResponse(archiveMailboxId, "archive-1", "archive-2", "", "", 0)}));
+
+    const javelin::jmap::api::CoreRequestLimits singleCallLimits{
+        .maxSizeRequest = 1'000'000,
+        .maxConcurrentRequests = 4,
+        .maxCallsInRequest = 1,
+        .maxObjectsInGet = 100,
+        .maxObjectsInSet = 100,
+    };
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext(singleCallLimits)};
+    const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+        "account-1", {{.mailboxId = inboxMailboxId}, {.mailboxId = archiveMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    CHECK(std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result).mailboxes.size() == 2);
+    REQUIRE(transport.requests.size() == 2);
+    CHECK(methodCount(transport.requests[0], "Email/queryChanges") == 1);
+    CHECK(methodCount(transport.requests[1], "Email/queryChanges") == 1);
+    CHECK(canonicalWindow(databaseContext.connection, inboxMailboxId).queryState == "inbox-2");
+    CHECK(canonicalWindow(databaseContext.connection, archiveMailboxId).queryState == "archive-2");
+}
+
+TEST_CASE("batched mailbox reconciliation discards the whole batch after a concurrent commit",
+          "[jmap][sync][refresh][batch][supersession]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    seedStaleCanonicalWindow(databaseContext.connection, inboxMailboxId, "inbox-1", {}, 0);
+    seedStaleCanonicalWindow(databaseContext.connection, archiveMailboxId, "archive-1", {}, 0);
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(responseWith({
+        queryChangesResponse(inboxMailboxId, "inbox-1", "inbox-2", "", "", 0),
+        queryChangesResponse(archiveMailboxId, "archive-1", "archive-2", "", "", 0),
+    }));
+    transport.onSend = [&databaseContext]
+    {
+        javelin::jmap::sync::MailCacheRevisionRepository revisions{databaseContext.connection};
+        auto begun = javelin::jmap::cache::DatabaseTransaction::begin(
+            databaseContext.connection, QStringLiteral("Concurrent test commit"));
+        REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseTransaction>(begun));
+        auto transaction = std::get<javelin::jmap::cache::DatabaseTransaction>(std::move(begun));
+        REQUIRE_FALSE(revisions.advance(transaction, "account-1").has_value());
+        REQUIRE_FALSE(transaction.commit().has_value());
+    };
+
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext()};
+    const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+        "account-1", {{.mailboxId = inboxMailboxId}, {.mailboxId = archiveMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+    CHECK(summary.superseded);
+    CHECK(summary.mailboxes.empty());
+    CHECK(canonicalWindow(databaseContext.connection, inboxMailboxId).queryState == "inbox-1");
+    CHECK(canonicalWindow(databaseContext.connection, archiveMailboxId).queryState == "archive-1");
 }

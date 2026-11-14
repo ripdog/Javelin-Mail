@@ -17,6 +17,7 @@
 #include <string>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
 namespace javelin::jmap
 {
@@ -41,6 +42,11 @@ namespace javelin::jmap::cache
     class MailboxMessageReader;
     class MailboxStatisticsReader;
 } // namespace javelin::jmap::cache
+
+namespace javelin::jmap::sync
+{
+    struct MailboxRefreshTarget;
+} // namespace javelin::jmap::sync
 
 namespace javelin::app
 {
@@ -107,8 +113,9 @@ namespace javelin::app
         requestMailboxWindow(MailboxWindowIntent intent) override;
         [[nodiscard]] QCoro::Task<SearchWindowResult>
         requestSearchWindow(SearchWindowIntent intent) override;
-        [[nodiscard]] QCoro::Task<CanonicalMailboxRefreshResult>
-        refreshCanonicalMailbox(std::string accountId, std::string mailboxId) override;
+        [[nodiscard]] QCoro::Task<std::vector<CanonicalMailboxRefreshOutcome>>
+        refreshCanonicalMailboxes(std::string accountId,
+                                  std::vector<std::string> mailboxIds) override;
         void ensureThread(ThreadMaterializationIntent intent) override;
         void retireSearchWindow(std::string accountId, std::string windowKey) override;
         void publishCacheChange(MailCacheChange change) override;
@@ -147,6 +154,14 @@ namespace javelin::app
         requestMailboxWindowAdmitted(MailboxWindowIntent intent, std::uint64_t requiredSerial);
         [[nodiscard]] QCoro::Task<AdmittedMailboxResult>
         executeMailboxWindowNetwork(MailboxWindowIntent intent);
+        struct CanonicalMailboxAdmission
+        {
+            std::string mailboxId;
+            AdmittedMailboxResult result;
+        };
+        [[nodiscard]] QCoro::Task<std::vector<CanonicalMailboxAdmission>>
+        executeCanonicalMailboxRefresh(
+            std::string accountId, std::vector<javelin::jmap::sync::MailboxRefreshTarget> targets);
         [[nodiscard]] QCoro::Task<SearchWindowResult>
         requestSearchWindowAdmitted(SearchWindowIntent intent, std::string leaseKey);
         [[nodiscard]] QCoro::Task<AdmittedSearchResult>

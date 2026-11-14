@@ -7,6 +7,7 @@
 #include <QVariant>
 
 #include <algorithm>
+#include <iterator>
 #include <unordered_set>
 
 namespace javelin::jmap::cache
@@ -335,12 +336,126 @@ namespace javelin::jmap::cache
         return std::nullopt;
     }
 
-    std::optional<DatabaseError> MailboxWindowRepository::rebaseContiguousPrefix(
+    std::variant<MailboxQueryPrefix, DatabaseError> MailboxWindowRepository::contiguousPrefix(
+        const std::string_view accountId, const std::string_view mailboxId,
+        const std::string_view queryKey, const std::string_view queryState) const
+    {
+        if (const auto error = m_connection.validate())
+            return *error;
+        QSqlQuery query{m_connection.database()};
+        query.prepare(QStringLiteral(
+            "SELECT w.requested_offset,w.requested_limit,i.email_id FROM mailbox_query_windows w "
+            "LEFT JOIN mailbox_query_window_items i ON i.account_id=w.account_id AND "
+            "i.query_key=w.query_key AND i.requested_offset=w.requested_offset AND "
+            "i.requested_limit=w.requested_limit WHERE w.account_id=:account AND "
+            "w.mailbox_id=:mailbox AND w.query_key=:query_key AND w.query_state=:query_state "
+            "ORDER BY w.requested_offset,w.requested_limit DESC,i.position"));
+        query.bindValue(QStringLiteral(":account"), QString::fromStdString(std::string{accountId}));
+        query.bindValue(QStringLiteral(":mailbox"), QString::fromStdString(std::string{mailboxId}));
+        query.bindValue(QStringLiteral(":query_key"),
+                        QString::fromStdString(std::string{queryKey}));
+        query.bindValue(QStringLiteral(":query_state"),
+                        QString::fromStdString(std::string{queryState}));
+        if (!query.exec())
+            return queryError(QStringLiteral("Read mailbox query prefix"), query);
+
+        struct StoredWindow
+        {
+            MailboxQueryPrefixWindow window;
+            std::vector<std::string> emailIds;
+        };
+        std::vector<StoredWindow> stored;
+        while (query.next())
+        {
+            const MailboxQueryPrefixWindow window{
+                .offset = static_cast<std::size_t>(query.value(0).toULongLong()),
+                .limit = static_cast<std::size_t>(query.value(1).toULongLong()),
+            };
+            if (stored.empty() || stored.back().window.offset != window.offset ||
+                stored.back().window.limit != window.limit)
+                stored.push_back({.window = window, .emailIds = {}});
+            if (!query.value(2).isNull())
+                stored.back().emailIds.push_back(query.value(2).toString().toStdString());
+        }
+
+        MailboxQueryPrefix prefix;
+        for (auto& candidate : stored)
+        {
+            const auto coveredEnd = prefix.emailIds.size();
+            // A narrower window at an already covered offset is not part of the run.
+            if (candidate.window.offset < coveredEnd)
+                continue;
+            if (candidate.window.offset > coveredEnd || candidate.window.limit == 0 ||
+                candidate.emailIds.size() > candidate.window.limit)
+                break;
+            const bool full = candidate.emailIds.size() == candidate.window.limit;
+            prefix.windows.push_back(candidate.window);
+            prefix.emailIds.insert(prefix.emailIds.end(),
+                                   std::make_move_iterator(candidate.emailIds.begin()),
+                                   std::make_move_iterator(candidate.emailIds.end()));
+            if (!full)
+                break;
+        }
+        return prefix;
+    }
+
+    RebasedMailboxPrefix rebaseMailboxQueryPrefix(const MailboxQueryPrefix& prefix,
+                                                  std::vector<MailboxWindowAddition> additions,
+                                                  const std::span<const std::string> removals,
+                                                  const std::optional<std::size_t> total)
+    {
+        RebasedMailboxPrefix rebased;
+        if (prefix.windows.empty())
+            return rebased;
+        const auto capacity = prefix.windows.back().offset + prefix.windows.back().limit;
+
+        auto ids = prefix.emailIds;
+        const std::unordered_set<std::string> removed(removals.begin(), removals.end());
+        std::erase_if(ids, [&removed](const auto& id) { return removed.contains(id); });
+        std::ranges::stable_sort(additions, {}, &MailboxWindowAddition::index);
+        for (const auto& addition : additions)
+        {
+            std::erase(ids, addition.emailId);
+            if (addition.index <= ids.size() && addition.index < capacity)
+                ids.insert(ids.begin() + static_cast<std::ptrdiff_t>(addition.index),
+                           addition.emailId);
+        }
+        if (ids.size() > capacity)
+            ids.resize(capacity);
+        if (total.has_value() && ids.size() > *total)
+            ids.resize(*total);
+
+        const std::unordered_set<std::string> retained(ids.begin(), ids.end());
+        for (const auto& addition : additions)
+        {
+            if (retained.contains(addition.emailId) &&
+                std::ranges::find(rebased.insertedEmailIds, addition.emailId) ==
+                    rebased.insertedEmailIds.end())
+                rebased.insertedEmailIds.push_back(addition.emailId);
+        }
+
+        for (const auto& window : prefix.windows)
+        {
+            const auto begin = std::min(ids.size(), window.offset);
+            const auto end = std::min(ids.size(), window.offset + window.limit);
+            const auto count = end - begin;
+            rebased.windows.push_back({
+                .offset = window.offset,
+                .limit = window.limit,
+                .emailIds = {ids.begin() + static_cast<std::ptrdiff_t>(begin),
+                             ids.begin() + static_cast<std::ptrdiff_t>(end)},
+                .authoritative =
+                    count == window.limit || (total.has_value() && window.offset + count >= *total),
+            });
+        }
+        return rebased;
+    }
+
+    std::variant<bool, DatabaseError> MailboxWindowRepository::writeRebasedPrefix(
         DatabaseTransaction& transaction, const std::string_view accountId,
         const std::string_view mailboxId, const std::string_view queryKey,
         const std::string_view sinceQueryState, const std::string_view newQueryState,
-        std::vector<MailboxWindowAddition> additions, std::vector<std::string> removals,
-        const std::optional<std::size_t> total)
+        const RebasedMailboxPrefix& prefix, const std::optional<std::size_t> total)
     {
         if (!transaction.isActive() || &transaction.connection() != &m_connection)
         {
@@ -350,141 +465,38 @@ namespace javelin::jmap::cache
                     "Mailbox-window rebasing requires an active matching transaction"),
             };
         }
+        if (prefix.windows.empty())
+            return false;
 
-        struct Window
+        const auto bindWindow = [&](QSqlQuery& query, const RebasedMailboxWindow& window)
         {
-            std::size_t offset = 0;
-            std::size_t limit = 0;
-        };
-        QSqlQuery readWindows{m_connection.database()};
-        readWindows.prepare(QStringLiteral(
-            "SELECT requested_offset,requested_limit FROM mailbox_query_windows WHERE "
-            "account_id=:account AND mailbox_id=:mailbox AND query_key=:query_key AND "
-            "query_state=:query_state AND coverage='server' AND materialization='complete' "
-            "ORDER BY requested_offset"));
-        readWindows.bindValue(QStringLiteral(":account"),
-                              QString::fromStdString(std::string{accountId}));
-        readWindows.bindValue(QStringLiteral(":mailbox"),
-                              QString::fromStdString(std::string{mailboxId}));
-        readWindows.bindValue(QStringLiteral(":query_key"),
-                              QString::fromStdString(std::string{queryKey}));
-        readWindows.bindValue(QStringLiteral(":query_state"),
-                              QString::fromStdString(std::string{sinceQueryState}));
-        if (!readWindows.exec())
-            return queryError(QStringLiteral("Read mailbox prefix windows"), readWindows);
-        std::vector<Window> windows;
-        std::size_t coveredEnd = 0;
-        while (readWindows.next())
-        {
-            const Window candidate{
-                .offset = readWindows.value(0).toULongLong(),
-                .limit = readWindows.value(1).toULongLong(),
-            };
-            if (candidate.offset != coveredEnd || candidate.limit == 0)
-                break;
-            windows.push_back(candidate);
-            coveredEnd += candidate.limit;
-        }
-        readWindows.finish();
-        if (windows.empty())
-            return std::nullopt;
-
-        if (additions.empty() && removals.empty())
-        {
-            QSqlQuery advanceWindows{m_connection.database()};
-            advanceWindows.prepare(QStringLiteral(
-                "UPDATE mailbox_query_windows SET query_state=:new_state,total=:total,"
-                "coverage=CASE WHEN returned_limit=requested_limit OR "
-                "(:total IS NOT NULL AND requested_offset+returned_limit>=:total) "
-                "THEN 'server' ELSE 'stale' END,"
-                "materialization=CASE WHEN returned_limit=requested_limit OR "
-                "(:total IS NOT NULL AND requested_offset+returned_limit>=:total) "
-                "THEN 'complete' ELSE 'partial' END,updated_at=CURRENT_TIMESTAMP WHERE "
-                "account_id=:account AND "
-                "mailbox_id=:mailbox AND query_key=:query_key AND query_state=:old_state AND "
-                "coverage='server' AND materialization='complete' AND "
-                "requested_offset<:covered_end"));
-            advanceWindows.bindValue(QStringLiteral(":new_state"),
-                                     QString::fromStdString(std::string{newQueryState}));
-            advanceWindows.bindValue(QStringLiteral(":total"),
-                                     total.has_value() ? QVariant{static_cast<qulonglong>(*total)}
-                                                       : QVariant{});
-            advanceWindows.bindValue(QStringLiteral(":account"),
-                                     QString::fromStdString(std::string{accountId}));
-            advanceWindows.bindValue(QStringLiteral(":mailbox"),
-                                     QString::fromStdString(std::string{mailboxId}));
-            advanceWindows.bindValue(QStringLiteral(":query_key"),
-                                     QString::fromStdString(std::string{queryKey}));
-            advanceWindows.bindValue(QStringLiteral(":old_state"),
-                                     QString::fromStdString(std::string{sinceQueryState}));
-            advanceWindows.bindValue(QStringLiteral(":covered_end"),
-                                     static_cast<qulonglong>(coveredEnd));
-            if (!advanceWindows.exec())
-                return queryError(QStringLiteral("Advance unchanged mailbox prefix"),
-                                  advanceWindows);
-
-            QSqlQuery invalidateSparse{m_connection.database()};
-            invalidateSparse.prepare(QStringLiteral(
-                "UPDATE mailbox_query_windows SET coverage='stale',materialization='partial' "
-                "WHERE account_id=:account AND "
-                "mailbox_id=:mailbox AND query_key=:query_key AND query_state=:old_state AND "
-                "requested_offset>=:covered_end"));
-            invalidateSparse.bindValue(QStringLiteral(":account"),
-                                       QString::fromStdString(std::string{accountId}));
-            invalidateSparse.bindValue(QStringLiteral(":mailbox"),
-                                       QString::fromStdString(std::string{mailboxId}));
-            invalidateSparse.bindValue(QStringLiteral(":query_key"),
-                                       QString::fromStdString(std::string{queryKey}));
-            invalidateSparse.bindValue(QStringLiteral(":old_state"),
-                                       QString::fromStdString(std::string{sinceQueryState}));
-            invalidateSparse.bindValue(QStringLiteral(":covered_end"),
-                                       static_cast<qulonglong>(coveredEnd));
-            if (!invalidateSparse.exec())
-                return queryError(QStringLiteral("Invalidate sparse mailbox windows"),
-                                  invalidateSparse);
-            return std::nullopt;
-        }
-
-        QSqlQuery readItems{m_connection.database()};
-        readItems.prepare(QStringLiteral(
-            "SELECT i.email_id FROM mailbox_query_window_items i INNER JOIN "
-            "mailbox_query_windows w ON w.account_id=i.account_id AND w.query_key=i.query_key "
-            "AND w.requested_offset=i.requested_offset AND "
-            "w.requested_limit=i.requested_limit WHERE w.account_id=:account AND "
-            "w.mailbox_id=:mailbox AND w.query_key=:query_key AND w.query_state=:query_state "
-            "AND w.coverage='server' AND w.materialization='complete' AND "
-            "w.requested_offset<:covered_end ORDER BY "
-            "w.requested_offset,i.position"));
-        readItems.bindValue(QStringLiteral(":account"),
+            query.bindValue(QStringLiteral(":account"),
                             QString::fromStdString(std::string{accountId}));
-        readItems.bindValue(QStringLiteral(":mailbox"),
-                            QString::fromStdString(std::string{mailboxId}));
-        readItems.bindValue(QStringLiteral(":query_key"),
+            query.bindValue(QStringLiteral(":query_key"),
                             QString::fromStdString(std::string{queryKey}));
-        readItems.bindValue(QStringLiteral(":query_state"),
-                            QString::fromStdString(std::string{sinceQueryState}));
-        readItems.bindValue(QStringLiteral(":covered_end"), static_cast<qulonglong>(coveredEnd));
-        if (!readItems.exec())
-            return queryError(QStringLiteral("Read mailbox prefix items"), readItems);
-        std::vector<std::string> ids;
-        ids.reserve(coveredEnd);
-        while (readItems.next())
-            ids.push_back(readItems.value(0).toString().toStdString());
+            query.bindValue(QStringLiteral(":offset"), static_cast<qulonglong>(window.offset));
+            query.bindValue(QStringLiteral(":limit"), static_cast<qulonglong>(window.limit));
+        };
 
-        const std::unordered_set<std::string> removed(removals.begin(), removals.end());
-        std::erase_if(ids, [&removed](const auto& id) { return removed.contains(id); });
-        std::ranges::sort(additions, {}, &MailboxWindowAddition::index);
-        for (auto& addition : additions)
+        QSqlQuery current{m_connection.database()};
+        current.prepare(QStringLiteral(
+            "SELECT 1 FROM mailbox_query_windows WHERE account_id=:account AND "
+            "query_key=:query_key AND requested_offset=:offset AND requested_limit=:limit AND "
+            "mailbox_id=:mailbox AND query_state=:old_state"));
+        for (const auto& window : prefix.windows)
         {
-            std::erase(ids, addition.emailId);
-            if (addition.index <= ids.size() && addition.index < coveredEnd)
-                ids.insert(ids.begin() + static_cast<std::ptrdiff_t>(addition.index),
-                           std::move(addition.emailId));
+            bindWindow(current, window);
+            current.bindValue(QStringLiteral(":mailbox"),
+                              QString::fromStdString(std::string{mailboxId}));
+            current.bindValue(QStringLiteral(":old_state"),
+                              QString::fromStdString(std::string{sinceQueryState}));
+            if (!current.exec())
+                return queryError(QStringLiteral("Verify mailbox prefix window state"), current);
+            const bool belongsToState = current.next();
+            current.finish();
+            if (!belongsToState)
+                return false;
         }
-        if (ids.size() > coveredEnd)
-            ids.resize(coveredEnd);
-        if (total.has_value() && ids.size() > *total)
-            ids.resize(*total);
 
         QSqlQuery updateWindow{m_connection.database()};
         updateWindow.prepare(QStringLiteral(
@@ -502,61 +514,48 @@ namespace javelin::jmap::cache
             "INSERT INTO mailbox_query_window_items(account_id,query_key,requested_offset,"
             "requested_limit,position,email_id) VALUES(:account,:query_key,:offset,:limit,"
             ":position,:email_id)"));
-        for (const auto& window : windows)
+        for (const auto& window : prefix.windows)
         {
-            const auto bindWindow = [&](QSqlQuery& query)
-            {
-                query.bindValue(QStringLiteral(":account"),
-                                QString::fromStdString(std::string{accountId}));
-                query.bindValue(QStringLiteral(":query_key"),
-                                QString::fromStdString(std::string{queryKey}));
-                query.bindValue(QStringLiteral(":offset"), static_cast<qulonglong>(window.offset));
-                query.bindValue(QStringLiteral(":limit"), static_cast<qulonglong>(window.limit));
-            };
-            bindWindow(updateWindow);
+            bindWindow(updateWindow, window);
             updateWindow.bindValue(QStringLiteral(":new_state"),
                                    QString::fromStdString(std::string{newQueryState}));
             updateWindow.bindValue(QStringLiteral(":total"),
                                    total.has_value() ? QVariant{static_cast<qulonglong>(*total)}
                                                      : QVariant{});
-            const auto end = std::min(ids.size(), window.offset + window.limit);
-            const auto returnedLimit = end > window.offset ? end - window.offset : 0;
-            const bool authoritative =
-                returnedLimit == window.limit ||
-                (total.has_value() && window.offset + returnedLimit >= *total);
             updateWindow.bindValue(QStringLiteral(":returned_limit"),
-                                   static_cast<qulonglong>(returnedLimit));
+                                   static_cast<qulonglong>(window.emailIds.size()));
             updateWindow.bindValue(QStringLiteral(":coverage"),
-                                   coverageValue(authoritative ? QueryWindowCoverage::Server
-                                                               : QueryWindowCoverage::Stale));
+                                   coverageValue(window.authoritative
+                                                     ? QueryWindowCoverage::Server
+                                                     : QueryWindowCoverage::Stale));
             updateWindow.bindValue(QStringLiteral(":materialization"),
-                                   authoritative ? QStringLiteral("complete")
-                                                 : QStringLiteral("partial"));
+                                   window.authoritative ? QStringLiteral("complete")
+                                                        : QStringLiteral("partial"));
             if (!updateWindow.exec())
                 return queryError(QStringLiteral("Rebase mailbox prefix window"), updateWindow);
-            bindWindow(deleteItems);
+            bindWindow(deleteItems, window);
             if (!deleteItems.exec())
                 return queryError(QStringLiteral("Clear rebased mailbox prefix items"),
                                   deleteItems);
-            for (std::size_t index = window.offset; index < end; ++index)
+            for (std::size_t position = 0; position < window.emailIds.size(); ++position)
             {
-                bindWindow(insertItem);
+                bindWindow(insertItem, window);
                 insertItem.bindValue(QStringLiteral(":position"),
-                                     static_cast<qulonglong>(index - window.offset));
+                                     static_cast<qulonglong>(position));
                 insertItem.bindValue(QStringLiteral(":email_id"),
-                                     QString::fromStdString(ids[index]));
+                                     QString::fromStdString(window.emailIds[position]));
                 if (!insertItem.exec())
                     return queryError(QStringLiteral("Write rebased mailbox prefix item"),
                                       insertItem);
             }
         }
 
+        // Windows of the old state outside the contiguous prefix cannot be rebased exactly.
         QSqlQuery invalidateSparse{m_connection.database()};
         invalidateSparse.prepare(QStringLiteral(
             "UPDATE mailbox_query_windows SET coverage='stale',materialization='partial' "
-            "WHERE account_id=:account AND "
-            "mailbox_id=:mailbox AND query_key=:query_key AND query_state=:old_state AND "
-            "requested_offset>=:covered_end"));
+            "WHERE account_id=:account AND mailbox_id=:mailbox AND query_key=:query_key AND "
+            "query_state=:old_state"));
         invalidateSparse.bindValue(QStringLiteral(":account"),
                                    QString::fromStdString(std::string{accountId}));
         invalidateSparse.bindValue(QStringLiteral(":mailbox"),
@@ -565,12 +564,10 @@ namespace javelin::jmap::cache
                                    QString::fromStdString(std::string{queryKey}));
         invalidateSparse.bindValue(QStringLiteral(":old_state"),
                                    QString::fromStdString(std::string{sinceQueryState}));
-        invalidateSparse.bindValue(QStringLiteral(":covered_end"),
-                                   static_cast<qulonglong>(coveredEnd));
         if (!invalidateSparse.exec())
             return queryError(QStringLiteral("Invalidate sparse mailbox windows"),
                               invalidateSparse);
-        return std::nullopt;
+        return true;
     }
 
 } // namespace javelin::jmap::cache

@@ -6,6 +6,7 @@
 
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace javelin::app
 {
@@ -24,12 +25,20 @@ namespace javelin::app
         std::variant<CanonicalMailboxRefreshSummary, CanonicalMailboxRefreshSuperseded,
                      javelin::jmap::OperationError>;
 
+    struct CanonicalMailboxRefreshOutcome
+    {
+        std::string mailboxId;
+        CanonicalMailboxRefreshResult result;
+    };
+
     class MailQueryRefreshPort
     {
       public:
         virtual ~MailQueryRefreshPort() = default;
 
-        [[nodiscard]] virtual QCoro::Task<CanonicalMailboxRefreshResult>
-        refreshCanonicalMailbox(std::string accountId, std::string mailboxId) = 0;
+        // Reconciles the canonical windows of the mailboxes together, reporting one outcome per
+        // distinct mailbox.
+        [[nodiscard]] virtual QCoro::Task<std::vector<CanonicalMailboxRefreshOutcome>>
+        refreshCanonicalMailboxes(std::string accountId, std::vector<std::string> mailboxIds) = 0;
     };
 } // namespace javelin::app

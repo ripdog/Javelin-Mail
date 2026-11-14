@@ -5,13 +5,11 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <iterator>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -117,37 +115,20 @@ namespace javelin::app
         return result;
     }
 
-    struct MailboxRefreshOrder
+    [[nodiscard]] inline std::vector<std::string>
+    mailboxesToReconcile(const std::span<const std::pair<std::string, std::string>> targets,
+                         const bool refreshEveryMailbox,
+                         const std::span<const std::string> queryAffectedMailboxIds,
+                         const std::span<const std::string> explicitlyRequestedMailboxIds)
     {
-        // Notification mailboxes come first so new-mail delivery can be released as soon as
-        // their windows are current, without waiting for the remaining mailboxes.
         std::vector<std::string> mailboxIds;
-        std::size_t notificationMailboxCount = 0;
-    };
-
-    [[nodiscard]] inline MailboxRefreshOrder
-    mailboxRefreshOrder(const std::span<const std::pair<std::string, std::string>> targets,
-                        const bool refreshEveryMailbox,
-                        const std::span<const std::string> queryAffectedMailboxIds,
-                        const std::span<const std::string> explicitlyRequestedMailboxIds,
-                        const std::unordered_set<std::string>& notificationMailboxIds)
-    {
-        MailboxRefreshOrder order;
-        std::vector<std::string> remaining;
         for (const auto& target : targets)
         {
-            const auto& mailboxId = target.first;
-            if (!shouldRefreshMailboxWindow(refreshEveryMailbox, queryAffectedMailboxIds,
-                                            explicitlyRequestedMailboxIds, mailboxId))
-                continue;
-            if (notificationMailboxIds.contains(mailboxId))
-                order.mailboxIds.push_back(mailboxId);
-            else
-                remaining.push_back(mailboxId);
+            if (shouldRefreshMailboxWindow(refreshEveryMailbox, queryAffectedMailboxIds,
+                                           explicitlyRequestedMailboxIds, target.first))
+                mailboxIds.push_back(target.first);
         }
-        order.notificationMailboxCount = order.mailboxIds.size();
-        std::ranges::move(remaining, std::back_inserter(order.mailboxIds));
-        return order;
+        return mailboxIds;
     }
 
     [[nodiscard]] inline std::vector<std::string> newlyWatchedMailboxIds(

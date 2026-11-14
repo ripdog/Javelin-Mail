@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -35,6 +36,45 @@ namespace javelin::jmap::cache
         std::size_t index = 0;
     };
 
+    struct MailboxQueryPrefixWindow
+    {
+        std::size_t offset = 0;
+        std::size_t limit = 0;
+    };
+
+    // The contiguous run of windows that one query state covers from offset 0. Every persisted
+    // window stores the server-ordered ids of its query state whatever its provenance, so
+    // emailIds are exact for result positions [0, emailIds.size()). Only the last window may hold
+    // fewer ids than its limit.
+    struct MailboxQueryPrefix
+    {
+        std::vector<MailboxQueryPrefixWindow> windows;
+        std::vector<std::string> emailIds;
+    };
+
+    struct RebasedMailboxWindow
+    {
+        std::size_t offset = 0;
+        std::size_t limit = 0;
+        std::vector<std::string> emailIds;
+        // The window holds every result its range covers in the new query state.
+        bool authoritative = false;
+    };
+
+    struct RebasedMailboxPrefix
+    {
+        std::vector<RebasedMailboxWindow> windows;
+        // Additions that landed inside the rebased prefix.
+        std::vector<std::string> insertedEmailIds;
+    };
+
+    // Applies an Email/queryChanges result (RFC 8620 section 5.6) to a cached prefix: removals
+    // first, then additions in ascending index order. Positions past the known prefix stay
+    // unknown, so an addition beyond it is dropped rather than guessed into place.
+    [[nodiscard]] RebasedMailboxPrefix rebaseMailboxQueryPrefix(
+        const MailboxQueryPrefix& prefix, std::vector<MailboxWindowAddition> additions,
+        std::span<const std::string> removals, std::optional<std::size_t> total);
+
     using MailboxWindowResult = std::variant<std::optional<MailboxWindowRecord>, DatabaseError>;
 
     class MailboxWindowRepository
@@ -57,12 +97,17 @@ namespace javelin::jmap::cache
         invalidateMailbox(DatabaseTransaction& transaction, std::string_view accountId,
                           std::string_view mailboxId,
                           QueryWindowCoverage coverage = QueryWindowCoverage::Stale);
-        [[nodiscard]] std::optional<DatabaseError>
-        rebaseContiguousPrefix(DatabaseTransaction& transaction, std::string_view accountId,
-                               std::string_view mailboxId, std::string_view queryKey,
-                               std::string_view sinceQueryState, std::string_view newQueryState,
-                               std::vector<MailboxWindowAddition> additions,
-                               std::vector<std::string> removals, std::optional<std::size_t> total);
+        [[nodiscard]] std::variant<MailboxQueryPrefix, DatabaseError>
+        contiguousPrefix(std::string_view accountId, std::string_view mailboxId,
+                         std::string_view queryKey, std::string_view queryState) const;
+        // Advances every prefix window from sinceQueryState to newQueryState and marks the
+        // remaining windows of sinceQueryState stale. Returns false, writing nothing, when the
+        // prefix no longer belongs to sinceQueryState.
+        [[nodiscard]] std::variant<bool, DatabaseError>
+        writeRebasedPrefix(DatabaseTransaction& transaction, std::string_view accountId,
+                           std::string_view mailboxId, std::string_view queryKey,
+                           std::string_view sinceQueryState, std::string_view newQueryState,
+                           const RebasedMailboxPrefix& prefix, std::optional<std::size_t> total);
 
       private:
         DatabaseConnection& m_connection;

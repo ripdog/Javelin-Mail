@@ -144,12 +144,17 @@ application requests an anchored window with `anchorOffset: 0`, persists the ser
 position and ordered IDs, and selects the target from that committed cache state. This contextual
 window does not alter the canonical window's identity or infer offsets from locally cached rows.
 
-For a contiguous cached prefix, `Email/queryChanges` uses the final cached representative as
-`upToId`, applies removals and indexed additions across every retained window, and advances all those
-windows to the returned query state in one transaction. Updates are fetched only for objects already
-cached, plus additions that fall into the prefix; changes outside partial coverage are harmless.
-Sparse online windows that cannot be rebased exactly become stale. Optimistic Email mutations mark
-affected mailbox windows and account search windows `locallyProjected` in the same
+A window keeps the server-ordered IDs of its query state whatever its coverage: `stale` and
+`locallyProjected` change only coverage and materialization. Any contiguous prefix whose query
+state equals the tracked `EmailQuery` state is therefore an exact `Email/queryChanges` base. The
+request uses the final cached representative as `upToId`, applies removals and indexed additions
+across every retained window, and advances all those windows to the returned query state in one
+transaction. Only uncached additions are fetched; changes outside partial coverage are harmless.
+A rebased window is authoritative only when it is full or reaches the total. A removal that leaves
+the canonical window short of its range, `cannotCalculateChanges`, `tooManyChanges`, or an
+incomplete delta (`hasMoreChanges`, no total) falls back to a full canonical `Email/query` inside
+the same reconciliation. Retained windows outside the prefix become stale. Optimistic Email
+mutations mark affected mailbox windows and account search windows `locallyProjected` in the same
 `MutationProjectionTransaction` as their projected Email state. The effective Email projection and
 coverage classification are both durable across restart.
 
@@ -163,9 +168,15 @@ sync first applies one account-wide `Email/changes` delta and compares fetched o
 confirmed cached versions. Normal mailbox queries depend on mailbox membership, thread identity,
 and received time, so read/flag keyword-only changes update their rows without `Email/query` or
 `Email/queryChanges`. A locally decidable external membership change marks only its old and new
-mailbox windows stale and partial. The object and mailbox counts still commit immediately, but an
-open affected view performs targeted query reconciliation because an external insertion's exact
-position is not proven by `Email/changes` and `Email/get`. Unaffected mailboxes are never scanned.
+mailbox windows stale and partial. The object and mailbox counts still commit immediately, and the
+same synchronization then reconciles every affected watched mailbox together, because an external
+insertion's exact position is not proven by `Email/changes` and `Email/get`. One round of
+`Email/queryChanges` calls (split only by `maxCallsInRequest`) is followed, when needed, by one round
+of full-query fallbacks and missing additions, and the whole batch commits atomically. A local
+cache commit that lands meanwhile supersedes the batch, which is retried rather than published.
+A per-mailbox method error fails only that mailbox. New-mail notifications are released after the
+batch, so a notification never precedes the mailbox view that shows it. Unaffected mailboxes are
+never scanned.
 Successful local mutations do not automatically refresh active mailbox or search tabs. A complete
 `locallyProjected` mailbox window satisfies normal materialization directly from effective SQLite
 state. GUI presentation staleness never upgrades that request into a forced server query; only an

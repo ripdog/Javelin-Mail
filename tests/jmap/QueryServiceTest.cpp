@@ -1457,16 +1457,30 @@ TEST_CASE("mailbox query changes rebase every contiguous cached page",
                           .has_value());
     }
 
+    const auto rebase =
+        [&windows, &queryKey](javelin::jmap::cache::DatabaseTransaction& transaction,
+                              const std::string& sinceState, const std::string& newState,
+                              std::vector<javelin::jmap::cache::MailboxWindowAddition> additions,
+                              const std::vector<std::string>& removals, const std::size_t total)
+    {
+        const auto prefixResult =
+            windows.contiguousPrefix("account-1", "mbx-inbox", queryKey, sinceState);
+        REQUIRE(std::holds_alternative<javelin::jmap::cache::MailboxQueryPrefix>(prefixResult));
+        const auto rebased = javelin::jmap::cache::rebaseMailboxQueryPrefix(
+            std::get<javelin::jmap::cache::MailboxQueryPrefix>(prefixResult), std::move(additions),
+            removals, total);
+        const auto written = windows.writeRebasedPrefix(
+            transaction, "account-1", "mbx-inbox", queryKey, sinceState, newState, rebased, total);
+        REQUIRE(std::holds_alternative<bool>(written));
+        return std::get<bool>(written);
+    };
+
     auto transactionResult = javelin::jmap::cache::DatabaseTransaction::begin(
         databaseContext.connection, QStringLiteral("Test mailbox prefix rebase"));
     REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseTransaction>(transactionResult));
     auto transaction =
         std::get<javelin::jmap::cache::DatabaseTransaction>(std::move(transactionResult));
-    REQUIRE_FALSE(windows
-                      .rebaseContiguousPrefix(transaction, "account-1", "mbx-inbox", queryKey,
-                                              "state-1", "state-2", {{.emailId = "x", .index = 1}},
-                                              {"b"}, 100)
-                      .has_value());
+    REQUIRE(rebase(transaction, "state-1", "state-2", {{.emailId = "x", .index = 1}}, {"b"}, 100));
     REQUIRE_FALSE(transaction.commit().has_value());
 
     const auto firstResult = windows.find("account-1", queryKey, 0, 2);
@@ -1489,10 +1503,7 @@ TEST_CASE("mailbox query changes rebase every contiguous cached page",
         std::holds_alternative<javelin::jmap::cache::DatabaseTransaction>(secondTransactionResult));
     auto secondTransaction =
         std::get<javelin::jmap::cache::DatabaseTransaction>(std::move(secondTransactionResult));
-    REQUIRE_FALSE(windows
-                      .rebaseContiguousPrefix(secondTransaction, "account-1", "mbx-inbox", queryKey,
-                                              "state-2", "state-3", {}, {"x"}, 99)
-                      .has_value());
+    REQUIRE(rebase(secondTransaction, "state-2", "state-3", {}, {"x"}, 99));
     REQUIRE_FALSE(secondTransaction.commit().has_value());
 
     const auto shiftedFirstResult = windows.find("account-1", queryKey, 0, 2);

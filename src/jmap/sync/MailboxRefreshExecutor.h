@@ -36,13 +36,45 @@ namespace javelin::jmap::sync
         std::optional<MailboxRefreshWindowSummary> canonicalWindow;
         bool usedIncrementalRefresh = false;
         bool canonicalWindowMaterialized = false;
-        bool requiresFullRefresh = false;
         bool superseded = false;
-        std::vector<std::string> changedEmailIds;
         std::vector<std::string> insertedEmailIds;
         std::vector<std::string> removedEmailIds;
         MailCommitEffects effects;
     };
+
+    struct MailboxRefreshTarget
+    {
+        std::string mailboxId;
+        bool forceFullRefresh = false;
+    };
+
+    struct MailboxRefreshOutcome
+    {
+        std::string mailboxId;
+        MailboxRefreshWindowSummary canonicalWindow;
+        std::size_t representativeCount = 0;
+        bool usedIncrementalRefresh = false;
+        std::vector<std::string> insertedEmailIds;
+        std::vector<std::string> removedEmailIds;
+    };
+
+    struct MailboxRefreshFailure
+    {
+        std::string mailboxId;
+        OperationError error;
+    };
+
+    // Every reconciled mailbox commits in one transaction. A superseded batch committed nothing;
+    // a failed mailbox keeps its previous windows while the others commit.
+    struct MailboxBatchRefreshSummary
+    {
+        bool superseded = false;
+        std::vector<MailboxRefreshOutcome> mailboxes;
+        std::vector<MailboxRefreshFailure> failures;
+        MailCommitEffects effects;
+    };
+
+    using MailboxBatchRefreshResult = std::variant<MailboxBatchRefreshSummary, OperationError>;
 
     using MailboxRefreshResult = std::variant<MailboxRefreshSummary, OperationError>;
 
@@ -73,6 +105,14 @@ namespace javelin::jmap::sync
                                 std::function<void(const QString&)> reportProgress,
                                 bool forceFullRefresh = false,
                                 std::string remoteAccountId = {}) const;
+        // Reconciles the canonical windows of several mailboxes in as few JMAP requests as the
+        // negotiated limits allow. A window whose query state is still tracked is rebased with
+        // Email/queryChanges; a mailbox the server cannot rebase, or whose rebased window would be
+        // incomplete, falls back to Email/query. Only objects missing from the cache are fetched.
+        [[nodiscard]] QCoro::Task<MailboxBatchRefreshResult>
+        refreshCollapsedMailboxes(std::string accountId, std::vector<MailboxRefreshTarget> targets,
+                                  std::function<void(const QString&)> reportProgress,
+                                  std::string remoteAccountId = {}) const;
 
       private:
         javelin::jmap::cache::DatabaseConnection& m_databaseConnection;

@@ -169,7 +169,8 @@ namespace
                 }
                 if (invocation.name == "Email/get")
                 {
-                    const bool incrementalAdded = invocation.callId == "updated-emails-get";
+                    const bool incrementalAdded =
+                        invocation.callId.starts_with("updated-emails-get");
                     response.methodResponses.push_back({
                         .name = invocation.name,
                         .arguments =
@@ -457,10 +458,11 @@ TEST_CASE("canonical background and foreground mailbox demand share one request"
     QObject::connect(&fixture.service, &javelin::app::MailQueryApplicationService::cacheCommitted,
                      &fixture.service, [&changes](javelin::app::MailCacheChange change)
                      { changes.push_back(std::move(change)); });
-    auto background = fixture.service.refreshCanonicalMailbox("account-1", "inbox");
-    QCoro::connect(std::move(background), &fixture.service,
-                   [&backgroundResult](javelin::app::CanonicalMailboxRefreshResult result)
-                   { backgroundResult = std::move(result); });
+    auto background = fixture.service.refreshCanonicalMailboxes("account-1", {"inbox"});
+    QCoro::connect(
+        std::move(background), &fixture.service,
+        [&backgroundResult](std::vector<javelin::app::CanonicalMailboxRefreshOutcome> outcomes)
+        { backgroundResult = std::move(outcomes.front().result); });
     REQUIRE(waitUntil([&fixture] { return fixture.methodTransport.emailQueryCalls == 1; }));
 
     auto foreground = fixture.service.requestMailboxWindow(fixture.canonicalIntent());
@@ -488,7 +490,7 @@ TEST_CASE("canonical background and foreground mailbox demand share one request"
     CHECK(summary.representativeCount == 1);
 }
 
-TEST_CASE("canonical fallback publishes its committed delta before a later network failure",
+TEST_CASE("canonical fallback failure leaves the confirmed cache untouched",
           "[app][mail-query][canonical][publication][fallback]")
 {
     ApplicationGuard application;
@@ -496,10 +498,11 @@ TEST_CASE("canonical fallback publishes its committed delta before a later netwo
     Fixture fixture;
 
     std::optional<javelin::app::CanonicalMailboxRefreshResult> initialResult;
-    auto initial = fixture.service.refreshCanonicalMailbox("account-1", "inbox");
-    QCoro::connect(std::move(initial), &fixture.service,
-                   [&initialResult](javelin::app::CanonicalMailboxRefreshResult result)
-                   { initialResult = std::move(result); });
+    auto initial = fixture.service.refreshCanonicalMailboxes("account-1", {"inbox"});
+    QCoro::connect(
+        std::move(initial), &fixture.service,
+        [&initialResult](std::vector<javelin::app::CanonicalMailboxRefreshOutcome> outcomes)
+        { initialResult = std::move(outcomes.front().result); });
     REQUIRE(waitUntil([&initialResult] { return initialResult.has_value(); }));
     REQUIRE(std::holds_alternative<javelin::app::CanonicalMailboxRefreshSummary>(*initialResult));
 
@@ -510,26 +513,21 @@ TEST_CASE("canonical fallback publishes its committed delta before a later netwo
     fixture.methodTransport.failFullFallbackAfterIncrementalCommit = true;
 
     std::optional<javelin::app::CanonicalMailboxRefreshResult> fallbackResult;
-    auto fallback = fixture.service.refreshCanonicalMailbox("account-1", "inbox");
-    QCoro::connect(std::move(fallback), &fixture.service,
-                   [&fallbackResult](javelin::app::CanonicalMailboxRefreshResult result)
-                   { fallbackResult = std::move(result); });
+    auto fallback = fixture.service.refreshCanonicalMailboxes("account-1", {"inbox"});
+    QCoro::connect(
+        std::move(fallback), &fixture.service,
+        [&fallbackResult](std::vector<javelin::app::CanonicalMailboxRefreshOutcome> outcomes)
+        { fallbackResult = std::move(outcomes.front().result); });
     REQUIRE(waitUntil([&fallbackResult] { return fallbackResult.has_value(); }));
     REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(*fallbackResult));
 
-    REQUIRE(changes.size() == 1);
-    CHECK(changes.front().mailboxIds == QStringList{QStringLiteral("inbox")});
-    CHECK(changes.front().queryWindows.empty());
-    CHECK(changes.front().emailObjectsChanged);
-    CHECK(changes.front().background.offlineCatchUp.mailboxIds ==
-          QStringList{QStringLiteral("inbox")});
-
+    // The query delta and its full fallback form one reconciliation: a failed fallback leaves
+    // the previously confirmed cache untouched instead of publishing half of the delta.
+    CHECK(changes.empty());
     javelin::jmap::cache::EmailRepository emails{fixture.database};
     const auto committed = emails.find("account-1", "email-2");
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Email>>(committed));
-    REQUIRE(std::get<std::optional<javelin::jmap::domain::Email>>(committed).has_value());
-    CHECK(std::get<std::optional<javelin::jmap::domain::Email>>(committed)->subject ==
-          "Committed before fallback");
+    CHECK_FALSE(std::get<std::optional<javelin::jmap::domain::Email>>(committed).has_value());
 }
 
 TEST_CASE("mail query admission merges explicit refreshes into one follow-up request",
@@ -632,9 +630,10 @@ TEST_CASE("mail query admission fails after repeated cache supersession",
     SECTION("background canonical refresh")
     {
         std::optional<javelin::app::CanonicalMailboxRefreshResult> result;
-        auto task = fixture.service.refreshCanonicalMailbox("account-1", "inbox");
+        auto task = fixture.service.refreshCanonicalMailboxes("account-1", {"inbox"});
         QCoro::connect(std::move(task), &fixture.service,
-                       [&result](auto value) { result = std::move(value); });
+                       [&result](std::vector<javelin::app::CanonicalMailboxRefreshOutcome> outcomes)
+                       { result = std::move(outcomes.front().result); });
         REQUIRE(waitUntil([&] { return result.has_value(); }));
         CHECK(std::holds_alternative<javelin::app::CanonicalMailboxRefreshSuperseded>(*result));
     }

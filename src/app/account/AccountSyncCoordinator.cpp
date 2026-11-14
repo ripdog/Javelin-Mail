@@ -793,43 +793,71 @@ namespace javelin::app
             co_return;
         }
 
-        const auto refreshOrder = mailboxRefreshOrder(
+        const auto mailboxIds = mailboxesToReconcile(
             mailboxRefreshTargets(runContext->configuration.mailboxes, demand.mailboxIds),
-            refreshEveryMailbox, queryAffectedMailboxIds, demand.mailboxIds,
-            runContext->configuration.notificationMailboxIds);
-        for (std::size_t index = 0; index < refreshOrder.mailboxIds.size(); ++index)
+            refreshEveryMailbox, queryAffectedMailboxIds, demand.mailboxIds);
+        if (!mailboxIds.empty())
         {
-            if (index == refreshOrder.notificationMailboxCount)
-                releaseNotificationDelivery();
-            const auto& mailboxId = refreshOrder.mailboxIds[index];
-            const auto refreshResult = co_await m_mailQueryRefreshPort.refreshCanonicalMailbox(
-                runContext->configuration.accountId, mailboxId);
+            const auto outcomes = co_await m_mailQueryRefreshPort.refreshCanonicalMailboxes(
+                runContext->configuration.accountId, mailboxIds);
             if (!self)
                 co_return;
-            if (std::holds_alternative<CanonicalMailboxRefreshSummary>(refreshResult))
+            // The reconciled mailbox views now show the delta, so held notifications may go out.
+            releaseNotificationDelivery();
+
+            std::vector<std::string> supersededMailboxIds;
+            std::vector<javelin::jmap::OperationError> failures;
+            for (const auto& outcome : outcomes)
             {
-                endpointRequestSucceeded = true;
-                m_shouldCatchUpRefreshOnReconnect = false;
+                if (std::holds_alternative<CanonicalMailboxRefreshSummary>(outcome.result))
+                {
+                    endpointRequestSucceeded = true;
+                    m_shouldCatchUpRefreshOnReconnect = false;
+                }
+                else if (std::holds_alternative<CanonicalMailboxRefreshSuperseded>(outcome.result))
+                {
+                    endpointRequestSucceeded = true;
+                    supersededMailboxIds.push_back(outcome.mailboxId);
+                }
+                else if (const auto* error =
+                             std::get_if<javelin::jmap::OperationError>(&outcome.result))
+                {
+                    qWarning().noquote()
+                        << "Push mailbox refresh failed"
+                        << QString::fromStdString(outcome.mailboxId) << error->message;
+                    if (std::ranges::none_of(failures, [error](const auto& failure)
+                                             { return failure.message == error->message; }))
+                        failures.push_back(*error);
+                }
             }
-            else if (std::holds_alternative<CanonicalMailboxRefreshSuperseded>(refreshResult))
+            if (!supersededMailboxIds.empty())
             {
                 // Local commits kept landing while the response was in flight. That is cache
                 // contention, not a failed refresh: replace the discarded response once the burst
                 // settles instead of reporting an error.
                 qInfo().noquote() << "Mailbox refresh superseded by local cache commits; "
-                                     "rescheduling mailbox"
-                                  << QString::fromStdString(mailboxId);
-                endpointRequestSucceeded = true;
-                scheduleDebouncedRefresh(false, {mailboxId});
+                                     "rescheduling"
+                                  << static_cast<qulonglong>(supersededMailboxIds.size())
+                                  << "mailboxes";
+                scheduleDebouncedRefresh(false, std::move(supersededMailboxIds));
             }
-            else if (const auto* error = std::get_if<javelin::jmap::OperationError>(&refreshResult))
+            if (!failures.empty())
             {
-                qWarning().noquote() << "Push mailbox refresh failed" << error->message;
-                recordRefreshFailure(retryLease, *error);
-                publishOperationError(QStringLiteral("Synchronize mailbox"), *error);
-                if (javelin::jmap::isAuthenticationError(*error))
+                for (const auto& failure : failures)
+                    publishOperationError(QStringLiteral("Synchronize mailbox"), failure);
+                const auto authentication =
+                    std::ranges::find_if(failures, [](const auto& failure)
+                                         { return javelin::jmap::isAuthenticationError(failure); });
+                const auto transient =
+                    std::ranges::find_if(failures, [](const auto& failure)
+                                         { return javelin::jmap::isTransientError(failure); });
+                const auto& recorded = authentication != failures.end() ? *authentication
+                                       : transient != failures.end()    ? *transient
+                                                                        : failures.front();
+                recordRefreshFailure(retryLease, recorded);
+                if (authentication != failures.end())
                     co_return;
-                if (javelin::jmap::isTransientError(*error))
+                if (transient != failures.end())
                 {
                     scheduleDebouncedRefresh(true);
                     co_return;

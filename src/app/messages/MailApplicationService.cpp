@@ -2055,129 +2055,12 @@ namespace javelin::app
         });
         if (isCanonicalMailboxIntent(intent, queryKey))
         {
-            const auto accountResult = m_accountRepository.findById(intent.accountId);
-            if (const auto* error =
-                    std::get_if<javelin::jmap::cache::DatabaseError>(&accountResult))
-                co_return javelin::jmap::operationError(*error);
-            const auto& account =
-                std::get<std::optional<javelin::jmap::cache::CachedAccount>>(accountResult);
-            if (!account.has_value() || account->remoteAccountId.empty())
-            {
-                co_return javelin::jmap::OperationError{
-                    .code = javelin::jmap::OperationErrorCode::NotFound,
-                    .message = QStringLiteral("The mail account has no remote JMAP identity."),
-                };
-            }
-
-            javelin::jmap::cache::SessionRepository sessions{m_databaseConnection};
-            const auto sessionResult = sessions.load(intent.accountId);
-            if (const auto* error =
-                    std::get_if<javelin::jmap::cache::DatabaseError>(&sessionResult))
-                co_return javelin::jmap::operationError(*error);
-            const auto& session =
-                std::get<std::optional<javelin::jmap::api::Session>>(sessionResult);
-            if (!session.has_value())
-                co_return javelin::jmap::OperationError{.message =
-                                                            accountSynchronizationNotConfigured()};
-            const auto limits = javelin::jmap::api::coreRequestLimits(*session);
-            if (!limits.has_value())
-            {
-                co_return javelin::jmap::OperationError{
-                    .code = javelin::jmap::OperationErrorCode::UnsupportedCapability,
-                    .message = QStringLiteral("The cached JMAP session has invalid Core limits."),
-                };
-            }
-
-            javelin::jmap::api::MethodCaller caller{m_methodTransport};
-            const javelin::jmap::api::ApiRequestContext context{
-                .credentials =
-                    {
-                        .accountId = intent.accountId,
-                        .emailAddress = configuration->loginEmail,
-                        .sessionUrl = configuration->sessionUrl,
-                        .token = {.accessToken = configuration->apiKey,
-                                  .refreshToken = std::nullopt,
-                                  .expiry = std::nullopt},
-                    },
-                .apiUrl = session->apiUrl,
-                .requestLimits = *limits,
-            };
-            javelin::jmap::sync::MailboxRefreshExecutor executor{m_databaseConnection, caller,
-                                                                 context};
-            bool forceFullRefresh = intent.forceRefresh;
-            while (true)
-            {
-                auto refreshResult = co_await executor.refreshCollapsedMailbox(
-                    intent.accountId, intent.mailboxId, {}, forceFullRefresh,
-                    account->remoteAccountId);
-                if (const auto* error = std::get_if<javelin::jmap::OperationError>(&refreshResult))
-                {
-                    m_errorCoordinator.reportFailure(*configuration, intent.accountId,
-                                                     QStringLiteral("Load mailbox messages"),
-                                                     *error);
-                    co_return *error;
-                }
-                auto refresh =
-                    std::get<javelin::jmap::sync::MailboxRefreshSummary>(std::move(refreshResult));
-                if (refresh.superseded)
-                    co_return QueryAdmissionSuperseded{};
-
-                std::vector<MailboxQueryWindowChange> queryWindows;
-                if (refresh.canonicalWindow.has_value())
-                {
-                    queryWindows.push_back(MailboxQueryWindowChange{
-                        .mailboxId = QString::fromStdString(intent.mailboxId),
-                        .queryKey = QString::fromStdString(queryKey),
-                        .offset = 0,
-                        .limit = 100,
-                        .total = refresh.canonicalWindow->total,
-                    });
-                }
-                Q_EMIT cacheCommitted(MailCacheChange{
-                    .accountId = QString::fromStdString(intent.accountId),
-                    .mailboxIds = {QString::fromStdString(intent.mailboxId)},
-                    .queryWindows = std::move(queryWindows),
-                    .searchWindows = {},
-                    .emailObjectsChanged = refresh.effects.emailObjectsChanged,
-                    .background = backgroundEffects(refresh.effects),
-                });
-
-                if (refresh.requiresFullRefresh)
-                {
-                    forceFullRefresh = true;
-                    continue;
-                }
-
-                m_errorCoordinator.reportSuccess(configuration->connectionId);
-                if (!refresh.canonicalWindow.has_value())
-                {
-                    co_return javelin::jmap::OperationError{
-                        .code = javelin::jmap::OperationErrorCode::LocalStorageFailure,
-                        .message = QStringLiteral(
-                            "Canonical mailbox refresh did not return its committed query window."),
-                    };
-                }
-                if (m_threadMaterializationCoordinator != nullptr)
-                {
-                    if (const auto error = m_threadMaterializationCoordinator->enqueueMailboxWindow(
-                            intent.accountId, queryKey, 0, 100,
-                            WorkPriority::VisibleMaterialization))
-                        qWarning().noquote() << "Could not enqueue refreshed mailbox Thread "
-                                                "materialization"
-                                             << error->message;
-                }
-                co_return MailboxWindowSummary{
-                    .accountId = intent.accountId,
-                    .mailboxId = intent.mailboxId,
-                    .offset = 0,
-                    .limit = 100,
-                    .position = refresh.canonicalWindow->position,
-                    .returnedLimit = refresh.canonicalWindow->returnedLimit,
-                    .representativeCount = refresh.canonicalWindow->representativeCount,
-                    .total = refresh.canonicalWindow->total,
-                    .queryState = refresh.canonicalWindow->queryState,
-                };
-            }
+            auto results = co_await executeCanonicalMailboxRefresh(
+                intent.accountId, {javelin::jmap::sync::MailboxRefreshTarget{
+                                      .mailboxId = intent.mailboxId,
+                                      .forceFullRefresh = intent.forceRefresh,
+                                  }});
+            co_return std::move(results.front().result);
         }
 
         auto result = co_await m_queryMaterializer.queryMailboxPage(
@@ -2243,26 +2126,302 @@ namespace javelin::app
         promise->finish();
     }
 
-    QCoro::Task<CanonicalMailboxRefreshResult>
-    MailQueryApplicationService::refreshCanonicalMailbox(std::string accountId,
-                                                         std::string mailboxId)
+    QCoro::Task<std::vector<MailQueryApplicationService::CanonicalMailboxAdmission>>
+    MailQueryApplicationService::executeCanonicalMailboxRefresh(
+        std::string accountId, std::vector<javelin::jmap::sync::MailboxRefreshTarget> targets)
     {
-        MailboxWindowIntent intent{
-            .accountId = std::move(accountId),
-            .mailboxId = std::move(mailboxId),
-            .offset = 0,
-            .limit = 100,
-            .sort = {},
-            .forceRefresh = false,
-            .anchor = std::nullopt,
-            .anchorOffset = 1,
+        const auto failAll = [&targets](const javelin::jmap::OperationError& error)
+        {
+            std::vector<CanonicalMailboxAdmission> results;
+            results.reserve(targets.size());
+            for (const auto& target : targets)
+                results.push_back({.mailboxId = target.mailboxId, .result = error});
+            return results;
         };
-        const auto result = co_await requestMailboxWindowAdmitted(std::move(intent), 0);
-        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
-            co_return *error;
-        if (std::holds_alternative<QueryAdmissionSuperseded>(result))
-            co_return CanonicalMailboxRefreshSuperseded{};
-        co_return CanonicalMailboxRefreshSummary{.cacheChanged = true};
+
+        const auto configuration = m_accountRuntime.connectionSettingsFor(accountId);
+        if (!configuration.has_value())
+            co_return failAll(
+                javelin::jmap::OperationError{.message = accountSynchronizationNotConfigured()});
+
+        const auto accountResult = m_accountRepository.findById(accountId);
+        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&accountResult))
+            co_return failAll(javelin::jmap::operationError(*error));
+        const auto& account =
+            std::get<std::optional<javelin::jmap::cache::CachedAccount>>(accountResult);
+        if (!account.has_value() || account->remoteAccountId.empty())
+        {
+            co_return failAll(javelin::jmap::OperationError{
+                .code = javelin::jmap::OperationErrorCode::NotFound,
+                .message = QStringLiteral("The mail account has no remote JMAP identity."),
+            });
+        }
+
+        javelin::jmap::cache::SessionRepository sessions{m_databaseConnection};
+        const auto sessionResult = sessions.load(accountId);
+        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&sessionResult))
+            co_return failAll(javelin::jmap::operationError(*error));
+        const auto& session = std::get<std::optional<javelin::jmap::api::Session>>(sessionResult);
+        if (!session.has_value())
+            co_return failAll(
+                javelin::jmap::OperationError{.message = accountSynchronizationNotConfigured()});
+        const auto limits = javelin::jmap::api::coreRequestLimits(*session);
+        if (!limits.has_value())
+        {
+            co_return failAll(javelin::jmap::OperationError{
+                .code = javelin::jmap::OperationErrorCode::UnsupportedCapability,
+                .message = QStringLiteral("The cached JMAP session has invalid Core limits."),
+            });
+        }
+
+        javelin::jmap::api::MethodCaller caller{m_methodTransport};
+        const javelin::jmap::api::ApiRequestContext context{
+            .credentials =
+                {
+                    .accountId = accountId,
+                    .emailAddress = configuration->loginEmail,
+                    .sessionUrl = configuration->sessionUrl,
+                    .token = {.accessToken = configuration->apiKey,
+                              .refreshToken = std::nullopt,
+                              .expiry = std::nullopt},
+                },
+            .apiUrl = session->apiUrl,
+            .requestLimits = *limits,
+        };
+        javelin::jmap::sync::MailboxRefreshExecutor executor{m_databaseConnection, caller, context};
+        auto refreshResult = co_await executor.refreshCollapsedMailboxes(accountId, targets, {},
+                                                                         account->remoteAccountId);
+        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&refreshResult))
+        {
+            m_errorCoordinator.reportFailure(*configuration, accountId,
+                                             QStringLiteral("Load mailbox messages"), *error);
+            co_return failAll(*error);
+        }
+        auto& refresh = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(refreshResult);
+        if (refresh.superseded)
+        {
+            std::vector<CanonicalMailboxAdmission> results;
+            results.reserve(targets.size());
+            for (const auto& target : targets)
+                results.push_back(
+                    {.mailboxId = target.mailboxId, .result = QueryAdmissionSuperseded{}});
+            co_return results;
+        }
+
+        std::vector<CanonicalMailboxAdmission> results;
+        results.reserve(targets.size());
+        for (auto& failure : refresh.failures)
+        {
+            m_errorCoordinator.reportFailure(
+                *configuration, accountId, QStringLiteral("Load mailbox messages"), failure.error);
+            results.push_back(
+                {.mailboxId = std::move(failure.mailboxId), .result = std::move(failure.error)});
+        }
+        if (refresh.mailboxes.empty())
+            co_return results;
+
+        MailCacheChange change{
+            .accountId = QString::fromStdString(accountId),
+            .mailboxIds = {},
+            .queryWindows = {},
+            .searchWindows = {},
+            .emailObjectsChanged = refresh.effects.emailObjectsChanged,
+            .background = backgroundEffects(refresh.effects),
+        };
+        for (const auto& outcome : refresh.mailboxes)
+        {
+            const auto queryKey = javelin::jmap::sync::mailboxQueryKey({
+                .mailboxId = outcome.mailboxId,
+                .sortProperty = "receivedAt",
+                .isAscending = false,
+                .collapseThreads = true,
+            });
+            change.mailboxIds.push_back(QString::fromStdString(outcome.mailboxId));
+            change.queryWindows.push_back(MailboxQueryWindowChange{
+                .mailboxId = QString::fromStdString(outcome.mailboxId),
+                .queryKey = QString::fromStdString(queryKey),
+                .offset = 0,
+                .limit = 100,
+                .total = outcome.canonicalWindow.total,
+            });
+        }
+        Q_EMIT cacheCommitted(std::move(change));
+        if (refresh.failures.empty())
+            m_errorCoordinator.reportSuccess(configuration->connectionId);
+
+        for (auto& outcome : refresh.mailboxes)
+        {
+            const auto queryKey = javelin::jmap::sync::mailboxQueryKey({
+                .mailboxId = outcome.mailboxId,
+                .sortProperty = "receivedAt",
+                .isAscending = false,
+                .collapseThreads = true,
+            });
+            if (m_threadMaterializationCoordinator != nullptr)
+            {
+                if (const auto error = m_threadMaterializationCoordinator->enqueueMailboxWindow(
+                        accountId, queryKey, 0, 100, WorkPriority::VisibleMaterialization))
+                    qWarning().noquote()
+                        << "Could not enqueue refreshed mailbox Thread materialization"
+                        << error->message;
+            }
+            results.push_back({
+                .mailboxId = outcome.mailboxId,
+                .result =
+                    MailboxWindowSummary{
+                        .accountId = accountId,
+                        .mailboxId = outcome.mailboxId,
+                        .offset = 0,
+                        .limit = 100,
+                        .position = outcome.canonicalWindow.position,
+                        .returnedLimit = outcome.canonicalWindow.returnedLimit,
+                        .representativeCount = outcome.canonicalWindow.representativeCount,
+                        .total = outcome.canonicalWindow.total,
+                        .queryState = outcome.canonicalWindow.queryState,
+                    },
+            });
+        }
+        co_return results;
+    }
+
+    QCoro::Task<std::vector<CanonicalMailboxRefreshOutcome>>
+    MailQueryApplicationService::refreshCanonicalMailboxes(std::string accountId,
+                                                           std::vector<std::string> mailboxIds)
+    {
+        struct Awaited
+        {
+            std::string mailboxId;
+            QFuture<AdmittedMailboxResult> future;
+        };
+        struct Owned
+        {
+            std::string mailboxId;
+            std::string key;
+            std::uint64_t generation = 0;
+        };
+        std::vector<Awaited> awaited;
+        std::vector<Owned> owned;
+        for (auto& mailboxId : mailboxIds)
+        {
+            if (std::ranges::find(awaited, mailboxId, &Awaited::mailboxId) != awaited.end())
+                continue;
+            const MailboxWindowIntent intent{
+                .accountId = accountId,
+                .mailboxId = mailboxId,
+                .offset = 0,
+                .limit = 100,
+                .sort = {},
+                .forceRefresh = false,
+                .anchor = std::nullopt,
+                .anchorOffset = 1,
+            };
+            const auto queryKey = javelin::jmap::sync::mailboxQueryKey({
+                .mailboxId = intent.mailboxId,
+                .sortProperty = javelin::jmap::query::propertyName(intent.sort.property),
+                .isAscending = javelin::jmap::query::isAscending(intent.sort),
+                .collapseThreads = true,
+            });
+            auto key = mailboxAdmissionKey(intent, queryKey);
+            // A window request already in flight answers for this mailbox.
+            if (const auto active = m_mailboxAdmissions.find(key);
+                active != m_mailboxAdmissions.end())
+            {
+                awaited.push_back(
+                    {.mailboxId = std::move(mailboxId), .future = active->second.future});
+                continue;
+            }
+            const auto generation = ++m_admissionGeneration;
+            auto promise = std::make_shared<QPromise<AdmittedMailboxResult>>();
+            promise->start();
+            auto future = promise->future();
+            m_mailboxAdmissions.emplace(key, MailboxAdmissionState{
+                                                 .generation = generation,
+                                                 .dispatchSerial = m_mailboxRefreshSerial,
+                                                 .future = future,
+                                                 .promise = std::move(promise),
+                                             });
+            awaited.push_back({.mailboxId = mailboxId, .future = std::move(future)});
+            owned.push_back({.mailboxId = std::move(mailboxId),
+                             .key = std::move(key),
+                             .generation = generation});
+        }
+
+        if (!owned.empty())
+        {
+            std::vector<std::string> ownedMailboxIds;
+            ownedMailboxIds.reserve(owned.size());
+            for (const auto& entry : owned)
+                ownedMailboxIds.push_back(entry.mailboxId);
+            // A captureless coroutine keeps its inputs in its own frame, so retries never read a
+            // closure object after the first suspension.
+            const auto operation = [](MailQueryApplicationService* service,
+                                      std::string refreshAccountId,
+                                      std::vector<std::string> remaining)
+                -> QCoro::Task<std::vector<CanonicalMailboxAdmission>>
+            {
+                std::vector<CanonicalMailboxAdmission> settled;
+                for (unsigned int attempt = 0; attempt < 3 && !remaining.empty(); ++attempt)
+                {
+                    if (attempt > 0)
+                        co_await yieldMailQueryRetry();
+                    std::vector<javelin::jmap::sync::MailboxRefreshTarget> targets;
+                    targets.reserve(remaining.size());
+                    for (const auto& mailboxId : remaining)
+                        targets.push_back({.mailboxId = mailboxId, .forceFullRefresh = false});
+                    remaining.clear();
+                    for (auto& result : co_await service->executeCanonicalMailboxRefresh(
+                             refreshAccountId, std::move(targets)))
+                    {
+                        if (std::holds_alternative<QueryAdmissionSuperseded>(result.result))
+                            remaining.push_back(std::move(result.mailboxId));
+                        else
+                            settled.push_back(std::move(result));
+                    }
+                }
+                for (auto& mailboxId : remaining)
+                    settled.push_back(
+                        {.mailboxId = std::move(mailboxId), .result = QueryAdmissionSuperseded{}});
+                co_return settled;
+            };
+            QCoro::connect(
+                operation(this, accountId, std::move(ownedMailboxIds)), this,
+                [this, owned](std::vector<CanonicalMailboxAdmission> settled)
+                {
+                    for (const auto& entry : owned)
+                    {
+                        const auto result = std::ranges::find(
+                            settled, entry.mailboxId, &CanonicalMailboxAdmission::mailboxId);
+                        completeMailboxAdmission(
+                            entry.key, entry.generation,
+                            result != settled.end()
+                                ? std::move(result->result)
+                                : AdmittedMailboxResult{javelin::jmap::OperationError{
+                                      .code =
+                                          javelin::jmap::OperationErrorCode::LocalStorageFailure,
+                                      .message =
+                                          QStringLiteral("Mailbox refresh did not report this "
+                                                         "mailbox."),
+                                  }});
+                    }
+                });
+        }
+
+        std::vector<CanonicalMailboxRefreshOutcome> outcomes;
+        outcomes.reserve(awaited.size());
+        for (auto& entry : awaited)
+        {
+            const auto result = co_await qCoro(entry.future).result();
+            if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
+                outcomes.push_back({.mailboxId = std::move(entry.mailboxId), .result = *error});
+            else if (std::holds_alternative<QueryAdmissionSuperseded>(result))
+                outcomes.push_back({.mailboxId = std::move(entry.mailboxId),
+                                    .result = CanonicalMailboxRefreshSuperseded{}});
+            else
+                outcomes.push_back(
+                    {.mailboxId = std::move(entry.mailboxId),
+                     .result = CanonicalMailboxRefreshSummary{.cacheChanged = true}});
+        }
+        co_return outcomes;
     }
 
     void MailQueryApplicationService::ensureThread(ThreadMaterializationIntent intent)

@@ -353,13 +353,13 @@ TEST_CASE("AccountBootstrapClient baselines historical unread mail before config
                                             .name = "Email/query",
                                             .arguments =
                                                 R"({"accountId":"u1","queryState":"query-state-1","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
-                                            .callId = "mailbox-query",
+                                            .callId = "mailbox-query:mbx-inbox",
                                         },
                                         {
                                             .name = "Email/get",
                                             .arguments = emailGetArguments("u1", "email-state-1",
                                                                            unreadEmail),
-                                            .callId = "thread-ids-get",
+                                            .callId = "thread-ids-get:mbx-inbox",
                                         },
                                         {
                                             .name = "Thread/get",

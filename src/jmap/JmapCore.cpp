@@ -1601,19 +1601,21 @@ namespace javelin::jmap
         {
             javelin::jmap::sync::MailboxRefreshExecutor mailboxRefreshExecutor{
                 *m_impl->databaseConnection, methodCaller, apiRequestContext};
+            std::vector<javelin::jmap::sync::MailboxRefreshTarget> targets;
+            targets.reserve(mailboxIds.size());
             for (const auto& mailboxId : mailboxIds)
-            {
-                reportProgress(QStringLiteral("Refreshing selected mailbox..."));
-                const auto refreshResult = co_await mailboxRefreshExecutor.refreshCollapsedMailbox(
-                    accountId, mailboxId, reportProgress, true, remoteAccountId);
-                if (const auto* error = std::get_if<javelin::jmap::OperationError>(&refreshResult))
-                {
-                    co_return *error;
-                }
-
-                emailCount += std::get<javelin::jmap::sync::MailboxRefreshSummary>(refreshResult)
-                                  .representativeCount;
-            }
+                targets.push_back({.mailboxId = mailboxId, .forceFullRefresh = true});
+            reportProgress(QStringLiteral("Refreshing selected mailboxes..."));
+            const auto refreshResult = co_await mailboxRefreshExecutor.refreshCollapsedMailboxes(
+                accountId, std::move(targets), reportProgress, remoteAccountId);
+            if (const auto* error = std::get_if<javelin::jmap::OperationError>(&refreshResult))
+                co_return *error;
+            const auto& batch =
+                std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(refreshResult);
+            if (!batch.failures.empty())
+                co_return batch.failures.front().error;
+            for (const auto& mailbox : batch.mailboxes)
+                emailCount += mailbox.representativeCount;
             reportProgress(QStringLiteral("Cached %1 threaded conversations.").arg(emailCount));
         }
 
