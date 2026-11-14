@@ -123,3 +123,37 @@ TEST_CASE("search dialog keeps criteria it does not present", "[gui][search]")
     CHECK(criteria.inMailbox == std::optional<std::string>{"inbox"});
     CHECK(criteria.unreadOnly);
 }
+
+TEST_CASE("search dialog drops hidden refinements for another account", "[gui][search]")
+{
+    javelin::gui::search::SearchDialog dialog{options(
+        {.text = "invoice", .inMailbox = "inbox", .unreadOnly = true, .tags = {"$work"}}, true)};
+
+    pressKey(primaryEdit(dialog), Qt::Key_Down);
+    REQUIRE(dialog.accountId() == "lists");
+    auto criteria = dialog.criteria();
+    CHECK(criteria.text == std::optional<std::string>{"invoice"});
+    CHECK_FALSE(criteria.inMailbox.has_value());
+    CHECK_FALSE(criteria.unreadOnly);
+    CHECK(criteria.tags.empty());
+
+    pressKey(primaryEdit(dialog), Qt::Key_Up);
+    REQUIRE(dialog.accountId() == "work");
+    criteria = dialog.criteria();
+    CHECK(criteria.inMailbox == std::optional<std::string>{"inbox"});
+    CHECK(criteria.unreadOnly);
+}
+
+TEST_CASE("search dialog does not search on hidden refinements alone", "[gui][search]")
+{
+    javelin::gui::search::SearchDialog dialog{
+        options({.text = "invoice", .unreadOnly = true, .quickText = "acme"}, true)};
+    auto* search = buttonWithText(dialog, QStringLiteral("Search"));
+    REQUIRE(search != nullptr);
+    CHECK(search->isEnabled());
+
+    primaryEdit(dialog).clear();
+    CHECK_FALSE(search->isEnabled());
+    pressKey(primaryEdit(dialog), Qt::Key_Return);
+    CHECK(dialog.result() != QDialog::Accepted);
+}

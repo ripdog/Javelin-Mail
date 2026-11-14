@@ -49,6 +49,18 @@ namespace javelin::jmap::cache
             }
             Q_UNREACHABLE();
         }
+
+        [[nodiscard]] QString originValue(const QueryWindowOrigin origin)
+        {
+            switch (origin)
+            {
+            case QueryWindowOrigin::ServerQuery:
+                return QStringLiteral("server_query");
+            case QueryWindowOrigin::OfflineMirror:
+                return QStringLiteral("offline_mirror");
+            }
+            Q_UNREACHABLE();
+        }
     } // namespace
 
     MailboxWindowRepository::MailboxWindowRepository(DatabaseConnection& connection)
@@ -158,14 +170,14 @@ namespace javelin::jmap::cache
         replaceWindow.prepare(QStringLiteral(
             "INSERT INTO mailbox_query_windows "
             "(account_id,mailbox_id,query_key,requested_offset,requested_limit,position,"
-            "returned_limit,total,query_state,coverage,materialization,updated_at) VALUES "
+            "returned_limit,total,query_state,coverage,materialization,origin,updated_at) VALUES "
             "(:account_id,:mailbox_id,:query_key,:requested_offset,:requested_limit,:position,"
-            ":returned_limit,:total,:query_state,'server','complete',CURRENT_TIMESTAMP) "
+            ":returned_limit,:total,:query_state,'server','complete',:origin,CURRENT_TIMESTAMP) "
             "ON CONFLICT(account_id,query_key,requested_offset,requested_limit) DO UPDATE SET "
             "mailbox_id=excluded.mailbox_id,position=excluded.position,"
             "returned_limit=excluded.returned_limit,total=excluded.total,"
             "query_state=excluded.query_state,coverage='server',materialization='complete',"
-            "updated_at=CURRENT_TIMESTAMP"));
+            "origin=excluded.origin,updated_at=CURRENT_TIMESTAMP"));
         bindKey(replaceWindow, window.accountId, window.queryKey, window.requestedOffset,
                 window.requestedLimit);
         replaceWindow.bindValue(QStringLiteral(":mailbox_id"),
@@ -180,6 +192,7 @@ namespace javelin::jmap::cache
                                     : QVariant{});
         replaceWindow.bindValue(QStringLiteral(":query_state"),
                                 QString::fromStdString(window.queryState));
+        replaceWindow.bindValue(QStringLiteral(":origin"), originValue(window.origin));
         if (!replaceWindow.exec())
         {
             const auto error = queryError(QStringLiteral("Replace mailbox window"), replaceWindow);
@@ -349,6 +362,7 @@ namespace javelin::jmap::cache
             "i.query_key=w.query_key AND i.requested_offset=w.requested_offset AND "
             "i.requested_limit=w.requested_limit WHERE w.account_id=:account AND "
             "w.mailbox_id=:mailbox AND w.query_key=:query_key AND w.query_state=:query_state "
+            "AND w.origin='server_query' "
             "ORDER BY w.requested_offset,w.requested_limit DESC,i.position"));
         query.bindValue(QStringLiteral(":account"), QString::fromStdString(std::string{accountId}));
         query.bindValue(QStringLiteral(":mailbox"), QString::fromStdString(std::string{mailboxId}));
@@ -482,7 +496,7 @@ namespace javelin::jmap::cache
         current.prepare(QStringLiteral(
             "SELECT 1 FROM mailbox_query_windows WHERE account_id=:account AND "
             "query_key=:query_key AND requested_offset=:offset AND requested_limit=:limit AND "
-            "mailbox_id=:mailbox AND query_state=:old_state"));
+            "mailbox_id=:mailbox AND query_state=:old_state AND origin='server_query'"));
         for (const auto& window : prefix.windows)
         {
             bindWindow(current, window);

@@ -27,6 +27,7 @@ namespace javelin::jmap::cache
         std::string queryState;
         QueryWindowCoverage coverage = QueryWindowCoverage::Server;
         QueryWindowMaterialization materialization = QueryWindowMaterialization::Complete;
+        QueryWindowOrigin origin = QueryWindowOrigin::ServerQuery;
         std::vector<std::string> emailIds;
     };
 
@@ -42,10 +43,10 @@ namespace javelin::jmap::cache
         std::size_t limit = 0;
     };
 
-    // The contiguous run of windows that one query state covers from offset 0. Every persisted
-    // window stores the server-ordered ids of its query state whatever its provenance, so
-    // emailIds are exact for result positions [0, emailIds.size()). Only the last window may hold
-    // fewer ids than its limit.
+    // The contiguous run of server query windows that one query state covers from offset 0. A
+    // server query window keeps the server-ordered ids of its query state whatever its coverage,
+    // so emailIds are exact for result positions [0, emailIds.size()). Only the last window may
+    // hold fewer ids than its limit.
     struct MailboxQueryPrefix
     {
         std::vector<MailboxQueryPrefixWindow> windows;

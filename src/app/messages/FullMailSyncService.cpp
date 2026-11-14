@@ -388,6 +388,7 @@ namespace javelin::app
                         .total = std::nullopt,
                         .queryState = progressiveState,
                         .coverage = javelin::jmap::cache::QueryWindowCoverage::Server,
+                        .origin = javelin::jmap::cache::QueryWindowOrigin::OfflineMirror,
                         .emailIds = std::move(representativeIds),
                     }))
                     return withCommittedEffects(FullMailboxPageCommit{error->message});

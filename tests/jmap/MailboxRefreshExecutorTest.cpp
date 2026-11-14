@@ -2521,3 +2521,219 @@ TEST_CASE("batched mailbox reconciliation discards the whole batch after a concu
     CHECK(canonicalWindow(databaseContext.connection, inboxMailboxId).queryState == "inbox-1");
     CHECK(canonicalWindow(databaseContext.connection, archiveMailboxId).queryState == "archive-1");
 }
+
+TEST_CASE("batched mailbox reconciliation keeps an unknown mutation when two mailboxes return its "
+          "Email",
+          "[jmap][sync][refresh][batch][optimistic]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    javelin::jmap::sync::EmailMutationJournal journal{databaseContext.connection};
+    REQUIRE_FALSE(journal
+                      .put({
+                          .mutationId = "action-unread",
+                          .operationGroupId = std::nullopt,
+                          .accountId = "account-1",
+                          .status = javelin::jmap::sync::MutationStatus::Unknown,
+                          .patch =
+                              {
+                                  .emailId = "eml-1",
+                                  .addMailboxIds = {},
+                                  .removeMailboxIds = {},
+                                  .addKeywords = {},
+                                  .removeKeywords = {"$seen"},
+                              },
+                          .baseMailboxIds = std::nullopt,
+                          .baseKeywords = std::nullopt,
+                          .baseState = std::nullopt,
+                          .acceptedState = std::nullopt,
+                          .errorJson = std::nullopt,
+                      })
+                      .has_value());
+
+    // The server still reports eml-1 as seen in both mailboxes, so the outcome stays unknown.
+    const auto email = javelin::tests::loadFixture("jmap/entities/email.json");
+    FakeTransport transport;
+    transport.queuedResults.push_back(responseWith({
+        {
+            .name = "Email/query",
+            .arguments =
+                R"({"accountId":"account-1","queryState":"inbox-1","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
+            .callId = "mailbox-query:mbx-inbox",
+        },
+        {
+            .name = "Email/get",
+            .arguments = emailGetArguments("email-state-1", email),
+            .callId = "thread-ids-get:mbx-inbox",
+        },
+        {
+            .name = "Email/query",
+            .arguments =
+                R"({"accountId":"account-1","queryState":"archive-1","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
+            .callId = "mailbox-query:mbx-archive",
+        },
+        {
+            .name = "Email/get",
+            .arguments = emailGetArguments("email-state-1", email),
+            .callId = "thread-ids-get:mbx-archive",
+        },
+    }));
+
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext()};
+    const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+        "account-1", {{.mailboxId = inboxMailboxId}, {.mailboxId = archiveMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+    CHECK(summary.failures.empty());
+    CHECK(summary.mailboxes.size() == 2);
+
+    const auto remaining = journal.listForEmail("account-1", "eml-1");
+    REQUIRE(
+        std::holds_alternative<std::vector<javelin::jmap::sync::EmailMutationRecord>>(remaining));
+    const auto& records =
+        std::get<std::vector<javelin::jmap::sync::EmailMutationRecord>>(remaining);
+    REQUIRE(records.size() == 1);
+    CHECK(records.front().mutationId == "action-unread");
+    CHECK(records.front().status == javelin::jmap::sync::MutationStatus::Unknown);
+
+    javelin::jmap::cache::EmailRepository emails{databaseContext.connection};
+    const auto cached = emails.find("account-1", "eml-1");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Email>>(cached));
+    const auto& projected = std::get<std::optional<javelin::jmap::domain::Email>>(cached);
+    REQUIRE(projected.has_value());
+    CHECK(std::ranges::find(projected->keywords, std::string{"$seen"}) ==
+          projected->keywords.end());
+}
+
+TEST_CASE("batched mailbox reconciliation fails a mailbox whose addition Email/get omits",
+          "[jmap][sync][refresh][batch][failure]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    javelin::jmap::cache::EmailRepository emails{databaseContext.connection};
+    REQUIRE_FALSE(emails.replaceAll("account-1", {loadEmailFixture()}).has_value());
+    seedStaleCanonicalWindow(databaseContext.connection, inboxMailboxId, "inbox-1", {"eml-1"}, 1);
+    seedStaleCanonicalWindow(databaseContext.connection, archiveMailboxId, "archive-1",
+                             {"eml-archived"}, 1);
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(responseWith({
+        queryChangesResponse(inboxMailboxId, "inbox-1", "inbox-2", R"({"id":"eml-gone","index":0})",
+                             "", 2),
+        queryChangesResponse(archiveMailboxId, "archive-1", "archive-2", "", R"("eml-archived")",
+                             0),
+    }));
+    // The addition was destroyed between Email/queryChanges and Email/get.
+    transport.queuedResults.push_back(responseWith({{
+        .name = "Email/get",
+        .arguments =
+            R"({"accountId":"account-1","state":"email-state-2","list":[],"notFound":["eml-gone"]})",
+        .callId = "updated-emails-get:0",
+    }}));
+
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext()};
+    const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+        "account-1", {{.mailboxId = inboxMailboxId}, {.mailboxId = archiveMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+    CHECK_FALSE(summary.superseded);
+    REQUIRE(summary.failures.size() == 1);
+    CHECK(summary.failures.front().mailboxId == inboxMailboxId);
+    REQUIRE(summary.mailboxes.size() == 1);
+    CHECK(summary.mailboxes.front().mailboxId == archiveMailboxId);
+
+    const auto inboxWindow = canonicalWindow(databaseContext.connection, inboxMailboxId);
+    CHECK(inboxWindow.queryState == "inbox-1");
+    CHECK(inboxWindow.coverage == javelin::jmap::cache::QueryWindowCoverage::Stale);
+    CHECK(inboxWindow.emailIds == std::vector<std::string>{"eml-1"});
+    javelin::jmap::cache::SyncStateRepository states{databaseContext.connection};
+    const auto inboxState = states.find({.accountId = "account-1",
+                                         .objectType = "EmailQuery",
+                                         .queryKey = canonicalQueryKey(inboxMailboxId)});
+    REQUIRE(
+        std::holds_alternative<std::optional<javelin::jmap::cache::SyncStateRecord>>(inboxState));
+    const auto& inboxRecord =
+        std::get<std::optional<javelin::jmap::cache::SyncStateRecord>>(inboxState);
+    REQUIRE(inboxRecord.has_value());
+    CHECK(inboxRecord->stateToken == "inbox-1");
+    CHECK(canonicalWindow(databaseContext.connection, archiveMailboxId).queryState == "archive-2");
+}
+
+TEST_CASE("batched mailbox reconciliation never rebases an offline mirror window",
+          "[jmap][sync][refresh][batch][offline]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    javelin::jmap::cache::SyncStateRepository states{databaseContext.connection};
+    REQUIRE_FALSE(states
+                      .upsert({.accountId = "account-1",
+                               .objectType = "EmailQuery",
+                               .queryKey = canonicalQueryKey(inboxMailboxId)},
+                              "inbox-1")
+                      .has_value());
+    // Listed from the local mirror, including a pending projection the server never returned.
+    javelin::jmap::cache::MailboxWindowRepository windows{databaseContext.connection};
+    REQUIRE_FALSE(windows
+                      .replace({
+                          .accountId = "account-1",
+                          .mailboxId = inboxMailboxId,
+                          .queryKey = canonicalQueryKey(inboxMailboxId),
+                          .requestedOffset = 0,
+                          .requestedLimit = 100,
+                          .position = 0,
+                          .returnedLimit = 100,
+                          .total = 2,
+                          .queryState = "inbox-1",
+                          .coverage = javelin::jmap::cache::QueryWindowCoverage::Server,
+                          .origin = javelin::jmap::cache::QueryWindowOrigin::OfflineMirror,
+                          .emailIds = {"eml-projected", "eml-1"},
+                      })
+                      .has_value());
+    CHECK(canonicalWindow(databaseContext.connection, inboxMailboxId).origin ==
+          javelin::jmap::cache::QueryWindowOrigin::OfflineMirror);
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(responseWith({
+        {
+            .name = "Email/query",
+            .arguments =
+                R"({"accountId":"account-1","queryState":"inbox-2","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
+            .callId = "mailbox-query:mbx-inbox",
+        },
+        {
+            .name = "Email/get",
+            .arguments = emailGetArguments("email-state-1",
+                                           javelin::tests::loadFixture("jmap/entities/email.json")),
+            .callId = "thread-ids-get:mbx-inbox",
+        },
+    }));
+
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext()};
+    const auto result = QCoro::waitFor(
+        executor.refreshCollapsedMailboxes("account-1", {{.mailboxId = inboxMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+    REQUIRE(summary.mailboxes.size() == 1);
+    CHECK_FALSE(summary.mailboxes.front().usedIncrementalRefresh);
+    REQUIRE(transport.requests.size() == 1);
+    CHECK(methodCount(transport.requests[0], "Email/queryChanges") == 0);
+    const auto window = canonicalWindow(databaseContext.connection, inboxMailboxId);
+    CHECK(window.origin == javelin::jmap::cache::QueryWindowOrigin::ServerQuery);
+    CHECK(window.queryState == "inbox-2");
+    CHECK(window.emailIds == std::vector<std::string>{"eml-1"});
+}

@@ -778,8 +778,9 @@ namespace javelin::jmap::sync
             co_return javelin::jmap::operationError(*error);
         const auto refreshFence = std::get<javelin::jmap::sync::RefreshFence>(refreshFenceResult);
 
-        // A window keeps the server-ordered ids of its query state whatever its provenance, so a
-        // window marked stale by an Email delta is still an exact base for Email/queryChanges.
+        // A server query window keeps the server-ordered ids of its query state whatever its
+        // coverage, so one marked stale by an Email delta is still an exact Email/queryChanges
+        // base.
         std::vector<MailboxWork> works;
         works.reserve(uniqueTargets.size());
         for (auto& target : uniqueTargets)
@@ -961,18 +962,46 @@ namespace javelin::jmap::sync
                     .emails = work.fetch->emails,
                 });
         }
+        // One server copy per Email: the last group that returned it wins, and pending patches are
+        // reconciled once against that copy at the state of the group that returned it.
+        // Reconciling again would compare a patch against its own projection and accept it.
         std::vector<javelin::jmap::domain::Email> emails;
+        std::vector<std::size_t> emailGroups;
         std::unordered_map<std::string, std::size_t> emailIndexes;
-        for (const auto& group : fetchedEmails)
+        for (std::size_t groupIndex = 0; groupIndex < fetchedEmails.size(); ++groupIndex)
         {
-            for (const auto& email : group.emails)
+            for (const auto& email : fetchedEmails[groupIndex].emails)
             {
                 const auto [existing, inserted] = emailIndexes.emplace(email.id, emails.size());
                 if (inserted)
+                {
                     emails.push_back(email);
+                    emailGroups.push_back(groupIndex);
+                }
                 else
+                {
                     emails[existing->second] = email;
+                    emailGroups[existing->second] = groupIndex;
+                }
             }
+        }
+
+        // Email/get must return every addition the rebased window references; as with a full
+        // query, a mailbox whose window would reference an Email the cache lacks fails instead.
+        for (auto& work : works)
+        {
+            if (work.reconciliation != MailboxReconciliation::QueryChanges ||
+                work.failure.has_value())
+                continue;
+            const auto omitted = std::ranges::count_if(
+                work.rebased.insertedEmailIds, [&cachedInserted, &emailIndexes](const auto& id)
+                { return !cachedInserted.contains(id) && !emailIndexes.contains(id); });
+            if (omitted > 0)
+                work.failure = OperationError{
+                    .message =
+                        QStringLiteral("Email/get omitted %1 Emails added to the mailbox window.")
+                            .arg(static_cast<qulonglong>(omitted)),
+                };
         }
 
         MailboxBatchRefreshSummary summary;
@@ -1047,15 +1076,15 @@ namespace javelin::jmap::sync
                     windows.invalidateMailbox(cacheTransaction, accountId, mailboxId))
                 co_return javelin::jmap::operationError(*error);
         }
-        for (const auto& group : fetchedEmails)
+        std::vector<std::vector<std::string>> reconciledIdsByGroup(fetchedEmails.size());
+        for (std::size_t index = 0; index < emails.size(); ++index)
+            reconciledIdsByGroup[emailGroups[index]].push_back(emails[index].id);
+        for (std::size_t groupIndex = 0; groupIndex < fetchedEmails.size(); ++groupIndex)
         {
-            std::vector<std::string> ids;
-            ids.reserve(group.emails.size());
-            for (const auto& email : group.emails)
-                ids.push_back(email.id);
             if (const auto error =
                     reapplyPendingEmailPatches(transaction, m_databaseConnection, accountId,
-                                               std::move(ids), group.state, &summary.effects))
+                                               std::move(reconciledIdsByGroup[groupIndex]),
+                                               fetchedEmails[groupIndex].state, &summary.effects))
                 co_return *error;
         }
 
@@ -1107,6 +1136,7 @@ namespace javelin::jmap::sync
                             .total = work.fetch->total,
                             .queryState = work.fetch->queryState,
                             .coverage = javelin::jmap::cache::QueryWindowCoverage::Server,
+                            .origin = javelin::jmap::cache::QueryWindowOrigin::ServerQuery,
                             .emailIds = work.fetch->representativeIds,
                         }))
                     co_return javelin::jmap::operationError(*error);

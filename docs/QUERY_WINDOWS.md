@@ -130,7 +130,9 @@ scrolling by issuing an ever-growing `limit`.
 
 For a complete offline mailbox, bounded internal windows may be resolved directly from effective
 SQLite membership for every supported sort order. The canonical mailbox query state versions these
-locally generated windows so a cached range is reused only while it remains current. Offline
+locally generated windows so a cached range is reused only while it remains current. Each window
+records its origin: such a window is an `offlineMirror` window, listed in local order and including
+pending projections, so it pages the mirror but is never an `Email/queryChanges` base. Offline
 enumeration stages one generation against a fixed mailbox query state. If that query state changes
 between internal batches, the staging generation is abandoned and restarted; mixed membership
 generations are never promoted. The account-wide Email state may legitimately advance because of
@@ -144,16 +146,20 @@ application requests an anchored window with `anchorOffset: 0`, persists the ser
 position and ordered IDs, and selects the target from that committed cache state. This contextual
 window does not alter the canonical window's identity or infer offsets from locally cached rows.
 
-A window keeps the server-ordered IDs of its query state whatever its coverage: `stale` and
-`locallyProjected` change only coverage and materialization. Any contiguous prefix whose query
-state equals the tracked `EmailQuery` state is therefore an exact `Email/queryChanges` base. The
+A `serverQuery` window keeps the server-ordered IDs of its query state whatever its coverage:
+`stale` and `locallyProjected` change only coverage and materialization. Any contiguous prefix of
+`serverQuery` windows whose query state equals the tracked `EmailQuery` state is therefore an exact
+`Email/queryChanges` base. The
 request uses the final cached representative as `upToId`, applies removals and indexed additions
 across every retained window, and advances all those windows to the returned query state in one
 transaction. Only uncached additions are fetched; changes outside partial coverage are harmless.
 A rebased window is authoritative only when it is full or reaches the total. A removal that leaves
 the canonical window short of its range, `cannotCalculateChanges`, `tooManyChanges`, or an
 incomplete delta (`hasMoreChanges`, no total) falls back to a full canonical `Email/query` inside
-the same reconciliation. Retained windows outside the prefix become stale. Optimistic Email
+the same reconciliation. A mailbox whose rebased window references an addition that `Email/get`
+did not return fails rather than committing a window with a missing row. Each fetched Email is
+reconciled against pending mutations once, against its server copy, even when several mailboxes
+returned it. Retained windows outside the prefix become stale. Optimistic Email
 mutations mark affected mailbox windows and account search windows `locallyProjected` in the same
 `MutationProjectionTransaction` as their projected Email state. The effective Email projection and
 coverage classification are both durable across restart.
@@ -175,8 +181,10 @@ insertion's exact position is not proven by `Email/changes` and `Email/get`. One
 of full-query fallbacks and missing additions, and the whole batch commits atomically. A local
 cache commit that lands meanwhile supersedes the batch, which is retried rather than published.
 A per-mailbox method error fails only that mailbox. New-mail notifications are released after the
-batch, so a notification never precedes the mailbox view that shows it. Unaffected mailboxes are
-never scanned.
+batch, so a notification does not precede a successfully reconciled mailbox view. When a mailbox
+fails or is still superseded after its retries, notifications are released anyway rather than held
+indefinitely, and that mailbox's view catches up on the rescheduled refresh. Unaffected mailboxes
+are never scanned.
 Successful local mutations do not automatically refresh active mailbox or search tabs. A complete
 `locallyProjected` mailbox window satisfies normal materialization directly from effective SQLite
 state. GUI presentation staleness never upgrades that request into a forced server query; only an

@@ -3915,18 +3915,20 @@ namespace javelin::jmap
             co_return *error;
         javelin::jmap::cache::MailboxWindowRepository windowRepository{*m_impl->databaseConnection};
         if (const auto error = windowRepository.replace(
-                transaction.cacheTransaction(), {
-                                                    .accountId = accountId,
-                                                    .mailboxId = mailboxId,
-                                                    .queryKey = queryKey,
-                                                    .requestedOffset = materializedOffset,
-                                                    .requestedLimit = limit,
-                                                    .position = page.position,
-                                                    .returnedLimit = page.returnedLimit,
-                                                    .total = page.total,
-                                                    .queryState = page.queryState,
-                                                    .emailIds = std::move(representativeIds),
-                                                }))
+                transaction.cacheTransaction(),
+                {
+                    .accountId = accountId,
+                    .mailboxId = mailboxId,
+                    .queryKey = queryKey,
+                    .requestedOffset = materializedOffset,
+                    .requestedLimit = limit,
+                    .position = page.position,
+                    .returnedLimit = page.returnedLimit,
+                    .total = page.total,
+                    .queryState = page.queryState,
+                    .origin = javelin::jmap::cache::QueryWindowOrigin::ServerQuery,
+                    .emailIds = std::move(representativeIds),
+                }))
             co_return javelin::jmap::operationError(*error);
 
         javelin::jmap::cache::MessageSummaryReadRepository messageSummaries{

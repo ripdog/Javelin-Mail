@@ -47,7 +47,7 @@ namespace javelin::gui::search
 
     SearchDialog::SearchDialog(SearchDialogOptions options, QWidget* parent)
         : QDialog(parent), m_accounts(std::move(options.accounts)),
-          m_criteria(std::move(options.criteria))
+          m_criteria(std::move(options.criteria)), m_criteriaAccountId(options.selectedAccountId)
     {
         setWindowTitle(i18nc("@title:window", "Search"));
 
@@ -158,7 +158,24 @@ namespace javelin::gui::search
 
     javelin::jmap::search::EmailSearchCriteria SearchDialog::criteria() const
     {
+        if (accountId() != m_criteriaAccountId)
+            return presentedCriteria();
         auto result = m_criteria;
+        const auto presented = presentedCriteria();
+        result.text = presented.text;
+        result.with = presented.with;
+        result.from = presented.from;
+        result.to = presented.to;
+        result.cc = presented.cc;
+        result.bcc = presented.bcc;
+        result.subject = presented.subject;
+        result.body = presented.body;
+        return result;
+    }
+
+    javelin::jmap::search::EmailSearchCriteria SearchDialog::presentedCriteria() const
+    {
+        javelin::jmap::search::EmailSearchCriteria result;
         result.text = optionalText(*m_textEdit);
         result.with = optionalText(*m_withEdit);
         result.from = optionalText(*m_fromEdit);
@@ -232,7 +249,9 @@ namespace javelin::gui::search
 
     void SearchDialog::updateAcceptability()
     {
-        const bool acceptable = !javelin::jmap::search::isEmpty(criteria()) && !accountId().empty();
+        // Refinements alone are not a search; the user must enter something the dialog shows.
+        const bool acceptable =
+            !javelin::jmap::search::isEmpty(presentedCriteria()) && !accountId().empty();
         m_searchButton->setEnabled(acceptable);
         m_newTabButton->setEnabled(acceptable);
     }

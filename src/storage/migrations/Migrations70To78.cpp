@@ -175,6 +175,25 @@ namespace javelin::jmap::cache::migrations
                             "ALTER TABLE mail_notification_event_outbox ADD COLUMN body_html TEXT"),
                     },
             },
+            MigrationStep{
+                .version = 77,
+                .name = QStringLiteral("mailbox_query_window_origin"),
+                .statements =
+                    {
+                        QStringLiteral(
+                            "ALTER TABLE mailbox_query_windows ADD COLUMN origin TEXT NOT NULL "
+                            "DEFAULT 'server_query' CHECK(origin IN "
+                            "('server_query','offline_mirror'))"),
+                        // Earlier versions did not record provenance. Windows of offline mailboxes
+                        // may have been listed from the local mirror, so none of them is trusted
+                        // as a query base until a server query replaces it.
+                        QStringLiteral(
+                            "UPDATE mailbox_query_windows SET origin='offline_mirror' WHERE "
+                            "EXISTS(SELECT 1 FROM offline_mailbox_scopes s WHERE "
+                            "s.account_id=mailbox_query_windows.account_id AND "
+                            "s.mailbox_id=mailbox_query_windows.mailbox_id)"),
+                    },
+            },
         };
     }
 } // namespace javelin::jmap::cache::migrations

@@ -27,6 +27,12 @@ namespace javelin::jmap::cache
                                                       : QueryWindowMaterialization::Complete;
         }
 
+        [[nodiscard]] QueryWindowOrigin originFromValue(const QString& value)
+        {
+            return value == QStringLiteral("offline_mirror") ? QueryWindowOrigin::OfflineMirror
+                                                             : QueryWindowOrigin::ServerQuery;
+        }
+
         void bindKey(QSqlQuery& query, const std::string_view accountId,
                      const std::string_view queryKey, const std::size_t requestedOffset,
                      const std::size_t requestedLimit)
@@ -67,8 +73,9 @@ namespace javelin::jmap::cache
 
         QSqlQuery windowQuery{m_connection.database()};
         windowQuery.prepare(QStringLiteral(
-            "SELECT mailbox_id,position,returned_limit,total,query_state,coverage,materialization "
-            "FROM mailbox_query_windows WHERE account_id=:account_id AND query_key=:query_key "
+            "SELECT mailbox_id,position,returned_limit,total,query_state,coverage,materialization,"
+            "origin FROM mailbox_query_windows WHERE account_id=:account_id AND "
+            "query_key=:query_key "
             "AND requested_offset=:requested_offset AND requested_limit=:requested_limit"));
         bindKey(windowQuery, accountId, queryKey, requestedOffset, requestedLimit);
         if (!windowQuery.exec())
@@ -91,6 +98,7 @@ namespace javelin::jmap::cache
             .queryState = windowQuery.value(4).toString().toStdString(),
             .coverage = coverageFromValue(windowQuery.value(5).toString()),
             .materialization = materializationFromValue(windowQuery.value(6).toString()),
+            .origin = originFromValue(windowQuery.value(7).toString()),
             .emailIds = {},
         };
 

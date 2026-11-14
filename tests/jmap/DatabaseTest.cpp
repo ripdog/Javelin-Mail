@@ -279,7 +279,7 @@ TEST_CASE("schema 75 repairs legacy mail cache revision delete triggers",
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 76);
+    CHECK(migrated.schemaVersion() == 77);
 
     for (const auto* triggerName :
          {"mail_cache_revision_email_delete", "mail_cache_revision_mailbox_window_delete",
@@ -477,7 +477,7 @@ TEST_CASE("participant identity state migration preserves calendar tokens and wi
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 76);
+    CHECK(migrated.schemaVersion() == 77);
 
     QSqlQuery preserved{migrated.database()};
     REQUIRE(preserved.exec(QStringLiteral(
@@ -549,7 +549,7 @@ TEST_CASE("pending calendar invitation migration isolates snapshots from event c
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 76);
+    CHECK(migrated.schemaVersion() == 77);
 
     QSqlQuery pending{migrated.database()};
     REQUIRE(pending.exec(
@@ -684,7 +684,7 @@ TEST_CASE("calendar window event state migration leaves legacy materialization u
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 76);
+    CHECK(migrated.schemaVersion() == 77);
 
     QSqlQuery columns{migrated.database()};
     REQUIRE(columns.exec(QStringLiteral("PRAGMA table_info(calendar_query_windows)")));
@@ -748,7 +748,7 @@ TEST_CASE("durable calendar alert push migration cascades queued alerts with the
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 76);
+    CHECK(migrated.schemaVersion() == 77);
 
     QSqlQuery queue{migrated.database()};
     REQUIRE(queue.exec(QStringLiteral(
@@ -835,7 +835,7 @@ TEST_CASE("calendar reminder horizon migration cascades retention with its owner
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 76);
+    CHECK(migrated.schemaVersion() == 77);
 
     QSqlQuery migratedTiming{migrated.database()};
     REQUIRE(migratedTiming.exec(QStringLiteral(
@@ -909,7 +909,7 @@ TEST_CASE("legacy mail notification state is discarded without touching cached m
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 76);
+    CHECK(migrated.schemaVersion() == 77);
 
     QSqlQuery email{migrated.database()};
     REQUIRE(email.exec(QStringLiteral(
@@ -984,7 +984,7 @@ TEST_CASE(
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 76);
+    CHECK(migrated.schemaVersion() == 77);
 
     QSqlQuery active{migrated.database()};
     REQUIRE(active.exec(QStringLiteral(
@@ -1078,7 +1078,7 @@ TEST_CASE("mutation journal retention migrates and follows durable owners",
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 76);
+    CHECK(migrated.schemaVersion() == 77);
 
     QSqlQuery retained{migrated.database()};
     REQUIRE(retained.exec(
@@ -1641,4 +1641,58 @@ TEST_CASE("notification body migration preserves existing pending delivery and c
         "SELECT COUNT(*) FROM mail_notification_state WHERE account_id='a1' AND email_id='e1'")));
     REQUIRE(retained.next());
     CHECK(retained.value(0).toInt() == 1);
+}
+
+TEST_CASE("window origin migration distrusts existing windows of offline mailboxes",
+          "[jmap][cache][database][query-window][migration]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("old-window-origin.sqlite3"));
+    const auto fixtureName = makeConnectionName();
+    {
+        auto fixture = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), fixtureName);
+        fixture.setDatabaseName(path);
+        REQUIRE(fixture.open());
+        const auto current = javelin::jmap::cache::createDefaultMigrationRunner();
+        const auto originMigration = std::ranges::find_if(current.steps(), [](const auto& step)
+                                                          { return step.version == 77; });
+        REQUIRE(originMigration != current.steps().end());
+        javelin::jmap::cache::MigrationRunner old{std::vector<javelin::jmap::cache::MigrationStep>{
+            current.steps().begin(), originMigration}};
+        REQUIRE_FALSE(old.migrate(fixture).has_value());
+        QSqlQuery seed{fixture};
+        REQUIRE(seed.exec(
+            QStringLiteral("INSERT INTO accounts(account_id,email_address,session_url,is_primary) "
+                           "VALUES('a1','user@example.test','https://example.test/jmap',1)")));
+        REQUIRE(seed.exec(QStringLiteral(
+            "INSERT INTO offline_mailbox_scopes(account_id,mailbox_id) VALUES('a1','offline')")));
+        REQUIRE(seed.exec(QStringLiteral(
+            "INSERT INTO mailbox_query_windows(account_id,mailbox_id,query_key,requested_offset,"
+            "requested_limit,position,returned_limit,total,query_state) VALUES "
+            "('a1','offline','offline-key',0,100,0,100,1,'s1'),"
+            "('a1','online','online-key',0,100,0,100,1,'s1')")));
+        seed.finish();
+        fixture.close();
+    }
+    QSqlDatabase::removeDatabase(fixtureName);
+    auto opened = javelin::jmap::cache::DatabaseConnection::open(
+        {.connectionName = makeConnectionName(), .databasePath = path});
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    javelin::jmap::cache::MailboxWindowRepository windows{connection};
+    const auto origin = [&windows](const std::string& queryKey)
+    {
+        const auto found = windows.find("a1", queryKey, 0, 100);
+        REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::MailboxWindowRecord>>(
+            found));
+        const auto& window =
+            std::get<std::optional<javelin::jmap::cache::MailboxWindowRecord>>(found);
+        REQUIRE(window.has_value());
+        return window->origin;
+    };
+    CHECK(origin("offline-key") == javelin::jmap::cache::QueryWindowOrigin::OfflineMirror);
+    CHECK(origin("online-key") == javelin::jmap::cache::QueryWindowOrigin::ServerQuery);
 }

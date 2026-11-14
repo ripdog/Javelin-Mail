@@ -54,10 +54,13 @@ namespace javelin::gui::search
         void selectAdjacentAccount(int direction);
         void updateAcceptability();
         void acceptInNewTab();
+        [[nodiscard]] javelin::jmap::search::EmailSearchCriteria presentedCriteria() const;
 
         std::vector<SearchAccountChoice> m_accounts;
-        // Criteria the dialog does not present, such as quick-filter refinements, survive edits.
+        // Refinements of the edited search the dialog does not present, such as quick filters or
+        // a mailbox scope. They belong to that search's account and are dropped for another.
         javelin::jmap::search::EmailSearchCriteria m_criteria;
+        std::string m_criteriaAccountId;
         QLineEdit* m_textEdit = nullptr;
         QListWidget* m_accountList = nullptr;
         QToolButton* m_advancedToggle = nullptr;

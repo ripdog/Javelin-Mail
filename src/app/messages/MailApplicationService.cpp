@@ -1952,6 +1952,7 @@ namespace javelin::app
                             .total = *total,
                             .queryState = state,
                             .coverage = javelin::jmap::cache::QueryWindowCoverage::Server,
+                            .origin = javelin::jmap::cache::QueryWindowOrigin::OfflineMirror,
                             .emailIds = std::move(emailIds),
                         }))
                     co_return javelin::jmap::operationError(*error);
@@ -2060,7 +2061,14 @@ namespace javelin::app
                                       .mailboxId = intent.mailboxId,
                                       .forceFullRefresh = intent.forceRefresh,
                                   }});
-            co_return std::move(results.front().result);
+            const auto result =
+                std::ranges::find(results, intent.mailboxId, &CanonicalMailboxAdmission::mailboxId);
+            if (result == results.end())
+                co_return javelin::jmap::OperationError{
+                    .code = javelin::jmap::OperationErrorCode::LocalStorageFailure,
+                    .message = QStringLiteral("Mailbox refresh did not report this mailbox."),
+                };
+            co_return std::move(result->result);
         }
 
         auto result = co_await m_queryMaterializer.queryMailboxPage(
