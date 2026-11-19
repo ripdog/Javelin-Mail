@@ -1877,9 +1877,11 @@ namespace javelin::jmap::cache
         return std::nullopt;
     }
 
-    std::variant<std::optional<CalendarWindow>, DatabaseError> CalendarRepository::loadWindow(
-        const std::string_view accountId, const calendar::LocalDateTime& start,
-        const calendar::LocalDateTime& end, const calendar::TimeZoneId& displayTimeZone) const
+    std::variant<std::optional<CachedCalendarWindow>, DatabaseError>
+    CalendarRepository::loadCachedWindow(const std::string_view accountId,
+                                         const calendar::LocalDateTime& start,
+                                         const calendar::LocalDateTime& end,
+                                         const calendar::TimeZoneId& displayTimeZone) const
     {
         if (const auto error = m_connection.validate())
             return *error;
@@ -1898,10 +1900,12 @@ namespace javelin::jmap::cache
         if (!windowQuery.exec())
             return queryError(QStringLiteral("Load calendar window"), windowQuery);
         if (!windowQuery.next())
-            return std::optional<CalendarWindow>{std::nullopt};
-        if (windowQuery.value(1).isNull() || windowQuery.value(2).isNull() ||
-            windowQuery.value(1).toString() != windowQuery.value(2).toString())
-            return std::optional<CalendarWindow>{std::nullopt};
+            return std::optional<CachedCalendarWindow>{std::nullopt};
+        const auto freshness =
+            !windowQuery.value(1).isNull() && !windowQuery.value(2).isNull() &&
+                    windowQuery.value(1).toString() == windowQuery.value(2).toString()
+                ? CalendarWindowFreshness::Current
+                : CalendarWindowFreshness::Stale;
         QSqlQuery touchWindow{m_connection.database()};
         touchWindow.prepare(QStringLiteral(
             "UPDATE calendar_query_windows SET "
@@ -1976,7 +1980,10 @@ namespace javelin::jmap::cache
                 result.events.push_back(*parsed.value);
             }
         }
-        return std::optional<CalendarWindow>{std::move(result)};
+        return std::optional<CachedCalendarWindow>{CachedCalendarWindow{
+            .window = std::move(result),
+            .freshness = freshness,
+        }};
     }
 
     std::variant<CalendarWindow, DatabaseError> CalendarRepository::loadRangeSnapshot(

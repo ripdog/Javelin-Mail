@@ -4786,14 +4786,17 @@ namespace javelin::app
                 m_calendarReader.loadCached(account.accountId, interval, displayTimeZone);
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&loaded))
                 co_return *error;
-            const auto& window =
-                std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(loaded);
-            if (!window.has_value())
+            // A stale window stays presentable, but only a current one lets the range skip
+            // materialization.
+            const auto& cached =
+                std::get<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(loaded);
+            if (!cached.has_value() ||
+                cached->freshness != javelin::jmap::cache::CalendarWindowFreshness::Current)
             {
                 cachedAccountCount = 0;
                 break;
             }
-            cachedEventCount += window->events.size();
+            cachedEventCount += cached->window.events.size();
         }
         cachedRangeAvailable = cachedAccountCount > 0;
         const bool catchUpRequired = m_calendarCatchUpRequiredOwners.contains(ownerAccountId);

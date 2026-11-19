@@ -3,6 +3,7 @@
 #include "jmap/calendar/CalendarTypes.h"
 #include "storage/sqlite/DatabaseConnection.h"
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,6 +24,22 @@ namespace javelin::jmap::cache
         std::string eventState;
         std::vector<calendar::CalendarEvent> events;
         std::vector<calendar::Occurrence> occurrences;
+    };
+
+    // Whether a materialized window still matches the account's CalendarEvent state. Freshness
+    // decides whether the window must be revalidated, never whether it may be presented.
+    enum class CalendarWindowFreshness : std::uint8_t
+    {
+        Current,
+        Stale,
+    };
+
+    // A materialized window as presentation reads it: a stale window remains the best cached view
+    // while an authoritative range refresh replaces it.
+    struct CachedCalendarWindow
+    {
+        CalendarWindow window;
+        CalendarWindowFreshness freshness;
     };
 
     struct CalendarReminderHorizon
@@ -151,10 +168,12 @@ namespace javelin::jmap::cache
                           CalendarEventStatePersistence::AdvanceCursor,
                       std::span<const std::string> occurrenceReplacementEventIds = {});
 
-        [[nodiscard]] std::variant<std::optional<CalendarWindow>, DatabaseError>
-        loadWindow(std::string_view accountId, const calendar::LocalDateTime& start,
-                   const calendar::LocalDateTime& end,
-                   const calendar::TimeZoneId& displayTimeZone) const;
+        // Any materialized window for the range, current or stale; absent only for an uncached
+        // range.
+        [[nodiscard]] std::variant<std::optional<CachedCalendarWindow>, DatabaseError>
+        loadCachedWindow(std::string_view accountId, const calendar::LocalDateTime& start,
+                         const calendar::LocalDateTime& end,
+                         const calendar::TimeZoneId& displayTimeZone) const;
         [[nodiscard]] std::variant<CalendarWindow, DatabaseError>
         loadRangeSnapshot(std::string_view accountId, const calendar::LocalDateTime& start,
                           const calendar::LocalDateTime& end,

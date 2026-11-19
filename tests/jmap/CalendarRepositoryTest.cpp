@@ -6,6 +6,8 @@
 #include "jmap/calendar/CalendarEventEditing.h"
 #include "jmap/calendar/CalendarMutationJournal.h"
 
+#include "CalendarWindowFixture.h"
+
 #include <QCoreApplication>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -230,8 +232,17 @@ TEST_CASE("calendar window freshness advances only from a known materialization 
         "a1", "calendar-state-2", "event-state-1", "event-state-2");
     REQUIRE(std::holds_alternative<bool>(stateAdvance));
     CHECK(std::get<bool>(stateAdvance));
+    // Advancing state leaves a window of unknown materialization state untouched.
+    QSqlQuery retainedUnknown{connection.database()};
+    REQUIRE(retainedUnknown.exec(QStringLiteral(
+        "SELECT event_state,updated_at FROM calendar_query_windows WHERE account_id='a1' AND "
+        "range_start='2026-10-01T00:00:00'")));
+    REQUIRE(retainedUnknown.next());
+    CHECK(retainedUnknown.value(0).isNull());
+    CHECK(retainedUnknown.value(1).toString() == QStringLiteral("2000-01-01T00:00:00.000Z"));
 
-    const auto advanced = repository.loadWindow("a1", known.start, known.end, zone);
+    const auto advanced =
+        javelin::test::loadCurrentWindow(repository, "a1", known.start, known.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(advanced));
     const auto& advancedWindow =
         std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(advanced);
@@ -240,17 +251,100 @@ TEST_CASE("calendar window freshness advances only from a known materialization 
 
     const javelin::jmap::calendar::LocalDateTime unknownStart{.value = "2026-10-01T00:00:00"};
     const javelin::jmap::calendar::LocalDateTime unknownEnd{.value = "2026-11-01T00:00:00"};
-    const auto unknown = repository.loadWindow("a1", unknownStart, unknownEnd, zone);
+    const auto unknown =
+        javelin::test::loadCurrentWindow(repository, "a1", unknownStart, unknownEnd, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(unknown));
     CHECK_FALSE(std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(unknown).has_value());
+    // The window with an unknown event state is not current, yet remains presentable.
+    const auto unknownCached = repository.loadCachedWindow("a1", unknownStart, unknownEnd, zone);
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(
+        unknownCached));
+    const auto& unknownWindow =
+        std::get<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(unknownCached);
+    REQUIRE(unknownWindow.has_value());
+    CHECK(unknownWindow->freshness == javelin::jmap::cache::CalendarWindowFreshness::Stale);
+}
 
-    QSqlQuery retainedUnknown{connection.database()};
-    REQUIRE(retainedUnknown.exec(QStringLiteral(
-        "SELECT event_state,updated_at FROM calendar_query_windows WHERE account_id='a1' AND "
-        "range_start='2026-10-01T00:00:00'")));
-    REQUIRE(retainedUnknown.next());
-    CHECK(retainedUnknown.value(0).isNull());
-    CHECK(retainedUnknown.value(1).toString() == QStringLiteral("2000-01-01T00:00:00.000Z"));
+TEST_CASE("stale calendar windows remain presentable until rematerialized",
+          "[jmap][calendar][cache]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open(
+        {.connectionName = QStringLiteral("calendar-stale-window-presentation"),
+         .databasePath = directory.filePath(QStringLiteral("cache.sqlite3"))});
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    QSqlQuery account{connection.database()};
+    REQUIRE(account.exec(QStringLiteral(
+        "INSERT INTO accounts (account_id,email_address,session_url,is_primary) VALUES "
+        "('a1','alice@example.test','https://example.test/jmap',1)")));
+
+    javelin::jmap::cache::CalendarRepository repository{connection};
+    const javelin::jmap::calendar::TimeZoneId zone{.value = "Pacific/Auckland"};
+    const javelin::jmap::calendar::LocalDateTime start{.value = "2026-11-01T00:00:00"};
+    const javelin::jmap::calendar::LocalDateTime end{.value = "2026-12-01T00:00:00"};
+    auto cachedEvent = event("event-1", "2026-11-23T09:00:00");
+    cachedEvent.calendarIds.clear();
+    REQUIRE_FALSE(repository
+                      .reconcileWindow({
+                          .accountId = "a1",
+                          .start = start,
+                          .end = end,
+                          .displayTimeZone = zone,
+                          .queryState = "query-state",
+                          .eventState = "event-state-1",
+                          .events = {cachedEvent},
+                          .occurrences = {occurrence("event-1", "2026-11-23T09:00:00")},
+                      })
+                      .has_value());
+
+    const auto current = repository.loadCachedWindow("a1", start, end, zone);
+    REQUIRE(
+        std::holds_alternative<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(current));
+    const auto& currentWindow =
+        std::get<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(current);
+    REQUIRE(currentWindow.has_value());
+    CHECK(currentWindow->freshness == javelin::jmap::cache::CalendarWindowFreshness::Current);
+
+    // The account's CalendarEvent state moves on without rematerializing this window.
+    auto transactionResult = javelin::jmap::cache::DatabaseTransaction::begin(
+        connection, QStringLiteral("Advance CalendarEvent state past the window"));
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseTransaction>(transactionResult));
+    auto transaction =
+        std::get<javelin::jmap::cache::DatabaseTransaction>(std::move(transactionResult));
+    REQUIRE_FALSE(
+        repository.projectEvents(transaction, "a1", "event-state-2", {}, {}, {}).has_value());
+    REQUIRE_FALSE(transaction.commit().has_value());
+
+    const auto stale = repository.loadCachedWindow("a1", start, end, zone);
+    REQUIRE(
+        std::holds_alternative<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(stale));
+    const auto& staleWindow =
+        std::get<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(stale);
+    REQUIRE(staleWindow.has_value());
+    CHECK(staleWindow->freshness == javelin::jmap::cache::CalendarWindowFreshness::Stale);
+    CHECK(staleWindow->window.eventState == "event-state-1");
+    REQUIRE(staleWindow->window.occurrences.size() == 1);
+    CHECK(staleWindow->window.occurrences.front().eventId == "event-1");
+    REQUIRE(staleWindow->window.events.size() == 1);
+    CHECK(staleWindow->window.events.front().title == "Event event-1");
+
+    const auto currentOnly = javelin::test::loadCurrentWindow(repository, "a1", start, end, zone);
+    REQUIRE(
+        std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(currentOnly));
+    CHECK_FALSE(
+        std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(currentOnly).has_value());
+
+    const javelin::jmap::calendar::LocalDateTime uncachedStart{.value = "2027-01-01T00:00:00"};
+    const javelin::jmap::calendar::LocalDateTime uncachedEnd{.value = "2027-02-01T00:00:00"};
+    const auto uncached = repository.loadCachedWindow("a1", uncachedStart, uncachedEnd, zone);
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(
+        uncached));
+    CHECK_FALSE(
+        std::get<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(uncached).has_value());
 }
 
 TEST_CASE("calendar event row state mirrors the owned collection cursor",
@@ -1233,8 +1327,8 @@ TEST_CASE("calendar windows retain occurrences referenced by overlapping windows
                                      {projectedOccurrence}, {})
                       .has_value());
     REQUIRE_FALSE(projection.commit().has_value());
-    const auto projectedWindow =
-        repository.loadWindow("a1", first.start, first.end, first.displayTimeZone);
+    const auto projectedWindow = javelin::test::loadCurrentWindow(repository, "a1", first.start,
+                                                                  first.end, first.displayTimeZone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(
         projectedWindow));
     const auto& projectedValue =
@@ -1313,8 +1407,8 @@ TEST_CASE("calendar windows retain occurrences referenced by overlapping windows
     refreshedFirst.occurrences.clear();
     REQUIRE_FALSE(repository.reconcileWindow(refreshedFirst).has_value());
 
-    const auto loadedSecond =
-        repository.loadWindow("a1", second.start, second.end, second.displayTimeZone);
+    const auto loadedSecond = javelin::test::loadCurrentWindow(repository, "a1", second.start,
+                                                               second.end, second.displayTimeZone);
     REQUIRE(
         std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(loadedSecond));
     const auto& value = std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(loadedSecond);
@@ -1341,10 +1435,10 @@ TEST_CASE("calendar windows retain occurrences referenced by overlapping windows
         repository.advanceUnchangedEventState("a1", "c2", "e1-state", "e2-state");
     REQUIRE(std::holds_alternative<bool>(advancedState));
     CHECK(std::get<bool>(advancedState));
-    const auto stateAdvancedFirst =
-        repository.loadWindow("a1", first.start, first.end, first.displayTimeZone);
-    const auto stateAdvancedSecond =
-        repository.loadWindow("a1", second.start, second.end, second.displayTimeZone);
+    const auto stateAdvancedFirst = javelin::test::loadCurrentWindow(
+        repository, "a1", first.start, first.end, first.displayTimeZone);
+    const auto stateAdvancedSecond = javelin::test::loadCurrentWindow(
+        repository, "a1", second.start, second.end, second.displayTimeZone);
     REQUIRE(std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(stateAdvancedFirst)
                 .has_value());
     REQUIRE(std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(stateAdvancedSecond)
@@ -1358,8 +1452,8 @@ TEST_CASE("calendar windows retain occurrences referenced by overlapping windows
         QStringLiteral("UPDATE calendar_query_windows SET updated_at=CASE range_start WHEN "
                        "'2026-03-01T00:00:00' THEN '2000-01-01T00:00:00.000Z' ELSE "
                        "'2001-01-01T00:00:00.000Z' END")));
-    const auto touchedFirst =
-        repository.loadWindow("a1", first.start, first.end, first.displayTimeZone);
+    const auto touchedFirst = javelin::test::loadCurrentWindow(repository, "a1", first.start,
+                                                               first.end, first.displayTimeZone);
     REQUIRE(
         std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(touchedFirst));
     REQUIRE(
@@ -1381,13 +1475,13 @@ TEST_CASE("calendar windows retain occurrences referenced by overlapping windows
         REQUIRE_FALSE(repository.reconcileWindow(window).has_value());
     }
 
-    const auto retainedFirst =
-        repository.loadWindow("a1", first.start, first.end, first.displayTimeZone);
+    const auto retainedFirst = javelin::test::loadCurrentWindow(repository, "a1", first.start,
+                                                                first.end, first.displayTimeZone);
     REQUIRE(
         std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(retainedFirst));
     CHECK(std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(retainedFirst).has_value());
-    const auto evictedSecond =
-        repository.loadWindow("a1", second.start, second.end, second.displayTimeZone);
+    const auto evictedSecond = javelin::test::loadCurrentWindow(repository, "a1", second.start,
+                                                                second.end, second.displayTimeZone);
     REQUIRE(
         std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(evictedSecond));
     CHECK_FALSE(
@@ -1454,7 +1548,8 @@ TEST_CASE("calendar range snapshots do not depend on query-window membership",
     QSqlQuery clearMembership{connection.database()};
     REQUIRE(clearMembership.exec(QStringLiteral("DELETE FROM calendar_window_occurrences")));
 
-    const auto exact = repository.loadWindow("a1", window.start, window.end, zone);
+    const auto exact =
+        javelin::test::loadCurrentWindow(repository, "a1", window.start, window.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(exact));
     REQUIRE(std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(exact).has_value());
     CHECK(

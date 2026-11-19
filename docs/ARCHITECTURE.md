@@ -78,6 +78,17 @@ before the daemon publishes its invalidation. The daemon process owns the single
 invalidation epoch; the internal cache-change publisher batches semantic changes but does not
 allocate a second pre-boundary epoch.
 
+Every domain presents cached state stale-while-revalidate. Whether a cached query window, range,
+or collection is current is a synchronization decision: it determines whether the daemon must
+materialize or revalidate it, never whether the GUI may draw it. A view never blanks, and never
+treats cached data as absent, merely because that data is stale; it presents the best cached state
+while the daemon refreshes it and installs the replacement by stable object identity when the
+refresh commits. Readers that serve presentation therefore return stale cached state with an
+explicit typed freshness instead of reporting it as missing, and only an uncached range is a cache
+miss. A stale presentation is not evidence of current server membership, position, or totals, so
+operations that need that evidence, such as positional continuation, still wait for current state.
+[QUERY_WINDOWS.md](QUERY_WINDOWS.md) applies this to mail windows.
+
 The end-to-end command path is deliberately one-way:
 
 ```text

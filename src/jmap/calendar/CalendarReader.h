@@ -18,7 +18,10 @@ namespace javelin::jmap::calendar
         LocalDateTime end;
     };
 
-    using CalendarLoadResult = std::variant<std::optional<cache::CalendarWindow>, OperationError>;
+    // Presentation reads return any materialized window with its freshness; only an uncached
+    // range is absent.
+    using CalendarLoadResult =
+        std::variant<std::optional<cache::CachedCalendarWindow>, OperationError>;
     using CalendarAccountsResult =
         std::variant<std::vector<cache::CalendarAccount>, OperationError>;
     using CalendarListResult = std::variant<std::vector<Calendar>, OperationError>;

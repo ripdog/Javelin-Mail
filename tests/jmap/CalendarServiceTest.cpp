@@ -11,6 +11,7 @@
 #include "jmap/sync/MutationJournal.h"
 
 #include "CalendarEventTimingFixture.h"
+#include "CalendarWindowFixture.h"
 
 #include <QCoroTask>
 
@@ -1044,7 +1045,8 @@ TEST_CASE("recurring calendar creates require authoritative range materializatio
     const auto cached = calendars.findEvent("a1", "event-2");
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::calendar::CalendarEvent>>(cached));
     REQUIRE(std::get<std::optional<javelin::jmap::calendar::CalendarEvent>>(cached).has_value());
-    const auto window = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto window =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(window));
     CHECK_FALSE(std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(window).has_value());
 }
@@ -1285,9 +1287,9 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
     REQUIRE(transport.request->envelope.methodCalls.size() == 2);
     CHECK(transport.request->envelope.methodCalls[0].callId == "calendar-base-event-get");
     CHECK(transport.request->envelope.methodCalls[1].callId == "calendar-base-event-get-timing");
-    const auto changedWindow =
-        calendars.loadWindow("a1", {.value = "2026-06-29T00:00:00"},
-                             {.value = "2026-08-10T00:00:00"}, {.value = "Pacific/Auckland"});
+    const auto changedWindow = javelin::test::loadCurrentWindow(
+        calendars, "a1", {.value = "2026-06-29T00:00:00"}, {.value = "2026-08-10T00:00:00"},
+        {.value = "Pacific/Auckland"});
     REQUIRE(
         std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(changedWindow));
     const auto& cached =
@@ -1421,7 +1423,8 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
                                         .utcEnd = std::nullopt,
                                         .allDay = false}});
 
-    const auto cachedBeforeFailure = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto cachedBeforeFailure =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(
         cachedBeforeFailure));
     REQUIRE(std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(cachedBeforeFailure)
@@ -1497,7 +1500,8 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
     REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(scheduling));
     CHECK(std::get<javelin::jmap::OperationError>(scheduling).code ==
           javelin::jmap::OperationErrorCode::SchedulingUnsupported);
-    const auto cachedAfterFailure = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto cachedAfterFailure =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(
         cachedAfterFailure));
     const auto& before =
@@ -1585,7 +1589,8 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
     REQUIRE(std::holds_alternative<javelin::jmap::calendar::RefreshedRange>(sameStateRefresh));
     CHECK(std::get<javelin::jmap::calendar::RefreshedRange>(sameStateRefresh)
               .reconciledMutations.empty());
-    const auto sameStateWindow = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto sameStateWindow =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(
         sameStateWindow));
     const auto& sameStateProjected =
@@ -1656,7 +1661,8 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
     REQUIRE(staleSummary.reconciledMutations.size() == 1);
     CHECK(staleSummary.reconciledMutations.front().disposition ==
           javelin::jmap::sync::MutationReconciliationDisposition::Superseded);
-    const auto rebasedWindow = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto rebasedWindow =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(
         std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(rebasedWindow));
     const auto& rebased =
@@ -2153,7 +2159,8 @@ TEST_CASE("moving a single event keeps exact windows readable after acceptance",
     {
         // Before the server answers, the projection has already moved the event out of the
         // visible month and into the target month, and both windows remain readable.
-        const auto visible = calendars.loadWindow("a1", november.start, november.end, zone);
+        const auto visible =
+            javelin::test::loadCurrentWindow(calendars, "a1", november.start, november.end, zone);
         REQUIRE(
             std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(visible));
         const auto& visibleWindow =
@@ -2161,7 +2168,8 @@ TEST_CASE("moving a single event keeps exact windows readable after acceptance",
         REQUIRE(visibleWindow.has_value());
         CHECK(visibleWindow->occurrences.empty());
 
-        const auto target = calendars.loadWindow("a1", december.start, december.end, zone);
+        const auto target =
+            javelin::test::loadCurrentWindow(calendars, "a1", december.start, december.end, zone);
         REQUIRE(
             std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(target));
         const auto& targetWindow =
@@ -2198,7 +2206,8 @@ TEST_CASE("moving a single event keeps exact windows readable after acceptance",
           std::optional<std::string>{"event-state-2"});
 
     // The visible month the event left must stay readable rather than presenting as empty.
-    const auto visible = calendars.loadWindow("a1", november.start, november.end, zone);
+    const auto visible =
+        javelin::test::loadCurrentWindow(calendars, "a1", november.start, november.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(visible));
     const auto& visibleWindow =
         std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(visible);
@@ -2206,7 +2215,8 @@ TEST_CASE("moving a single event keeps exact windows readable after acceptance",
     CHECK(visibleWindow->eventState == "event-state-2");
     CHECK(visibleWindow->occurrences.empty());
 
-    const auto target = calendars.loadWindow("a1", december.start, december.end, zone);
+    const auto target =
+        javelin::test::loadCurrentWindow(calendars, "a1", december.start, december.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(target));
     const auto& targetWindow =
         std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(target);
@@ -2217,10 +2227,16 @@ TEST_CASE("moving a single event keeps exact windows readable after acceptance",
     CHECK(targetWindow->occurrences.front().utcStart->value == "2026-12-22T20:00:00Z");
 
     // A window in another display time zone did not have its membership recomputed, so it must
-    // remain stale until an authoritative refresh rather than advancing with old membership.
-    const auto other = calendars.loadWindow("a1", november.start, november.end, otherZone);
-    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(other));
-    CHECK_FALSE(std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(other).has_value());
+    // remain stale until an authoritative refresh rather than advancing with old membership. It is
+    // still presented as the best cached view while that refresh runs.
+    const auto other = calendars.loadCachedWindow("a1", november.start, november.end, otherZone);
+    REQUIRE(
+        std::holds_alternative<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(other));
+    const auto& otherWindow =
+        std::get<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(other);
+    REQUIRE(otherWindow.has_value());
+    CHECK(otherWindow->freshness == javelin::jmap::cache::CalendarWindowFreshness::Stale);
+    CHECK(otherWindow->window.eventState == "event-state");
 }
 
 TEST_CASE("calendar event changes rematerialize the visible range in its display timezone",
@@ -2383,7 +2399,8 @@ TEST_CASE("calendar event changes rematerialize the visible range in its display
     REQUIRE(std::get<std::vector<javelin::jmap::calendar::Calendar>>(listed).size() == 1);
     CHECK(std::get<std::vector<javelin::jmap::calendar::Calendar>>(listed).front().name ==
           "Renamed remotely");
-    const auto window = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto window =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(window));
     const auto& cached = std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(window);
     REQUIRE(cached.has_value());
@@ -2706,7 +2723,8 @@ TEST_CASE("calendar mutation materialization never drops an unmappable cached ev
     REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(result));
     CHECK(std::get<javelin::jmap::calendar::CommittedMutation>(result)
               .receipt.incompleteMaterialization);
-    const auto cached = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto cached =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(cached));
     const auto& window = std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(cached);
     REQUIRE(window.has_value());
@@ -2840,8 +2858,8 @@ TEST_CASE("calendar event deletion rematerializes the visible range without drop
         [&]
         {
             ++projectionNotifications;
-            const auto cachedWindow =
-                calendars.loadWindow("a1", interval.start, interval.end, zone);
+            const auto cachedWindow = javelin::test::loadCurrentWindow(
+                calendars, "a1", interval.start, interval.end, zone);
             REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(
                 cachedWindow));
             const auto& window =
@@ -2903,7 +2921,8 @@ TEST_CASE("calendar event deletion rematerializes the visible range without drop
         std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(deletedWithoutRange));
     CHECK_FALSE(std::get<javelin::jmap::calendar::CommittedMutation>(deletedWithoutRange)
                     .receipt.incompleteMaterialization);
-    const auto cachedWithoutRange = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto cachedWithoutRange =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(
         cachedWithoutRange));
     const auto& windowWithoutRange =
@@ -3016,7 +3035,8 @@ TEST_CASE("rejected recurring calendar deletion restores materialized occurrence
     });
     transport.beforeReturn = [&]
     {
-        const auto projected = calendars.loadWindow("a1", interval.start, interval.end, zone);
+        const auto projected =
+            javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
         REQUIRE(
             std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(projected));
         const auto& window =
@@ -3056,7 +3076,8 @@ TEST_CASE("rejected recurring calendar deletion restores materialized occurrence
                               [&](const auto& value) { return value.eventId == recurring.id; }));
     CHECK(std::ranges::all_of(window.occurrences,
                               [](const auto& value) { return value.recurrenceId.has_value(); }));
-    const auto restoredWindow = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto restoredWindow =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(
         restoredWindow));
     const auto& cachedRestoredWindow =
@@ -3094,7 +3115,7 @@ TEST_CASE("rejected recurring calendar deletion restores materialized occurrence
         std::get<javelin::jmap::cache::CalendarWindow>(restoredWithoutRange);
     CHECK(rangeAfterSecondRejection.occurrences.size() == 2);
     const auto restoredCachedWindow =
-        calendars.loadWindow("a1", interval.start, interval.end, zone);
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(
         restoredCachedWindow));
     const auto& restoredCached =
@@ -3728,7 +3749,8 @@ TEST_CASE("recurring calendar updates preserve materialized occurrences without 
     const auto assertOccurrencesPreserved = [&]
     {
         assertOccurrenceRowsPreserved();
-        const auto loaded = calendars.loadWindow("a1", rangeStart, rangeEnd, zone);
+        const auto loaded =
+            javelin::test::loadCurrentWindow(calendars, "a1", rangeStart, rangeEnd, zone);
         REQUIRE(
             std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(loaded));
         const auto& window = std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(loaded);
@@ -3737,7 +3759,8 @@ TEST_CASE("recurring calendar updates preserve materialized occurrences without 
     };
     const auto assertWindowStale = [&]
     {
-        const auto loaded = calendars.loadWindow("a1", rangeStart, rangeEnd, zone);
+        const auto loaded =
+            javelin::test::loadCurrentWindow(calendars, "a1", rangeStart, rangeEnd, zone);
         REQUIRE(
             std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(loaded));
         CHECK_FALSE(
@@ -4053,7 +4076,8 @@ TEST_CASE("calendar refresh recovers a recurring base omitted by the bounded bas
                                            .allDay = false}},
                       })
                       .has_value());
-    const auto beforeRepair = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto beforeRepair =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(
         std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(beforeRepair));
     const auto& corruptWindow =
@@ -4126,7 +4150,8 @@ TEST_CASE("calendar refresh recovers a recurring base omitted by the bounded bas
                                     "a1", interval, zone));
 
     REQUIRE(std::holds_alternative<javelin::jmap::calendar::RefreshedRange>(refreshed));
-    const auto loaded = calendars.loadWindow("a1", interval.start, interval.end, zone);
+    const auto loaded =
+        javelin::test::loadCurrentWindow(calendars, "a1", interval.start, interval.end, zone);
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(loaded));
     const auto& window = std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(loaded);
     REQUIRE(window.has_value());

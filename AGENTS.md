@@ -27,6 +27,7 @@
 ## State, Memory, and Async Work
 
 - SQLite is the immediate local data plane. Do not create a second in-memory source of truth or optimistic object store in the GUI.
+- Present cached state stale-while-revalidate in every domain. Staleness decides whether the daemon refreshes, never whether the GUI draws: readers return stale cached state with typed freshness rather than as missing, and a view must not blank while a refresh is pending.
 - Keep long-lived models lightweight; retain IDs and summaries and load full objects only for active views.
 - Extend existing read models instead of asynchronously enriching already-loaded rows when the data shares the same lifetime.
 - Offline-selected mailboxes are complete mirrors. Raw MIME and attachments belong in the filesystem vault, not SQLite BLOBs; other mailboxes remain bounded online-first working sets.

@@ -37,6 +37,8 @@ namespace
         bool writable = true;
         std::vector<javelin::jmap::calendar::CalendarEvent> cachedEvents;
         std::vector<javelin::jmap::calendar::Occurrence> cachedOccurrences;
+        javelin::jmap::cache::CalendarWindowFreshness freshness =
+            javelin::jmap::cache::CalendarWindowFreshness::Current;
         int accountReadCount = 0;
         int calendarReadCount = 0;
 
@@ -44,16 +46,20 @@ namespace
         loadCached(std::string accountId, javelin::jmap::calendar::VisibleInterval interval,
                    javelin::jmap::calendar::TimeZoneId displayTimeZone) override
         {
-            co_return std::optional<javelin::jmap::cache::CalendarWindow>{
-                javelin::jmap::cache::CalendarWindow{
-                    .accountId = accountId,
-                    .start = interval.start,
-                    .end = interval.end,
-                    .displayTimeZone = displayTimeZone,
-                    .queryState = "q1",
-                    .eventState = "e1",
-                    .events = cachedEvents,
-                    .occurrences = cachedOccurrences,
+            co_return std::optional<javelin::jmap::cache::CachedCalendarWindow>{
+                javelin::jmap::cache::CachedCalendarWindow{
+                    .window =
+                        {
+                            .accountId = accountId,
+                            .start = interval.start,
+                            .end = interval.end,
+                            .displayTimeZone = displayTimeZone,
+                            .queryState = "q1",
+                            .eventState = "e1",
+                            .events = cachedEvents,
+                            .occurrences = cachedOccurrences,
+                        },
+                    .freshness = freshness,
                 }};
         }
 
@@ -547,6 +553,84 @@ TEST_CASE("calendar cache refresh preserves unchanged rendered event widgets",
     CHECK(retainedButton->accessibleName().contains(QStringLiteral("Updated title")));
     CHECK(widget->findChildren<javelin::gui::calendar::CalendarEventButton*>().contains(
         retainedButton.data()));
+}
+
+TEST_CASE("calendar presents stale cached windows while the range revalidates",
+          "[gui][calendar][presentation]")
+{
+    javelin::gui::settings::GuiSettings settings{javelin::protocol::SettingsSnapshot{}};
+    Reader reader;
+    CommandPort commands;
+    QStackedWidget contentStack;
+    std::vector<javelin::gui::shell::TabState> tabs;
+
+    const auto date = QDate::currentDate();
+    const auto dateText = date.toString(Qt::ISODate).toStdString();
+    javelin::jmap::calendar::CalendarEvent event;
+    event.accountId = "calendar-1";
+    event.id = "event-1";
+    event.uid = "uid-1";
+    event.calendarIds = {{"cal-1", true}};
+    event.title = "Cached title";
+    event.start = {.value = dateText + "T09:00:00"};
+    event.duration = {.value = "PT1H"};
+    reader.cachedEvents = {event};
+    reader.cachedOccurrences = {{
+        .accountId = "calendar-1",
+        .id = "event-1",
+        .eventId = "event-1",
+        .recurrenceId = std::nullopt,
+        .localStart = {.value = dateText + "T09:00:00"},
+        .localEnd = {.value = dateText + "T10:00:00"},
+        .utcStart = std::nullopt,
+        .utcEnd = std::nullopt,
+        .allDay = false,
+    }};
+    // A persisted window from an older CalendarEvent state, as at startup or after an accepted
+    // mutation outran the visible range.
+    reader.freshness = javelin::jmap::cache::CalendarWindowFreshness::Stale;
+
+    javelin::gui::shell::CalendarTabController controller{settings, reader, commands, contentStack,
+                                                          tabs};
+    contentStack.resize(900, 700);
+    controller.invokeWorkspace(javelin::gui::shell::CalendarTabCommand::Today);
+    contentStack.show();
+    QApplication::processEvents();
+
+    REQUIRE(tabs.size() == 1);
+    auto* widget =
+        qobject_cast<javelin::gui::calendar::MonthCalendarWidget*>(contentStack.widget(0));
+    REQUIRE(widget != nullptr);
+    const auto staleButtons = widget->findChildren<javelin::gui::calendar::CalendarEventButton*>();
+    REQUIRE(staleButtons.size() == 1);
+    QPointer<javelin::gui::calendar::CalendarEventButton> retainedButton{staleButtons.front()};
+    CHECK(commands.rangeRequestCount >= 1);
+
+    const auto commit = [&commands, &date, &dateText]
+    {
+        Q_EMIT commands.calendarCacheCommitted({
+            .ownerAccountId = QStringLiteral("owner-1"),
+            .interval = {.start = {.value = dateText + "T00:00:00"},
+                         .end = {.value = date.addDays(1).toString(Qt::ISODate).toStdString() +
+                                          "T00:00:00"}},
+            .displayTimeZone = {.value = "UTC"},
+            .accountCount = 1,
+            .eventCount = 1,
+        });
+        QApplication::processEvents();
+    };
+
+    // An unrelated commit while the window is still stale must not blank the view.
+    commit();
+    REQUIRE_FALSE(retainedButton.isNull());
+    CHECK(widget->findChildren<javelin::gui::calendar::CalendarEventButton*>().size() == 1);
+
+    // The revalidated window replaces the presentation by stable identity.
+    reader.freshness = javelin::jmap::cache::CalendarWindowFreshness::Current;
+    reader.cachedEvents.front().title = "Revalidated title";
+    commit();
+    REQUIRE_FALSE(retainedButton.isNull());
+    CHECK(retainedButton->accessibleName().contains(QStringLiteral("Revalidated title")));
 }
 
 TEST_CASE("workspace calendar go-to-month command selects the picked day",

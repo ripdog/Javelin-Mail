@@ -1626,10 +1626,10 @@ namespace javelin::jmap::calendar
     {
         cache::CalendarRepository repository{m_connection};
         auto loaded =
-            repository.loadWindow(accountId, interval.start, interval.end, displayTimeZone);
+            repository.loadCachedWindow(accountId, interval.start, interval.end, displayTimeZone);
         if (const auto* cacheError = std::get_if<cache::DatabaseError>(&loaded))
             return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
-        return std::get<std::optional<cache::CalendarWindow>>(std::move(loaded));
+        return std::get<std::optional<cache::CachedCalendarWindow>>(std::move(loaded));
     }
 
     CalendarAccountsResult CalendarCacheReader::accounts() const

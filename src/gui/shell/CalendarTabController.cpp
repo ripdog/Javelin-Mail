@@ -618,10 +618,12 @@ namespace javelin::gui::shell
                 co_await m_calendarReader.loadCached(account.accountId, interval, timeZone);
             if (!current())
                 co_return;
-            if (auto* window =
-                    std::get_if<std::optional<javelin::jmap::cache::CalendarWindow>>(&loaded);
-                window != nullptr && window->has_value())
-                view.windows.insert_or_assign(account.accountId, std::move(**window));
+            // A stale window is presented as the best cached view; the daemon revalidates the
+            // visible range and its commit reloads this view.
+            if (auto* cached =
+                    std::get_if<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(&loaded);
+                cached != nullptr && cached->has_value())
+                view.windows.insert_or_assign(account.accountId, std::move((*cached)->window));
         }
 
         m_view = std::move(view);
