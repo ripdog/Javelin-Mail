@@ -654,6 +654,11 @@ namespace javelin::jmap::calendar
                    previous.showWithoutTime != current.showWithoutTime;
         }
 
+        [[nodiscard]] bool hasSingleOccurrence(const CalendarEvent& event)
+        {
+            return !event.recurrenceRule.has_value() && event.recurrenceOverrides.empty();
+        }
+
         [[nodiscard]] bool occurrenceMaterializationInputsChanged(const CalendarEvent& previous,
                                                                   const CalendarEvent& current)
         {
@@ -1312,7 +1317,29 @@ namespace javelin::jmap::calendar
                 }
             }
 
-            bool existingWindowsRemainMaterialized = !records.empty();
+            // Windows whose membership the projection keeps exact, so their CalendarEvent state
+            // may advance with this response. Any other window stays stale until an
+            // authoritative range refresh rematerializes it.
+            std::optional<cache::CalendarEventWindowScope> exactWindows;
+            if (!records.empty())
+                exactWindows = cache::AllCalendarEventWindows{};
+            const auto restrictExactWindowsTo =
+                [&exactWindows](const std::optional<TimeZoneId>& eventTimeZone)
+            {
+                // Floating timing compares directly with every display time zone.
+                if (!exactWindows.has_value() || !eventTimeZone.has_value())
+                    return;
+                if (std::holds_alternative<cache::AllCalendarEventWindows>(*exactWindows))
+                {
+                    exactWindows = cache::CalendarEventWindowsInDisplayZone{
+                        .displayTimeZone = *eventTimeZone,
+                    };
+                    return;
+                }
+                if (std::get<cache::CalendarEventWindowsInDisplayZone>(*exactWindows)
+                        .displayTimeZone != *eventTimeZone)
+                    exactWindows.reset();
+            };
             bool authoritativeRangeMaterializationRequired = false;
             for (const auto& record : records)
             {
@@ -1338,26 +1365,35 @@ namespace javelin::jmap::calendar
                 }
                 if (record.kind != CalendarMutationKind::Update || !record.baseDocument.has_value())
                 {
-                    existingWindowsRemainMaterialized = false;
+                    exactWindows.reset();
                     continue;
                 }
                 auto previous =
                     eventFromMutationDocument(record, *record.baseDocument, record.objectId);
                 if (const auto* operationError = std::get_if<OperationError>(&previous))
                     return *operationError;
+                const auto& previousEvent = std::get<CalendarEvent>(previous);
                 const auto current = repository.findEvent(response.accountId, record.objectId);
                 if (const auto* cacheError = std::get_if<cache::DatabaseError>(&current))
                     return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
                 const auto& currentEvent = std::get<std::optional<CalendarEvent>>(current);
                 if (!currentEvent.has_value())
                 {
-                    existingWindowsRemainMaterialized = false;
+                    exactWindows.reset();
                     continue;
                 }
-                if (occurrenceMaterializationInputsChanged(std::get<CalendarEvent>(previous),
-                                                           *currentEvent))
+                if (occurrenceMaterializationInputsChanged(previousEvent, *currentEvent))
                 {
-                    existingWindowsRemainMaterialized = false;
+                    if (previousEvent.uid == currentEvent->uid &&
+                        hasSingleOccurrence(previousEvent) && hasSingleOccurrence(*currentEvent))
+                    {
+                        // The projection moved the single occurrence by clearing and re-adding
+                        // its membership in every window whose display time zone compares
+                        // directly with the current timing; those windows remain exact.
+                        restrictExactWindowsTo(currentEvent->timeZone);
+                        continue;
+                    }
+                    exactWindows.reset();
                     authoritativeRangeMaterializationRequired =
                         authoritativeRangeMaterializationRequired ||
                         currentEvent->recurrenceRule.has_value() ||
@@ -1474,11 +1510,11 @@ namespace javelin::jmap::calendar
                     transaction.cacheTransaction(), response.accountId, response.newState,
                     acceptedEvents, acceptedOccurrences, removedTemporaryIds))
                 return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
-            if (existingWindowsRemainMaterialized)
+            if (exactWindows.has_value())
             {
                 if (const auto cacheError = repository.advanceEventWindows(
-                        transaction.cacheTransaction(), response.accountId, response.oldState,
-                        response.newState))
+                        transaction.cacheTransaction(), response.accountId, *exactWindows,
+                        response.oldState, response.newState))
                     return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
             }
 

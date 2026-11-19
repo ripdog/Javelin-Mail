@@ -573,8 +573,13 @@ is retained and replayed when background invitation delivery starts, so an early
 cannot lose its consumer trigger. Calendar mutation correctness is likewise not delegated to GUI or
 history callers: `CalendarMutationEngine` determines when a successful recurring create or
 occurrence-affecting recurring update still requires authoritative range expansion and marks the
-commit receipt incomplete. `CalendarApplicationService` retains that repair demand until a
-post-mutation authoritative materialization of the current visible range succeeds. Range-refresh
+commit receipt incomplete. An accepted mutation advances the CalendarEvent state of exactly the
+query windows its projection kept exact: moving a single-occurrence event keeps every window whose
+display time zone compares directly with the event's timing (all windows for floating timing), while
+other windows stay stale until an authoritative range refresh. `CalendarApplicationService` retains
+repair demand until a post-mutation authoritative materialization of the current visible range
+succeeds, and after every event mutation rematerializes the visible range if its window is no longer
+current, so a visible month never presents as empty merely because acceptance outran it. Range-refresh
 flights carry a materialization epoch, so a refresh that began before the accepted mutation cannot
 accidentally satisfy the repair even if it was itself an authoritative refresh; later event mutations
 that invalidate an in-flight repair preserve the outstanding repair demand. Durable query-window

@@ -5101,20 +5101,22 @@ namespace javelin::app
     }
 
     QCoro::Task<void>
-    CalendarApplicationService::repairIncompleteCalendarMaterialization(std::string ownerAccountId,
-                                                                        const bool repairRequired)
+    CalendarApplicationService::restoreVisibleCalendarMaterialization(std::string ownerAccountId,
+                                                                      const bool repairRequired)
     {
-        if (!repairRequired)
-            co_return;
-
         const auto visible = m_visibleCalendarRanges.find(ownerAccountId);
         if (visible == m_visibleCalendarRanges.end())
             co_return;
         const auto range = visible->second;
+        // An accepted mutation can leave the visible query window behind the new CalendarEvent
+        // state without requiring recurrence expansion, for example when an occurrence moves in a
+        // window materialized for another display time zone. An unforced request rematerializes
+        // only a window that is no longer current; outstanding repair demand forces an
+        // authoritative refresh.
         auto repair = co_await requestCalendarRange(ownerAccountId, range.interval,
-                                                    range.displayTimeZone, true);
+                                                    range.displayTimeZone, repairRequired);
         if (const auto* repairError = std::get_if<javelin::jmap::OperationError>(&repair))
-            qWarning().noquote() << "Authoritative calendar materialization repair failed"
+            qWarning().noquote() << "Visible calendar materialization repair failed"
                                  << QString::fromStdString(ownerAccountId) << repairError->message;
     }
 
@@ -5262,7 +5264,7 @@ namespace javelin::app
                     std::get_if<javelin::jmap::cache::DatabaseError>(&committed))
                 co_return javelin::jmap::operationError(*historyError);
         }
-        co_await repairIncompleteCalendarMaterialization(ownerAccountId, repairRequired);
+        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Create calendar event"), std::move(result));
     }
@@ -5776,7 +5778,7 @@ namespace javelin::app
                     std::get_if<javelin::jmap::cache::DatabaseError>(&committed))
                 co_return javelin::jmap::operationError(*historyError);
         }
-        co_await repairIncompleteCalendarMaterialization(ownerAccountId, repairRequired);
+        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Update calendar event"), std::move(result));
     }
@@ -5807,7 +5809,7 @@ namespace javelin::app
             toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(command), projectionCommitted);
         const bool repairRequired = noteCalendarEventMutation(ownerAccountId, result);
-        co_await repairIncompleteCalendarMaterialization(ownerAccountId, repairRequired);
+        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Respond to calendar invitation"), std::move(result));
     }
@@ -5891,7 +5893,7 @@ namespace javelin::app
                     std::get_if<javelin::jmap::cache::DatabaseError>(&committed))
                 co_return javelin::jmap::operationError(*historyError);
         }
-        co_await repairIncompleteCalendarMaterialization(ownerAccountId, repairRequired);
+        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Delete calendar event"), std::move(result));
     }

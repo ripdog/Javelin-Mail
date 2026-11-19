@@ -36,6 +36,22 @@ namespace javelin::jmap::cache
         std::vector<calendar::Occurrence> occurrences;
     };
 
+    // Every materialized CalendarEvent query window of an account.
+    struct AllCalendarEventWindows
+    {
+    };
+
+    // Only the CalendarEvent query windows materialized in one display time zone.
+    struct CalendarEventWindowsInDisplayZone
+    {
+        calendar::TimeZoneId displayTimeZone;
+    };
+
+    // The query windows whose membership an accepted mutation left exact, so their CalendarEvent
+    // state may advance with it.
+    using CalendarEventWindowScope =
+        std::variant<AllCalendarEventWindows, CalendarEventWindowsInDisplayZone>;
+
     enum class CalendarEventStatePersistence
     {
         AdvanceCursor,
@@ -104,7 +120,8 @@ namespace javelin::jmap::cache
         listEventOccurrences(std::string_view accountId, std::string_view eventId) const;
         [[nodiscard]] std::optional<DatabaseError>
         advanceEventWindows(DatabaseTransaction& transaction, std::string_view accountId,
-                            std::string_view oldState, std::string_view newState);
+                            const CalendarEventWindowScope& scope, std::string_view oldState,
+                            std::string_view newState);
         [[nodiscard]] std::optional<DatabaseError> storeStateTokens(std::string_view accountId,
                                                                     std::string_view calendarState,
                                                                     std::string_view eventState);

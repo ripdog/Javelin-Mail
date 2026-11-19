@@ -989,7 +989,8 @@ namespace javelin::jmap::cache
 
     std::optional<DatabaseError> CalendarRepository::advanceEventWindows(
         DatabaseTransaction& transaction, const std::string_view accountId,
-        const std::string_view oldState, const std::string_view newState)
+        const CalendarEventWindowScope& scope, const std::string_view oldState,
+        const std::string_view newState)
     {
         if (const auto error = m_connection.validate())
             return error;
@@ -1001,10 +1002,18 @@ namespace javelin::jmap::cache
                     QStringLiteral("Calendar window advancement requires a matching transaction"),
             };
         }
+        const auto* zone = std::get_if<CalendarEventWindowsInDisplayZone>(&scope);
         QSqlQuery update{m_connection.database()};
-        update.prepare(QStringLiteral(
-            "UPDATE calendar_query_windows SET event_state=:new_state WHERE account_id=:account "
-            "AND event_state=:old_state"));
+        update.prepare(
+            zone == nullptr
+                ? QStringLiteral("UPDATE calendar_query_windows SET event_state=:new_state "
+                                 "WHERE account_id=:account AND event_state=:old_state")
+                : QStringLiteral("UPDATE calendar_query_windows SET event_state=:new_state "
+                                 "WHERE account_id=:account AND event_state=:old_state "
+                                 "AND display_time_zone=:zone"));
+        if (zone != nullptr)
+            update.bindValue(QStringLiteral(":zone"),
+                             QString::fromStdString(zone->displayTimeZone.value));
         update.bindValue(QStringLiteral(":new_state"),
                          QString::fromStdString(std::string{newState}));
         update.bindValue(QStringLiteral(":account"),

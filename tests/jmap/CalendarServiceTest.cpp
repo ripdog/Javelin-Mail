@@ -2047,6 +2047,158 @@ TEST_CASE("calendar timing updates replace stale derived UTC before advancing st
           std::optional<std::string>{"event-state-3"});
 }
 
+TEST_CASE("moving a single event keeps exact windows readable after acceptance",
+          "[jmap][calendar][service][mutation][timing]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open(
+        {.connectionName = QStringLiteral("calendar-move-window-advance"),
+         .databasePath = directory.filePath(QStringLiteral("cache.sqlite3"))});
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    javelin::jmap::cache::SessionRepository sessions{connection};
+    REQUIRE_FALSE(sessions.replace("a1", session()).has_value());
+
+    javelin::jmap::cache::CalendarRepository calendars{connection};
+    REQUIRE_FALSE(calendars
+                      .replaceCalendars(
+                          "a1", "calendar-state",
+                          {javelin::jmap::calendar::Calendar{.accountId = "a1",
+                                                             .id = "work",
+                                                             .name = "Work",
+                                                             .description = std::nullopt,
+                                                             .color = std::nullopt,
+                                                             .sortOrder = 0,
+                                                             .isSubscribed = true,
+                                                             .isVisible = true,
+                                                             .isDefault = true,
+                                                             .timeZone = std::nullopt,
+                                                             .defaultAlertsWithTime = {},
+                                                             .defaultAlertsWithoutTime = {},
+                                                             .myRights = {.mayReadFreeBusy = true,
+                                                                          .mayReadItems = true,
+                                                                          .mayWriteAll = true,
+                                                                          .mayWriteOwn = true,
+                                                                          .mayUpdatePrivate = true,
+                                                                          .mayRSVP = true,
+                                                                          .mayShare = false,
+                                                                          .mayDelete = false}}})
+                      .has_value());
+
+    auto cachedEvent = event();
+    cachedEvent.start = {.value = "2026-11-23T09:00:00"};
+    const javelin::jmap::calendar::Occurrence cachedOccurrence{
+        .accountId = "a1",
+        .id = "event-1",
+        .eventId = "event-1",
+        .recurrenceId = std::nullopt,
+        .localStart = cachedEvent.start,
+        .localEnd = {.value = "2026-11-23T10:00:00"},
+        .utcStart = std::nullopt,
+        .utcEnd = std::nullopt,
+        .allDay = false};
+    const javelin::jmap::calendar::TimeZoneId zone{.value = "Pacific/Auckland"};
+    const javelin::jmap::calendar::TimeZoneId otherZone{.value = "Etc/UTC"};
+    const javelin::jmap::calendar::VisibleInterval november{
+        .start = {.value = "2026-10-26T00:00:00"},
+        .end = {.value = "2026-12-07T00:00:00"},
+    };
+    const javelin::jmap::calendar::VisibleInterval december{
+        .start = {.value = "2026-11-30T00:00:00"},
+        .end = {.value = "2027-01-11T00:00:00"},
+    };
+    const auto storeWindow =
+        [&calendars](const javelin::jmap::calendar::VisibleInterval& interval,
+                     const javelin::jmap::calendar::TimeZoneId& displayZone,
+                     std::vector<javelin::jmap::calendar::CalendarEvent> events,
+                     std::vector<javelin::jmap::calendar::Occurrence> occurrences)
+    {
+        REQUIRE_FALSE(calendars
+                          .reconcileWindow({
+                              .accountId = "a1",
+                              .start = interval.start,
+                              .end = interval.end,
+                              .displayTimeZone = displayZone,
+                              .queryState = "query-state",
+                              .eventState = "event-state",
+                              .events = std::move(events),
+                              .occurrences = std::move(occurrences),
+                          })
+                          .has_value());
+    };
+    storeWindow(december, zone, {}, {});
+    storeWindow(november, otherZone, {cachedEvent}, {cachedOccurrence});
+    storeWindow(november, zone, {cachedEvent}, {cachedOccurrence});
+
+    auto moved = cachedEvent;
+    moved.start = {.value = "2026-12-23T09:00:00"};
+    FakeMethodTransport transport;
+    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
+        .methodResponses =
+            {{.name = "CalendarEvent/set",
+              .arguments =
+                  R"({"accountId":"a1","oldState":"event-state","newState":"event-state-2","created":{},"updated":{"event-1":null},"destroyed":[],"notCreated":{},"notUpdated":{},"notDestroyed":{}})",
+              .callId = "calendar-event-set"},
+             {.name = "CalendarEvent/get",
+              .arguments =
+                  R"({"accountId":"a1","state":"event-state-2","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Updated","start":"2026-12-23T09:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true,"utcStart":"2026-12-22T20:00:00Z","utcEnd":"2026-12-22T21:00:00Z"}],"notFound":[]})",
+              .callId = "calendar-event-derived-timing-get"}},
+        .createdIds = std::nullopt,
+        .sessionState = "session-move",
+    });
+
+    javelin::jmap::calendar::CalendarCacheReader reader{connection};
+    javelin::jmap::calendar::CalendarProtocolClient protocol{connection, transport};
+    javelin::jmap::calendar::CalendarSyncEngine sync{connection, protocol};
+    javelin::jmap::calendar::CalendarMutationEngine mutation{connection, protocol, sync, reader};
+    const auto result =
+        QCoro::waitFor(mutation.update({.sessionUrl = "https://example.test/.well-known/jmap",
+                                        .loginEmail = "alice@example.test",
+                                        .apiKey = "secret"},
+                                       "a1",
+                                       {.accountId = "a1",
+                                        .event = moved,
+                                        .operationGroupId = std::nullopt,
+                                        .ifInState = std::nullopt,
+                                        .materialization = std::nullopt}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(result));
+    CHECK_FALSE(std::get<javelin::jmap::calendar::CommittedMutation>(result)
+                    .receipt.incompleteMaterialization);
+    REQUIRE(transport.requests.size() == 1);
+    const auto state = calendars.stateToken("a1", "CalendarEvent");
+    REQUIRE(std::holds_alternative<std::optional<std::string>>(state));
+    CHECK(std::get<std::optional<std::string>>(state) ==
+          std::optional<std::string>{"event-state-2"});
+
+    // The visible month the event left must stay readable rather than presenting as empty.
+    const auto visible = calendars.loadWindow("a1", november.start, november.end, zone);
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(visible));
+    const auto& visibleWindow =
+        std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(visible);
+    REQUIRE(visibleWindow.has_value());
+    CHECK(visibleWindow->eventState == "event-state-2");
+    CHECK(visibleWindow->occurrences.empty());
+
+    const auto target = calendars.loadWindow("a1", december.start, december.end, zone);
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(target));
+    const auto& targetWindow =
+        std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(target);
+    REQUIRE(targetWindow.has_value());
+    REQUIRE(targetWindow->occurrences.size() == 1);
+    CHECK(targetWindow->occurrences.front().localStart.value == "2026-12-23T09:00:00");
+    REQUIRE(targetWindow->occurrences.front().utcStart.has_value());
+    CHECK(targetWindow->occurrences.front().utcStart->value == "2026-12-22T20:00:00Z");
+
+    // A window in another display time zone did not have its membership recomputed, so it must
+    // remain stale until an authoritative refresh rather than advancing with old membership.
+    const auto other = calendars.loadWindow("a1", november.start, november.end, otherZone);
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(other));
+    CHECK_FALSE(std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(other).has_value());
+}
+
 TEST_CASE("calendar event changes rematerialize the visible range in its display timezone",
           "[jmap][calendar][service][requests][timezone]")
 {
