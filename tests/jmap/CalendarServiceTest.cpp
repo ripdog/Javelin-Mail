@@ -2148,6 +2148,29 @@ TEST_CASE("moving a single event keeps exact windows readable after acceptance",
         .createdIds = std::nullopt,
         .sessionState = "session-move",
     });
+    bool checkedInFlightProjection = false;
+    transport.beforeReturn = [&calendars, &november, &december, &zone, &checkedInFlightProjection]
+    {
+        // Before the server answers, the projection has already moved the event out of the
+        // visible month and into the target month, and both windows remain readable.
+        const auto visible = calendars.loadWindow("a1", november.start, november.end, zone);
+        REQUIRE(
+            std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(visible));
+        const auto& visibleWindow =
+            std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(visible);
+        REQUIRE(visibleWindow.has_value());
+        CHECK(visibleWindow->occurrences.empty());
+
+        const auto target = calendars.loadWindow("a1", december.start, december.end, zone);
+        REQUIRE(
+            std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(target));
+        const auto& targetWindow =
+            std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(target);
+        REQUIRE(targetWindow.has_value());
+        REQUIRE(targetWindow->occurrences.size() == 1);
+        CHECK(targetWindow->occurrences.front().localStart.value == "2026-12-23T09:00:00");
+        checkedInFlightProjection = true;
+    };
 
     javelin::jmap::calendar::CalendarCacheReader reader{connection};
     javelin::jmap::calendar::CalendarProtocolClient protocol{connection, transport};
@@ -2167,6 +2190,7 @@ TEST_CASE("moving a single event keeps exact windows readable after acceptance",
     REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(result));
     CHECK_FALSE(std::get<javelin::jmap::calendar::CommittedMutation>(result)
                     .receipt.incompleteMaterialization);
+    CHECK(checkedInFlightProjection);
     REQUIRE(transport.requests.size() == 1);
     const auto state = calendars.stateToken("a1", "CalendarEvent");
     REQUIRE(std::holds_alternative<std::optional<std::string>>(state));
