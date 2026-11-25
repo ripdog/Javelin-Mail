@@ -1530,9 +1530,10 @@ namespace javelin::jmap::submission
         if (!response.notCreated.empty() || response.created.empty())
         {
             if (const auto rejectionError = draftJournal.rejectCreation(
-                    draftMutation, response.notCreated.empty() ? std::optional<std::string_view>{}
-                                                               : std::optional<std::string_view>{
-                                                                     response.notCreated.front()}))
+                    draftMutation, response.notCreated.empty()
+                                       ? std::optional<std::string_view>{}
+                                       : std::optional<std::string_view>{
+                                             response.notCreated.begin()->second.type}))
                 co_return javelin::jmap::operationError(*rejectionError);
             co_return javelin::jmap::OperationError{
                 .code = javelin::jmap::OperationErrorCode::Conflict,
@@ -1609,17 +1610,20 @@ namespace javelin::jmap::submission
                     {
                         const auto& destroyResponse =
                             std::get<javelin::jmap::api::EmailSetResponse>(parsedDestroy);
+                        const auto destroyRejection =
+                            destroyResponse.notDestroyed.find(*draftMutation.replacedEmailId);
+                        // A replaced draft the server no longer has is already destroyed.
                         if (std::ranges::find(destroyResponse.destroyed,
                                               *draftMutation.replacedEmailId) !=
-                            destroyResponse.destroyed.end())
+                                destroyResponse.destroyed.end() ||
+                            (destroyRejection != destroyResponse.notDestroyed.end() &&
+                             destroyRejection->second.type == "notFound"))
                         {
                             if (const auto acceptedError = draftJournal.acceptDestruction(
                                     draftMutation, destroyResponse.newState))
                                 co_return javelin::jmap::operationError(*acceptedError);
                         }
-                        else if (std::ranges::find(destroyResponse.notDestroyed,
-                                                   *draftMutation.replacedEmailId) !=
-                                 destroyResponse.notDestroyed.end())
+                        else if (destroyRejection != destroyResponse.notDestroyed.end())
                         {
                             if (const auto rejectionError =
                                     draftJournal.rejectDestruction(draftMutation, response.newState,
@@ -2222,8 +2226,7 @@ namespace javelin::jmap::submission
             std::ranges::find(implicitEmailResponse.updated, draftSummary.draftEmailId) !=
             implicitEmailResponse.updated.end();
         const bool emailRejected =
-            std::ranges::find(implicitEmailResponse.notUpdated, draftSummary.draftEmailId) !=
-            implicitEmailResponse.notUpdated.end();
+            implicitEmailResponse.notUpdated.contains(draftSummary.draftEmailId);
         auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
             m_connection, QStringLiteral("Accept Email submission operation"));
         if (const auto* cacheError =

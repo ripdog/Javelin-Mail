@@ -2598,9 +2598,38 @@ namespace javelin::jmap
                                                         parsed.updated.end()};
         std::unordered_set<std::string> destroyedEmailIds{parsed.destroyed.begin(),
                                                           parsed.destroyed.end()};
-        std::unordered_set<std::string> failedEmailIds{parsed.notUpdated.begin(),
-                                                       parsed.notUpdated.end()};
-        failedEmailIds.insert(parsed.notDestroyed.begin(), parsed.notDestroyed.end());
+        // A `notFound` SetError is evidence that the Email no longer exists: a destroy reached
+        // its goal, and an update was rejected for an Email that must leave the cache.
+        std::unordered_set<std::string> failedEmailIds;
+        std::unordered_set<std::string> vanishedEmailIds;
+        std::unordered_map<std::string, std::string> failureMessages;
+        const auto failureMessage = [](const javelin::jmap::api::SetError& error)
+        {
+            return error.description.has_value() && !error.description->empty()
+                       ? "Email/set rejected the object (" + error.type + "): " + *error.description
+                       : "Email/set rejected the object (" + error.type + ").";
+        };
+        for (const auto& [emailId, error] : parsed.notUpdated)
+        {
+            qWarning().noquote() << "Email/set rejected an update"
+                                 << QString::fromStdString(accountId) << "email"
+                                 << QString::fromStdString(emailId) << "type"
+                                 << QString::fromStdString(error.type);
+            failedEmailIds.insert(emailId);
+            failureMessages.insert_or_assign(emailId, failureMessage(error));
+            if (error.type == "notFound")
+                vanishedEmailIds.insert(emailId);
+        }
+        for (const auto& [emailId, error] : parsed.notDestroyed)
+        {
+            if (error.type == "notFound")
+            {
+                destroyedEmailIds.insert(emailId);
+                continue;
+            }
+            failedEmailIds.insert(emailId);
+            failureMessages.insert_or_assign(emailId, failureMessage(error));
+        }
 
         javelin::jmap::sync::MailCommitEffects settlementEffects;
         bool vaultProjectionWorkQueued = false;
@@ -2609,6 +2638,7 @@ namespace javelin::jmap
             const bool accepted =
                 updatedEmailIds.contains(emailId) || destroyedEmailIds.contains(emailId);
             const bool rejected = failedEmailIds.contains(emailId);
+            const bool vanished = vanishedEmailIds.contains(emailId);
             if (!accepted && !rejected)
                 continue;
 
@@ -2622,15 +2652,15 @@ namespace javelin::jmap
                                     });
             if (rejected && membershipChanged)
                 vaultProjectionWorkQueued = true;
-            if (!accepted)
+            if (!accepted && !vanished)
                 continue;
 
             settlementEffects.emailObjectsChanged = true;
-            if (!membershipChanged)
+            if (!membershipChanged && !vanished)
                 continue;
 
             settlementEffects.mailboxMembershipChanged = true;
-            if (destroyedEmailIds.contains(emailId))
+            if (destroyedEmailIds.contains(emailId) || vanished)
                 settlementEffects.sourceIdentityChanged = true;
             for (const auto& action : actions)
             {
@@ -2648,8 +2678,8 @@ namespace javelin::jmap
         if (!parsed.notDestroyed.empty())
         {
             qWarning().noquote() << "Email/set permanent deletion rejected for ids"
-                                 << QString::fromStdString(parsed.notDestroyed.front()) << "count"
-                                 << static_cast<qulonglong>(parsed.notDestroyed.size());
+                                 << QString::fromStdString(parsed.notDestroyed.begin()->first)
+                                 << "count" << static_cast<qulonglong>(parsed.notDestroyed.size());
         }
 
         auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
@@ -2682,15 +2712,28 @@ namespace javelin::jmap
                 co_return javelin::jmap::operationError(*error);
             }
 
-            javelin::jmap::cache::SyncStateRepository states{*m_impl->databaseConnection};
-            const auto stateAdvanced = states.advanceIfCurrent(
-                transaction.cacheTransaction(),
-                {.accountId = accountId, .objectType = "Email", .queryKey = {}}, parsed.oldState,
-                parsed.newState);
-            if (const auto* error =
-                    std::get_if<javelin::jmap::cache::DatabaseError>(&stateAdvanced))
+            // Server-set changes reported in `updated` are not in the cache, so the cursor stays
+            // before them and the next Email/changes refetches those Emails.
+            if (parsed.updatedWithServerChanges.empty())
             {
-                co_return javelin::jmap::operationError(*error);
+                javelin::jmap::cache::SyncStateRepository states{*m_impl->databaseConnection};
+                const auto stateAdvanced = states.advanceIfCurrent(
+                    transaction.cacheTransaction(),
+                    {.accountId = accountId, .objectType = "Email", .queryKey = {}},
+                    parsed.oldState, parsed.newState);
+                if (const auto* error =
+                        std::get_if<javelin::jmap::cache::DatabaseError>(&stateAdvanced))
+                {
+                    co_return javelin::jmap::operationError(*error);
+                }
+            }
+            else
+            {
+                qInfo().noquote()
+                    << "Email/set reported server-set changes; keeping the Email state for refresh"
+                    << QString::fromStdString(accountId) << "email"
+                    << QString::fromStdString(parsed.updatedWithServerChanges.front()) << "count"
+                    << static_cast<qulonglong>(parsed.updatedWithServerChanges.size());
             }
         }
 
@@ -2783,6 +2826,18 @@ namespace javelin::jmap
                 if (const auto* error = std::get_if<OperationError>(&recordsResult))
                     co_return *error;
                 const auto& records = std::get<EmailMutationRecords>(recordsResult);
+                if (vanishedEmailIds.contains(emailId))
+                {
+                    const std::array vanished{emailId};
+                    if (const auto error = emailRepository.removeMany(
+                            transaction.cacheTransaction(), accountId, vanished))
+                    {
+                        co_return javelin::jmap::operationError(*error);
+                    }
+                    if (const auto error = compactSettledEmailMutations(transaction, records))
+                        co_return *error;
+                    continue;
+                }
                 auto reprojected = reprojectActiveEmailMutations(std::move(restored), records);
                 if (!uncachedEmailIds.contains(emailId))
                 {
@@ -2832,7 +2887,7 @@ namespace javelin::jmap
                 .mutationIds = std::move(mutationIds),
                 .accepted = accepted,
                 .error = failedEmailIds.contains(emailId)
-                             ? std::optional<std::string>{"Email/set rejected the object."}
+                             ? std::optional<std::string>{failureMessages.at(emailId)}
                              : std::nullopt,
             });
         }

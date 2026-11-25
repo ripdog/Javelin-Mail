@@ -387,10 +387,13 @@ namespace javelin::jmap::api
         std::string newState;
         std::unordered_map<std::string, EmailSetCreated> created;
         std::vector<std::string> updated;
+        // Updated ids whose `updated` value reported properties the server changed beyond the
+        // requested patch (RFC 8620 §5.3).
+        std::vector<std::string> updatedWithServerChanges;
         std::vector<std::string> destroyed;
-        std::vector<std::string> notCreated;
-        std::vector<std::string> notUpdated;
-        std::vector<std::string> notDestroyed;
+        std::unordered_map<std::string, SetError> notCreated;
+        std::unordered_map<std::string, SetError> notUpdated;
+        std::unordered_map<std::string, SetError> notDestroyed;
     };
 
     struct EmailCopyCreate

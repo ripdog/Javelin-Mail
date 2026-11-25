@@ -336,9 +336,9 @@ namespace
         std::optional<std::unordered_map<std::string, RawEmailSetCreated>> created;
         std::optional<std::unordered_map<std::string, glz::generic>> updated;
         std::optional<std::vector<std::string>> destroyed;
-        std::optional<std::unordered_map<std::string, glz::generic>> notCreated;
-        std::optional<std::unordered_map<std::string, glz::generic>> notUpdated;
-        std::optional<std::unordered_map<std::string, glz::generic>> notDestroyed;
+        std::optional<std::unordered_map<std::string, RawMailboxSetError>> notCreated;
+        std::optional<std::unordered_map<std::string, RawMailboxSetError>> notUpdated;
+        std::optional<std::unordered_map<std::string, RawMailboxSetError>> notDestroyed;
     };
 
     struct RawEmailCopyCreate
@@ -1933,47 +1933,41 @@ namespace javelin::jmap::api
         }
 
         std::vector<std::string> updated;
+        std::vector<std::string> updatedWithServerChanges;
         const auto& rawUpdated =
             parsed.value->updated.value_or(std::unordered_map<std::string, glz::generic>{});
         updated.reserve(rawUpdated.size());
-        for (const auto& [emailId, ignored] : rawUpdated)
+        for (const auto& [emailId, serverChanges] : rawUpdated)
         {
-            static_cast<void>(ignored);
             updated.push_back(emailId);
+            if (serverChanges.is_object() && !serverChanges.get_object().empty())
+                updatedWithServerChanges.push_back(emailId);
         }
 
         std::vector<std::string> destroyed =
             parsed.value->destroyed.value_or(std::vector<std::string>{});
 
-        std::vector<std::string> notCreated;
-        const auto& rawNotCreated =
-            parsed.value->notCreated.value_or(std::unordered_map<std::string, glz::generic>{});
-        notCreated.reserve(rawNotCreated.size());
-        for (const auto& [creationId, ignored] : rawNotCreated)
+        const auto setErrors = [](auto&& raw)
         {
-            static_cast<void>(ignored);
-            notCreated.push_back(creationId);
-        }
-
-        std::vector<std::string> notUpdated;
-        const auto& rawNotUpdated =
-            parsed.value->notUpdated.value_or(std::unordered_map<std::string, glz::generic>{});
-        notUpdated.reserve(rawNotUpdated.size());
-        for (const auto& [emailId, ignored] : rawNotUpdated)
-        {
-            static_cast<void>(ignored);
-            notUpdated.push_back(emailId);
-        }
-
-        std::vector<std::string> notDestroyed;
-        const auto& rawNotDestroyed =
-            parsed.value->notDestroyed.value_or(std::unordered_map<std::string, glz::generic>{});
-        notDestroyed.reserve(rawNotDestroyed.size());
-        for (const auto& [emailId, ignored] : rawNotDestroyed)
-        {
-            static_cast<void>(ignored);
-            notDestroyed.push_back(emailId);
-        }
+            std::unordered_map<std::string, SetError> errors;
+            for (auto& [id, error] : raw)
+            {
+                errors.emplace(std::move(id), SetError{.type = std::move(error.type),
+                                                       .description = std::move(error.description),
+                                                       .properties = std::move(error.properties),
+                                                       .existingId = std::nullopt});
+            }
+            return errors;
+        };
+        auto notCreated =
+            setErrors(std::move(parsed.value->notCreated)
+                          .value_or(std::unordered_map<std::string, RawMailboxSetError>{}));
+        auto notUpdated =
+            setErrors(std::move(parsed.value->notUpdated)
+                          .value_or(std::unordered_map<std::string, RawMailboxSetError>{}));
+        auto notDestroyed =
+            setErrors(std::move(parsed.value->notDestroyed)
+                          .value_or(std::unordered_map<std::string, RawMailboxSetError>{}));
 
         return {
             .value =
@@ -1983,6 +1977,7 @@ namespace javelin::jmap::api
                     .newState = std::move(parsed.value->newState),
                     .created = std::move(created),
                     .updated = std::move(updated),
+                    .updatedWithServerChanges = std::move(updatedWithServerChanges),
                     .destroyed = std::move(destroyed),
                     .notCreated = std::move(notCreated),
                     .notUpdated = std::move(notUpdated),

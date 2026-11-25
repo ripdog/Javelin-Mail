@@ -748,7 +748,7 @@ TEST_CASE("PatchObject projection rejects paths forbidden by RFC 8620", "[jmap][
 TEST_CASE("email set responses parse updated and failed ids", "[jmap][method][mail]")
 {
     const auto result = javelin::jmap::api::parseEmailSetResponse(
-        R"({"accountId":"u1","oldState":"old-1","newState":"new-1","updated":{"eml-1":null},"notUpdated":{"eml-2":{"type":"forbidden"}}})");
+        R"({"accountId":"u1","oldState":"old-1","newState":"new-1","updated":{"eml-1":null},"notUpdated":{"eml-2":{"type":"forbidden","description":"read-only"}}})");
 
     REQUIRE(result.ok());
     REQUIRE(result.value.has_value());
@@ -756,7 +756,10 @@ TEST_CASE("email set responses parse updated and failed ids", "[jmap][method][ma
     CHECK(result.value->oldState == "old-1");
     CHECK(result.value->newState == "new-1");
     CHECK(result.value->updated == std::vector<std::string>{"eml-1"});
-    CHECK(result.value->notUpdated == std::vector<std::string>{"eml-2"});
+    REQUIRE(result.value->notUpdated.contains("eml-2"));
+    CHECK(result.value->notUpdated.at("eml-2").type == "forbidden");
+    CHECK(result.value->notUpdated.at("eml-2").description == "read-only");
+    CHECK(result.value->updatedWithServerChanges.empty());
 }
 
 TEST_CASE("email set responses accept nullable oldState and null updated maps",
