@@ -181,3 +181,17 @@ TEST_CASE("mailbox watch updates only materialize newly watched mailboxes", "[ap
     CHECK_FALSE(javelin::app::shouldRefreshMailboxWindow(false, std::vector<std::string>{},
                                                          explicitlyRequested, "archive"));
 }
+
+TEST_CASE("superseded mailbox refresh retries back off and stop", "[app][sync][supersession]")
+{
+    using std::chrono::milliseconds;
+    CHECK_FALSE(javelin::app::supersededMailboxRefreshDelay(0, milliseconds{750}).has_value());
+    CHECK(javelin::app::supersededMailboxRefreshDelay(1, milliseconds{750}) == milliseconds{750});
+    CHECK(javelin::app::supersededMailboxRefreshDelay(2, milliseconds{750}) == milliseconds{1500});
+    CHECK(javelin::app::supersededMailboxRefreshDelay(
+              javelin::app::maxSupersededMailboxRefreshRetries, milliseconds{750}) ==
+          milliseconds{750 << (javelin::app::maxSupersededMailboxRefreshRetries - 1)});
+    CHECK_FALSE(javelin::app::supersededMailboxRefreshDelay(
+                    javelin::app::maxSupersededMailboxRefreshRetries + 1, milliseconds{750})
+                    .has_value());
+}

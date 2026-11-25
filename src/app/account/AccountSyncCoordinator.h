@@ -202,6 +202,8 @@ namespace javelin::app
         void handleResumeWatchdogTimeout();
         void scheduleDebouncedRefresh(bool forceEmailRefresh = false,
                                       std::vector<std::string> mailboxIds = {});
+        [[nodiscard]] bool scheduleDelayedMailboxRefresh(std::vector<std::string> mailboxIds,
+                                                         std::chrono::milliseconds delay);
         void armRefreshTimer();
         void scheduleEndpointRetry(MailRefreshDemand demand, std::chrono::milliseconds retryAfter);
         void scheduleGroupwareStateProcessing();
@@ -259,6 +261,10 @@ namespace javelin::app
         std::size_t m_generation = 0;
         Status m_status = Status::Disconnected;
         bool m_shouldCatchUpRefreshOnReconnect = false;
+        // Consecutive superseded mailbox refreshes, and whether new-mail notifications wait for
+        // the replacement refresh to show the mail.
+        std::size_t m_supersededMailboxRefreshRetries = 0;
+        bool m_notificationDeliveryHeld = false;
         // Set while a refresh loop for that run generation is draining queued demand.
         std::optional<std::size_t> m_refreshInFlightGeneration;
         AuthenticationRecovery m_authenticationRecovery;

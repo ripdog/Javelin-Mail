@@ -620,7 +620,7 @@ namespace javelin::app
         // messages. A committed delta marks the affected canonical windows stale, so delivery is
         // released only after the notification mailboxes' windows have been refreshed below, or
         // when this pass ends early for any reason. The events themselves are already durable.
-        bool notificationDeliveryPending = false;
+        bool notificationDeliveryPending = std::exchange(m_notificationDeliveryHeld, false);
         const auto releaseNotificationDelivery =
             [this, &self, &committedAccountId, &notificationDeliveryPending]()
         {
@@ -806,8 +806,6 @@ namespace javelin::app
                 runContext->configuration.accountId, mailboxIds);
             if (!self)
                 co_return;
-            // The reconciled mailbox views now show the delta, so held notifications may go out.
-            releaseNotificationDelivery();
 
             std::vector<std::string> supersededMailboxIds;
             std::vector<javelin::jmap::OperationError> failures;
@@ -834,16 +832,34 @@ namespace javelin::app
                         failures.push_back(*error);
                 }
             }
-            if (!supersededMailboxIds.empty())
+            if (supersededMailboxIds.empty())
+            {
+                // The reconciled mailbox views now show the delta, so held notifications may go
+                // out.
+                m_supersededMailboxRefreshRetries = 0;
+                releaseNotificationDelivery();
+            }
+            else if (const auto delay = supersededMailboxRefreshDelay(
+                         ++m_supersededMailboxRefreshRetries, refreshDebounceInterval))
             {
                 // Local commits kept landing while the response was in flight. That is cache
                 // contention, not a failed refresh: replace the discarded response once the burst
-                // settles instead of reporting an error.
-                qInfo().noquote() << "Mailbox refresh superseded by local cache commits; "
-                                     "rescheduling"
-                                  << static_cast<qulonglong>(supersededMailboxIds.size())
-                                  << "mailboxes";
-                scheduleDebouncedRefresh(false, std::move(supersededMailboxIds));
+                // settles instead of reporting an error. New-mail notifications wait for the
+                // replacement, since the views do not show the mail yet.
+                qInfo().noquote() << "Mailbox refresh superseded by local cache commits; retry"
+                                  << static_cast<qulonglong>(m_supersededMailboxRefreshRetries)
+                                  << "for" << static_cast<qulonglong>(supersededMailboxIds.size())
+                                  << "mailboxes in" << delay->count() << "ms";
+                if (scheduleDelayedMailboxRefresh(std::move(supersededMailboxIds), *delay))
+                    m_notificationDeliveryHeld = std::exchange(notificationDeliveryPending, false);
+            }
+            else
+            {
+                qWarning().noquote()
+                    << "Mailbox refresh kept being superseded by local cache commits after"
+                    << static_cast<qulonglong>(maxSupersededMailboxRefreshRetries)
+                    << "retries; waiting for the next state change";
+                m_supersededMailboxRefreshRetries = 0;
             }
             if (!failures.empty())
             {
@@ -961,6 +977,26 @@ namespace javelin::app
         if (!m_pendingRefreshDeadlineMs.has_value())
             m_pendingRefreshDeadlineMs = m_refreshClock.elapsed() + refreshDebounceInterval.count();
         armRefreshTimer();
+    }
+
+    bool
+    AccountSyncCoordinator::scheduleDelayedMailboxRefresh(std::vector<std::string> mailboxIds,
+                                                          const std::chrono::milliseconds delay)
+    {
+        if (!m_networkReachable || !hasValidSettings() || m_runContext == nullptr ||
+            mailboxIds.empty())
+            return false;
+
+        m_debouncedRefreshDemand.merge(MailRefreshDemand{.mailboxState = false,
+                                                         .emailState = false,
+                                                         .allMailboxes = false,
+                                                         .mailboxIds = std::move(mailboxIds)});
+        const auto deadline = m_refreshClock.elapsed() + delay.count();
+        m_pendingRefreshDeadlineMs = m_pendingRefreshDeadlineMs.has_value()
+                                         ? std::min(*m_pendingRefreshDeadlineMs, deadline)
+                                         : deadline;
+        armRefreshTimer();
+        return true;
     }
 
     void AccountSyncCoordinator::armRefreshTimer()

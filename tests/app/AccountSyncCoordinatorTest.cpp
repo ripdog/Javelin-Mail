@@ -618,6 +618,38 @@ TEST_CASE("new-mail notification delivery waits for the notification mailbox win
     CHECK(*refreshesAtDelivery > refreshesBefore);
 }
 
+TEST_CASE("new-mail notification delivery waits for a superseded mailbox refresh's replacement",
+          "[app][account][sync][notification][supersession]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    CoordinatorFixture fixture;
+    REQUIRE(waitUntil(
+        [&fixture]
+        {
+            return fixture.transport.successfulEmailDeltas >= 1 &&
+                   fixture.transport.presentationRequests >= 1;
+        }));
+
+    const auto callsBefore = fixture.queryRefreshPort.refreshCalls;
+    std::optional<std::size_t> callsAtDelivery;
+    QObject connectionContext;
+    QObject::connect(&fixture.coordinator,
+                     &javelin::app::AccountSyncCoordinator::notificationEventsCommitted,
+                     &connectionContext,
+                     [&fixture, &callsAtDelivery](const QString&)
+                     {
+                         if (!callsAtDelivery.has_value())
+                             callsAtDelivery = fixture.queryRefreshPort.refreshCalls;
+                     });
+
+    fixture.queryRefreshPort.supersededRefreshes = 1;
+    REQUIRE(fixture.coordinator.requestSynchronization());
+    REQUIRE(waitUntil([&callsAtDelivery] { return callsAtDelivery.has_value(); }));
+    CHECK(fixture.queryRefreshPort.supersededRefreshes == 0);
+    CHECK(*callsAtDelivery >= callsBefore + 2);
+}
+
 TEST_CASE("a synchronization reconciles every watched mailbox in one batched refresh",
           "[app][account][sync][batch]")
 {
