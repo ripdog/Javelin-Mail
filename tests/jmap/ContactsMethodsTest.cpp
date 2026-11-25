@@ -266,6 +266,8 @@ TEST_CASE("contact group documents and membership patches preserve RFC paths",
     const auto& json = std::get<std::string>(document);
     CHECK(json.find(R"("kind":"group")") != std::string::npos);
     CHECK(json.find(R"("members":{})") != std::string::npos);
+    CHECK(json.find(R"("@type":"Card")") != std::string::npos);
+    CHECK(json.find(R"("version":"1.0")") != std::string::npos);
 
     const auto add = javelin::jmap::contacts::contactGroupMembershipPatch("member/with~path", true);
     REQUIRE(std::holds_alternative<std::string>(add));

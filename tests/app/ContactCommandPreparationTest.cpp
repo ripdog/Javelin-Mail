@@ -291,6 +291,22 @@ TEST_CASE("contact import commands reject duplicate cached UIDs", "[app][contact
         QStringLiteral("already present")));
 }
 
+TEST_CASE("imported contacts are created as complete JSContact cards", "[app][contacts]")
+{
+    auto result = javelin::app::prepareImportContacts({
+        .accountId = "contacts-account",
+        .addressBookId = "book-1",
+        .contacts = {editableContact("imported-uid")},
+        .knownUids = {},
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(result));
+    const auto& request = std::get<javelin::jmap::api::ContactCardSetRequest>(result);
+    REQUIRE(request.create.size() == 1);
+    const auto& document = request.create.begin()->second.json;
+    CHECK(document.find(R"("@type":"Card")") != std::string::npos);
+    CHECK(document.find(R"("version":"1.0")") != std::string::npos);
+}
+
 TEST_CASE("contact merge commands update the primary and destroy duplicates", "[app][contacts]")
 {
     auto result = javelin::app::prepareMergeContacts({

@@ -238,9 +238,14 @@ namespace javelin::app
                 std::move(contact), command.addressBookId, generatedUid());
             if (const auto* message = std::get_if<std::string_view>(&document))
                 return invalidContactCommand(*message);
+            // A JSContact Card requires @type and version (RFC 9553 §2.1).
+            const auto prepared = javelin::jmap::contacts::prepareContactDocument(
+                std::get<std::string>(document), true);
+            if (const auto* message = std::get_if<std::string_view>(&prepared))
+                return invalidContactCommand(*message);
             request.create.emplace(
                 "import-" + std::to_string(index + 1),
-                javelin::jmap::api::ContactDocument{.json = std::get<std::string>(document)});
+                javelin::jmap::api::ContactDocument{.json = std::get<std::string>(prepared)});
         }
         return request;
     }

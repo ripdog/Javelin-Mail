@@ -784,6 +784,9 @@ namespace javelin::jmap::contacts
         if (name.empty() || uid.empty() || addressBookId.empty())
             return std::string_view{"A contact group requires a name, uid, and address book."};
         glz::generic document;
+        // A JSContact Card requires @type and version (RFC 9553 §2.1).
+        document["@type"] = std::string{"Card"};
+        document["version"] = std::string{"1.0"};
         document["uid"] = std::move(uid);
         document["kind"] = std::string{"group"};
         document["name"]["full"] = std::move(name);
