@@ -108,6 +108,15 @@ namespace
                                        std::move(mediaType));
         }
 
+        [[nodiscard]] QCoro::Task<javelin::jmap::contacts::ContactUploadResult>
+        uploadMedia(javelin::jmap::LiveConnectionSettings settings, std::string ownerAccountId,
+                    std::string accountId, QByteArray payload, std::string mediaType)
+        {
+            return media.uploadMedia(std::move(settings), std::move(ownerAccountId),
+                                     std::move(accountId), std::move(payload),
+                                     std::move(mediaType));
+        }
+
         javelin::jmap::contacts::ContactProtocolClient protocol;
         javelin::jmap::contacts::ContactSyncEngine sync;
         javelin::jmap::contacts::ContactMutationEngine mutations;
@@ -1665,4 +1674,67 @@ TEST_CASE("contact service downloads contact media through the session template"
     CHECK(transport.requests.front().url.toEncoded().contains("blob%20with%20spaces"));
     REQUIRE(transport.requests.front().headers.size() == 1);
     CHECK(transport.requests.front().headers.front().value == QByteArray{"Bearer secret"});
+}
+
+TEST_CASE("ContactCard sets larger than maxObjectsInSet are sent in chained batches",
+          "[jmap][contacts][service][limits]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = QStringLiteral("contact-service-set-batching-test"),
+        .databasePath = directory.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    auto limited = session();
+    limited.capabilities.coreDetails->maxObjectsInSet = 2;
+    javelin::jmap::cache::SessionRepository sessions{connection};
+    REQUIRE_FALSE(sessions.replace("a1", limited).has_value());
+
+    FakeTransport transport;
+    transport.results.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body =
+            QByteArray{
+                R"({"methodResponses":[["ContactCard/set",{"accountId":"a1","oldState":"c1","newState":"c2","destroyed":["card-1","card-2"]},"contacts-set"]],"sessionState":"s1"})"},
+    });
+    transport.results.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body =
+            QByteArray{
+                R"({"methodResponses":[["ContactCard/set",{"accountId":"a1","oldState":"c2","newState":"c3","destroyed":["card-3"]},"contacts-set"]],"sessionState":"s1"})"},
+    });
+    javelin::jmap::api::HttpJmapMethodTransport methodTransport{transport};
+    javelin::jmap::cache::ContactRepository contacts{connection};
+    REQUIRE_FALSE(contacts
+                      .replaceAll("a1", {addressBook()},
+                                  {cachedContact("card-1", "One", "one@example.test"),
+                                   cachedContact("card-2", "Two", "two@example.test"),
+                                   cachedContact("card-3", "Three", "three@example.test")},
+                                  "b1", "c1")
+                      .has_value());
+    javelin::jmap::contacts::ContactService service{connection, contacts, transport,
+                                                    methodTransport};
+    const auto result = QCoro::waitFor(
+        service.setContactCards({.sessionUrl = "https://example.test/.well-known/jmap",
+                                 .loginEmail = "alice@example.test",
+                                 .apiKey = "secret"},
+                                "a1",
+                                {.accountId = "a1",
+                                 .ifInState = "c1",
+                                 .create = {},
+                                 .update = {},
+                                 .destroy = {"card-1", "card-2", "card-3"}}));
+    REQUIRE(std::holds_alternative<javelin::jmap::contacts::ContactMutationSummary>(result));
+    CHECK(std::get<javelin::jmap::contacts::ContactMutationSummary>(result).newState == "c3");
+
+    REQUIRE(transport.requests.size() == 2);
+    CHECK(transport.requests[0].body.contains(R"("ifInState":"c1")"));
+    CHECK(transport.requests[0].body.contains(R"("destroy":["card-1","card-2"])"));
+    CHECK(transport.requests[1].body.contains(R"("ifInState":"c2")"));
+    CHECK(transport.requests[1].body.contains(R"("destroy":["card-3"])"));
+    const auto state = contacts.contactState("a1");
+    REQUIRE(std::holds_alternative<std::optional<std::string>>(state));
+    CHECK(std::get<std::optional<std::string>>(state) == std::optional<std::string>{"c3"});
 }

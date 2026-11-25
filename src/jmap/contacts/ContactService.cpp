@@ -29,10 +29,12 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace javelin::jmap::contacts::detail
 {
@@ -2407,6 +2409,101 @@ namespace javelin::jmap::contacts
     }
 
     QCoro::Task<ContactMutationResult> ContactMutationEngine::setContactCards(
+        javelin::jmap::LiveConnectionSettings settings, std::string ownerAccountId,
+        javelin::jmap::api::ContactCardSetRequest request, const ContactSetOptions options)
+    {
+        const auto sessionResult = loadSession(m_connection, ownerAccountId);
+        if (const auto* loadError = std::get_if<javelin::jmap::OperationError>(&sessionResult))
+            co_return *loadError;
+        const auto& core =
+            std::get<javelin::jmap::api::Session>(sessionResult).capabilities.coreDetails;
+        const auto total = request.create.size() + request.update.size() + request.destroy.size();
+        // As with maxObjectsInGet above, a session that omits the limit is treated as unbounded.
+        const auto batchLimit =
+            core.has_value() && core->maxObjectsInSet.has_value() && *core->maxObjectsInSet > 0
+                ? static_cast<std::size_t>(std::min<std::uint64_t>(
+                      *core->maxObjectsInSet, std::numeric_limits<std::size_t>::max()))
+                : total;
+        if (total <= batchLimit)
+            co_return co_await setContactCardsCall(std::move(settings), std::move(ownerAccountId),
+                                                   std::move(request), options);
+
+        // RFC 8620 §2: a /set call may carry at most maxObjectsInSet operations. Each batch is
+        // applied in order, guarded by the state the previous batch produced.
+        std::vector<javelin::jmap::api::ContactCardSetRequest> batches;
+        const auto batch = [&]() -> javelin::jmap::api::ContactCardSetRequest&
+        {
+            if (batches.empty() || batches.back().create.size() + batches.back().update.size() +
+                                           batches.back().destroy.size() >=
+                                       batchLimit)
+                batches.push_back({.accountId = request.accountId,
+                                   .ifInState = std::nullopt,
+                                   .create = {},
+                                   .update = {},
+                                   .destroy = {}});
+            return batches.back();
+        };
+        for (auto& [creationId, document] : request.create)
+            batch().create.emplace(creationId, std::move(document));
+        for (auto& [contactId, patch] : request.update)
+            batch().update.emplace(contactId, std::move(patch));
+        for (auto& contactId : request.destroy)
+            batch().destroy.push_back(std::move(contactId));
+
+        std::optional<ContactMutationSummary> combined;
+        std::optional<std::string> ifInState = request.ifInState;
+        for (auto& next : batches)
+        {
+            next.ifInState = ifInState;
+            auto result =
+                co_await setContactCardsCall(settings, ownerAccountId, std::move(next), options);
+            if (std::holds_alternative<javelin::jmap::OperationError>(result))
+                co_return result;
+            auto& summary = std::get<ContactMutationSummary>(result);
+            if (ifInState.has_value())
+                ifInState = summary.newState;
+            if (!combined.has_value())
+            {
+                combined = std::move(summary);
+                continue;
+            }
+            combined->newState = std::move(summary.newState);
+            if (!combined->createdId.has_value())
+                combined->createdId = std::move(summary.createdId);
+            std::ranges::move(summary.createdIds, std::back_inserter(combined->createdIds));
+            auto& receipt = combined->receipt;
+            for (auto& domain : summary.receipt.domains)
+            {
+                // The combined receipt spans from the first batch's old state to the last's new.
+                const auto existing =
+                    std::ranges::find_if(receipt.domains,
+                                         [&domain](const auto& committed)
+                                         {
+                                             return committed.accountId == domain.accountId &&
+                                                    committed.dataType == domain.dataType;
+                                         });
+                if (existing != receipt.domains.end())
+                    existing->newState = std::move(domain.newState);
+                else
+                    receipt.domains.push_back(std::move(domain));
+            }
+            std::ranges::move(summary.receipt.acceptedObjectIds,
+                              std::back_inserter(receipt.acceptedObjectIds));
+            std::ranges::move(summary.receipt.rejectedObjectIds,
+                              std::back_inserter(receipt.rejectedObjectIds));
+            for (auto& view : summary.receipt.affectedCacheViews)
+            {
+                if (std::ranges::find(receipt.affectedCacheViews, view) ==
+                    receipt.affectedCacheViews.end())
+                    receipt.affectedCacheViews.push_back(std::move(view));
+            }
+            receipt.incompleteMaterialization =
+                receipt.incompleteMaterialization || summary.receipt.incompleteMaterialization;
+        }
+        co_return std::move(*combined);
+    }
+
+    QCoro::Task<ContactMutationResult> ContactMutationEngine::setContactCardsCall(
         javelin::jmap::LiveConnectionSettings settings, std::string ownerAccountId,
         javelin::jmap::api::ContactCardSetRequest request, const ContactSetOptions options)
     {
