@@ -98,6 +98,7 @@ namespace javelin::jmap::sync
         };
 
         std::size_t consecutiveFailures = 0;
+        std::size_t consecutiveShortStreams = 0;
         while (!cancellation.isCancelled())
         {
             if (m_statusCallback)
@@ -105,6 +106,7 @@ namespace javelin::jmap::sync
                 m_statusCallback(StateChangeConnectionStatus::Connecting);
             }
 
+            const auto streamStartedAt = std::chrono::steady_clock::now();
             ResumeTrackingConsumer consumer{m_consumer, subscription.resumeToken};
             const auto result = co_await m_source.consume(subscription, consumer, cancellation);
             summary.resumeToken = subscription.resumeToken;
@@ -156,6 +158,22 @@ namespace javelin::jmap::sync
                 subscription.resumeToken = streamSummary.resumeToken;
             summary.resumeToken = subscription.resumeToken;
             summary.successfulSubscriptions += streamSummary.updateCount;
+            if (cancellation.isCancelled())
+                break;
+
+            const auto lifetime = std::chrono::steady_clock::now() - streamStartedAt;
+            if (lifetime >= m_backoffPolicy.minimumHealthyStreamLifetime)
+            {
+                consecutiveShortStreams = 0;
+                continue;
+            }
+            const auto delay = m_backoffPolicy.delayForAttempt(++consecutiveShortStreams);
+            qDebug().noquote()
+                << "State-change stream closed after"
+                << std::chrono::duration_cast<std::chrono::milliseconds>(lifetime).count()
+                << "ms; reconnecting after" << delay.count() << "ms";
+            if (delay.count() > 0)
+                co_await m_sleeper.sleepFor(delay);
         }
 
         if (cancellation.isCancelled())
