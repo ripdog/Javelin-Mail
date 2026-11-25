@@ -133,6 +133,46 @@ TEST_CASE("undoing Sieve deletion recreates the script and remaps its id",
           std::optional<std::string>{"new-1"});
 }
 
+TEST_CASE("undoing deletion of the active Sieve script reactivates the recreated script",
+          "[app][undo][sieve-executor]")
+{
+    FakeSieveHistoryPort port;
+    SieveHistoryExecutor executor{port};
+    const auto undone = QCoro::waitFor(executor.execute(entry({
+                                                            .connectionId = "connection-1",
+                                                            .accountId = "account-1",
+                                                            .currentScriptId = std::nullopt,
+                                                            .previousScriptId = "script-1",
+                                                            .beforeName = "main",
+                                                            .beforeContent = "keep;",
+                                                            .afterName = std::nullopt,
+                                                            .afterContent = std::nullopt,
+                                                            .activeScriptIdBefore = "script-1",
+                                                            .activeScriptIdAfter = std::nullopt,
+                                                        }),
+                                                        HistoryExecutionDirection::Undo));
+
+    CHECK(undone.outcome == HistoryExecutionOutcome::Success);
+    REQUIRE(port.scripts.size() == 1);
+    CHECK(port.scripts.front().id == "new-1");
+    CHECK(port.scripts.front().isActive);
+    const auto& history = std::get<SieveHistory>(*undone.updatedPayload);
+    CHECK(history.previousScriptId == std::optional<std::string>{"new-1"});
+    CHECK(history.activeScriptIdBefore == std::optional<std::string>{"new-1"});
+
+    // Redo deletes the recreated script, and undoing again restores it active once more.
+    const auto redone =
+        QCoro::waitFor(executor.execute(entry(history), HistoryExecutionDirection::Redo));
+    CHECK(redone.outcome == HistoryExecutionOutcome::Success);
+    CHECK(port.scripts.empty());
+    const auto again = QCoro::waitFor(executor.execute(
+        entry(std::get<SieveHistory>(*redone.updatedPayload)), HistoryExecutionDirection::Undo));
+    CHECK(again.outcome == HistoryExecutionOutcome::Success);
+    REQUIRE(port.scripts.size() == 1);
+    CHECK(port.scripts.front().id == "new-2");
+    CHECK(port.scripts.front().isActive);
+}
+
 TEST_CASE("Sieve undo rejects an external content change", "[app][undo][sieve-executor]")
 {
     FakeSieveHistoryPort port;
