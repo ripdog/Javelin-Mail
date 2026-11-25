@@ -183,3 +183,47 @@ TEST_CASE("a JMAP request-level error keeps its problem details", "[jmap][transp
           std::optional<std::string_view>{"limit"});
 }
 
+TEST_CASE("clearing the connection pool reports in-flight requests as a network change",
+          "[jmap][transport]")
+{
+    ensureApplication();
+    QTcpServer server;
+    REQUIRE(server.listen(QHostAddress::LocalHost));
+    std::vector<QTcpSocket*> connections;
+    QObject::connect(&server, &QTcpServer::newConnection, &server,
+                     [&server, &connections]
+                     {
+                         while (auto* socket = server.nextPendingConnection())
+                             connections.push_back(socket);
+                     });
+
+    QNetworkAccessManager networkAccessManager;
+    javelin::jmap::api::QtNetworkTransport transport{networkAccessManager};
+    std::optional<javelin::jmap::api::TransportResult> result;
+    QObject context;
+    QCoro::connect(
+        transport.send(javelin::jmap::api::HttpRequest{
+            .method = javelin::jmap::api::HttpMethod::Post,
+            .url = QUrl{QStringLiteral("http://127.0.0.1:%1/api").arg(server.serverPort())},
+            .headers = {},
+            .body = QByteArrayLiteral("{}"),
+            .authentication =
+                javelin::jmap::api::BearerAuthentication{
+                    .accountId = "account-b",
+                    .accessToken = "token",
+                },
+            .cancellation = {},
+            .dispatched = {},
+        }),
+        &context, [&result](javelin::jmap::api::TransportResult transportResult)
+        { result = std::move(transportResult); });
+    REQUIRE(waitUntil([&connections] { return connections.size() == 1; }));
+
+    // Another account's timeout clears the shared pool.
+    javelin::jmap::api::clearConnectionPool(networkAccessManager);
+
+    REQUIRE(waitUntil([&result] { return result.has_value(); }));
+    const auto* error = std::get_if<javelin::jmap::api::TransportError>(&*result);
+    REQUIRE(error != nullptr);
+    CHECK(error->code == javelin::jmap::api::TransportErrorCode::NetworkFailure);
+}

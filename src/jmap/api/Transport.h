@@ -97,6 +97,11 @@ namespace javelin::jmap::api
                                                                           QString filePath);
     };
 
+    // Drops the pooled connections of a network access manager. Qt aborts every reply still using
+    // the pool, so those replies are marked first to report a network change, which is transient,
+    // rather than a requested cancellation.
+    void clearConnectionPool(QNetworkAccessManager& networkAccessManager);
+
     class RefreshingTransport final : public AbstractTransport
     {
       public:

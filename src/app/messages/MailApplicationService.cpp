@@ -26,6 +26,7 @@
 #include "jmap/api/CalendarMethods.h"
 #include "jmap/api/MethodCaller.h"
 #include "jmap/api/SessionRefreshClient.h"
+#include "jmap/api/Transport.h"
 #include "jmap/cache/AccountRepository.h"
 #include "jmap/cache/CalendarRepository.h"
 #include "jmap/cache/ContactRepository.h"
@@ -1119,7 +1120,7 @@ namespace javelin::app
             static_cast<void>(accountId);
             coordinator->networkBecameUnavailable();
         }
-        m_networkAccessManager.clearConnectionCache();
+        javelin::jmap::api::clearConnectionPool(m_networkAccessManager);
         Q_EMIT networkUnavailable();
     }
 
@@ -1130,7 +1131,7 @@ namespace javelin::app
         m_networkReachable = true;
         m_workScheduler.setNetworkReachable(true);
         m_errorCoordinator.networkBecameReachable();
-        m_networkAccessManager.clearConnectionCache();
+        javelin::jmap::api::clearConnectionPool(m_networkAccessManager);
         for (const auto& [accountId, coordinator] : m_coordinators)
         {
             static_cast<void>(accountId);

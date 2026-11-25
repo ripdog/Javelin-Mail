@@ -341,6 +341,18 @@ namespace javelin::jmap::api
         return std::chrono::seconds{std::max<qint64>(0, now.secsTo(date))};
     }
 
+    void clearConnectionPool(QNetworkAccessManager& networkAccessManager)
+    {
+        const auto replies =
+            networkAccessManager.findChildren<QNetworkReply*>(Qt::FindDirectChildrenOnly);
+        for (auto* reply : replies)
+        {
+            if (reply->isRunning())
+                reply->setProperty(networkInvalidatedProperty, true);
+        }
+        networkAccessManager.clearConnectionCache();
+    }
+
     QtNetworkTransport::QtNetworkTransport(QNetworkAccessManager& networkAccessManager)
         : m_networkAccessManager(networkAccessManager)
     {
@@ -374,7 +386,7 @@ namespace javelin::jmap::api
         // Clearing the pool cancels every in-flight request on the network access manager, so it
         // waits until the last remaining request has finished or been invalidated.
         if (m_activeReplies.empty())
-            m_networkAccessManager.clearConnectionCache();
+            clearConnectionPool(m_networkAccessManager);
     }
 
     void QtNetworkTransport::registerActiveReply(QNetworkReply* reply, const HttpRequest& request)
@@ -470,7 +482,7 @@ namespace javelin::jmap::api
                 // network is available again. Do not replay the request because a timed-out POST
                 // may have reached the server, but ensure the next request opens a fresh
                 // connection.
-                m_networkAccessManager.clearConnectionCache();
+                clearConnectionPool(m_networkAccessManager);
             }
             co_return mapReplyError(*reply);
         }
@@ -579,7 +591,7 @@ namespace javelin::jmap::api
             qCWarning(logTransport).noquote() << "network failure" << request.url.toString()
                                               << reply->error() << reply->errorString();
             if (reply->error() == QNetworkReply::TimeoutError)
-                m_networkAccessManager.clearConnectionCache();
+                clearConnectionPool(m_networkAccessManager);
             co_return mapReplyError(*reply);
         }
 
@@ -707,7 +719,7 @@ namespace javelin::jmap::api
             qCWarning(logTransport).noquote() << "network failure" << request.url.toString()
                                               << reply->error() << reply->errorString();
             if (reply->error() == QNetworkReply::TimeoutError)
-                m_networkAccessManager.clearConnectionCache();
+                clearConnectionPool(m_networkAccessManager);
             co_return mapReplyError(*reply);
         }
 
