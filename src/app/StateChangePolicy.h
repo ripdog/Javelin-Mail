@@ -33,7 +33,9 @@ namespace javelin::app
     {
         const auto threshold =
             std::max<std::size_t>(1, policy.failedConnectionAttemptsBeforeIncident);
-        return consecutiveTransientFailures == threshold;
+        // Every failure from the threshold on is reported: the first may fall inside the network
+        // recovery grace, and ApplicationErrorCoordinator deduplicates an active service outage.
+        return consecutiveTransientFailures >= threshold;
     }
 
     struct RoutedStateChanges

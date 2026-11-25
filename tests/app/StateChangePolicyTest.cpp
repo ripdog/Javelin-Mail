@@ -18,7 +18,7 @@ TEST_CASE("state-change subscriptions include supported groupware data types", "
                                    "CalendarAlert", "AddressBook", "ContactCard"});
 }
 
-TEST_CASE("state-change recovery reports only the configured consecutive failure",
+TEST_CASE("state-change recovery reports failures from the configured threshold on",
           "[app][sync][recovery]")
 {
     const javelin::app::StateChangeRecoveryPolicy policy{.failedConnectionAttemptsBeforeIncident =
@@ -27,7 +27,10 @@ TEST_CASE("state-change recovery reports only the configured consecutive failure
     CHECK_FALSE(javelin::app::shouldReportStateChangeIncident(policy, 1));
     CHECK_FALSE(javelin::app::shouldReportStateChangeIncident(policy, 2));
     CHECK(javelin::app::shouldReportStateChangeIncident(policy, 3));
-    CHECK_FALSE(javelin::app::shouldReportStateChangeIncident(policy, 4));
+    // The threshold failure can land inside the network recovery grace; later failures must still
+    // surface a push-only outage.
+    CHECK(javelin::app::shouldReportStateChangeIncident(policy, 4));
+    CHECK(javelin::app::shouldReportStateChangeIncident(policy, 9));
 }
 
 TEST_CASE("state-change recovery threshold is clamped to one", "[app][sync][recovery]")
@@ -35,7 +38,7 @@ TEST_CASE("state-change recovery threshold is clamped to one", "[app][sync][reco
     CHECK(javelin::app::shouldReportStateChangeIncident(
         {.failedConnectionAttemptsBeforeIncident = 0}, 1));
     CHECK_FALSE(javelin::app::shouldReportStateChangeIncident(
-        {.failedConnectionAttemptsBeforeIncident = 0}, 2));
+        {.failedConnectionAttemptsBeforeIncident = 0}, 0));
 }
 
 TEST_CASE("secondary Identity changes survive subscription filtering", "[app][sync][identity]")
