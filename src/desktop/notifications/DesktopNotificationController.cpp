@@ -11,6 +11,7 @@
 #include <QDBusServiceWatcher>
 #include <QDebug>
 #include <QSet>
+#include <QUrl>
 #include <QVariantMap>
 
 #include <utility>
@@ -97,8 +98,11 @@ namespace javelin::app
             }
             else
             {
+                // Name the destination host so the action never hides where the link leads.
+                const auto host = QUrl(authAction->value).host();
                 actions.append({QString::fromLatin1(openAuthLinkActionKey),
-                                i18nc("@action:button desktop notification", "Open link")});
+                                i18nc("@action:button desktop notification; %1 is a host name",
+                                      "Open %1", host)});
             }
             return actions;
         }

@@ -555,9 +555,9 @@ namespace javelin::jmap::cache
             }
             href = decodeHref(std::move(href));
             const auto url = QUrl::fromEncoded(href.toUtf8());
+            // Authentication links carry session tokens; plain HTTP links are never offered.
             if (!url.isValid() ||
-                (url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0 &&
-                 url.scheme().compare(QStringLiteral("http"), Qt::CaseInsensitive) != 0) ||
+                url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0 ||
                 url.host().isEmpty())
             {
                 return std::nullopt;
@@ -742,7 +742,7 @@ namespace javelin::jmap::cache
         }
 
         // Plain-first JMAP bodies can contain a usable URL without an HTML alternative.
-        static const QRegularExpression urlPattern{QStringLiteral(R"(https?://[^\s<>"']+)"),
+        static const QRegularExpression urlPattern{QStringLiteral(R"(https://[^\s<>"']+)"),
                                                    QRegularExpression::CaseInsensitiveOption};
         const auto plainText = clipped(normalizedText(input.plainText), MaximumBodyCharacters);
         auto urls = urlPattern.globalMatch(plainText);

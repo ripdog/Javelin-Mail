@@ -36,9 +36,9 @@ namespace javelin::app
     void DesktopAuthActionExecutor::openLink(const QString& url, const QString& activationToken)
     {
         const auto parsed = QUrl::fromEncoded(url.toUtf8(), QUrl::StrictMode);
+        // Authentication links carry session tokens, so only TLS links are opened.
         if (!parsed.isValid() || parsed.host().isEmpty() ||
-            (parsed.scheme() != QStringLiteral("https") &&
-             parsed.scheme() != QStringLiteral("http")))
+            parsed.scheme() != QStringLiteral("https"))
         {
             Q_EMIT actionFailed(i18n("Unable to open authentication link"),
                                 i18n("The authentication link is invalid."));
