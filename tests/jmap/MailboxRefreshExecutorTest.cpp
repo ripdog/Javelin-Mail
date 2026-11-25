@@ -2482,6 +2482,67 @@ TEST_CASE("batched mailbox reconciliation splits calls at the server's request l
     CHECK(canonicalWindow(databaseContext.connection, archiveMailboxId).queryState == "archive-2");
 }
 
+TEST_CASE("batched mailbox reconciliation splits calls at the server's request size limit",
+          "[jmap][sync][refresh][batch][limits]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    const auto refreshWithSizeLimit = [](const std::uint64_t maxSizeRequest, const bool split)
+    {
+        auto databaseContext = makeDatabaseContext();
+        seedAccount(databaseContext.connection);
+        seedStaleCanonicalWindow(databaseContext.connection, inboxMailboxId, "inbox-1", {}, 0);
+        seedStaleCanonicalWindow(databaseContext.connection, archiveMailboxId, "archive-1", {}, 0);
+
+        FakeTransport transport;
+        if (split)
+        {
+            transport.queuedResults.push_back(responseWith(
+                {queryChangesResponse(inboxMailboxId, "inbox-1", "inbox-2", "", "", 0)}));
+            transport.queuedResults.push_back(responseWith(
+                {queryChangesResponse(archiveMailboxId, "archive-1", "archive-2", "", "", 0)}));
+        }
+        else
+        {
+            transport.queuedResults.push_back(responseWith({
+                queryChangesResponse(inboxMailboxId, "inbox-1", "inbox-2", "", "", 0),
+                queryChangesResponse(archiveMailboxId, "archive-1", "archive-2", "", "", 0),
+            }));
+        }
+        const javelin::jmap::api::CoreRequestLimits limits{
+            .maxSizeRequest = maxSizeRequest,
+            .maxConcurrentRequests = 4,
+            .maxCallsInRequest = 16,
+            .maxObjectsInGet = 100,
+            .maxObjectsInSet = 100,
+        };
+        javelin::jmap::api::MethodCaller caller{transport};
+        javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                             makeRequestContext(limits)};
+        const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+            "account-1", {{.mailboxId = inboxMailboxId}, {.mailboxId = archiveMailboxId}}, {}));
+        REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+        CHECK(std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result).mailboxes.size() ==
+              2);
+        CHECK(canonicalWindow(databaseContext.connection, archiveMailboxId).queryState ==
+              "archive-2");
+        return transport.requests;
+    };
+
+    // Both calls fit one request under a generous limit; one byte less forces a second request.
+    const auto combined = refreshWithSizeLimit(1'000'000, false);
+    REQUIRE(combined.size() == 1);
+    CHECK(methodCount(combined[0], "Email/queryChanges") == 2);
+    const auto combinedSize = static_cast<std::uint64_t>(combined[0].body.size());
+
+    const auto split = refreshWithSizeLimit(combinedSize - 1, true);
+    REQUIRE(split.size() == 2);
+    CHECK(methodCount(split[0], "Email/queryChanges") == 1);
+    CHECK(methodCount(split[1], "Email/queryChanges") == 1);
+    for (const auto& request : split)
+        CHECK(static_cast<std::uint64_t>(request.body.size()) < combinedSize);
+}
+
 TEST_CASE("batched mailbox reconciliation discards the whole batch after a concurrent commit",
           "[jmap][sync][refresh][batch][supersession]")
 {

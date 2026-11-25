@@ -455,6 +455,116 @@ namespace javelin::jmap::sync
                     get;
             };
 
+            // Appends one refresh call's methods; the same call always encodes to the same bytes.
+            const auto appendCall =
+                [&](javelin::jmap::api::RequestBuilder& builder,
+                    const std::size_t index) -> std::variant<Handles, OperationError>
+            {
+                const auto& call = calls[index];
+                Handles handle;
+                switch (call.kind)
+                {
+                case RefreshCallKind::QueryChanges:
+                {
+                    const auto& work = works[call.mailboxIndex];
+                    const auto request = javelin::jmap::api::emailQueryChanges({
+                        .accountId = remoteAccountId,
+                        .sinceQueryState = work.expectedQueryState.value_or(std::string{}),
+                        .maxChanges = std::nullopt,
+                        .upToId = work.prefix.emailIds.empty()
+                                      ? std::optional<std::string>{}
+                                      : std::optional<std::string>{work.prefix.emailIds.back()},
+                        .filter = mailboxFilter(work.mailboxId),
+                        .sort = canonicalSort(),
+                        .collapseThreads = true,
+                        .calculateTotal = true,
+                    });
+                    if (!request.has_value())
+                        return OperationError{
+                            .message =
+                                QStringLiteral("Failed to encode the Email/queryChanges request."),
+                        };
+                    handle.changes =
+                        builder.call(*request, "mailbox-query-changes:" + work.mailboxId);
+                    break;
+                }
+                case RefreshCallKind::FullQuery:
+                {
+                    const auto& work = works[call.mailboxIndex];
+                    const auto queryRequest = javelin::jmap::api::emailQuery({
+                        .accountId = remoteAccountId,
+                        .filter = mailboxFilter(work.mailboxId),
+                        .sort = canonicalSort(),
+                        .position = 0,
+                        .anchor = std::nullopt,
+                        .anchorOffset = 0,
+                        .limit = static_cast<std::uint64_t>(representativeLimit),
+                        .collapseThreads = true,
+                        .calculateTotal = true,
+                    });
+                    if (!queryRequest.has_value())
+                        return OperationError{
+                            .message =
+                                QStringLiteral("Failed to encode the mailbox Email/query request."),
+                        };
+                    handle.query = builder.call(*queryRequest, "mailbox-query:" + work.mailboxId);
+                    const auto representativeRequest = javelin::jmap::api::emailGet(
+                        javelin::jmap::api::getRequestFrom(remoteAccountId, *handle.query, "/ids"));
+                    if (!representativeRequest.has_value())
+                        return OperationError{
+                            .message = QStringLiteral(
+                                "Failed to encode the representative Email/get request."),
+                        };
+                    handle.get =
+                        builder.call(*representativeRequest, "thread-ids-get:" + work.mailboxId);
+                    break;
+                }
+                case RefreshCallKind::EmailGet:
+                {
+                    const auto request = javelin::jmap::api::emailGet({
+                        .accountId = remoteAccountId,
+                        .ids = call.emailIds,
+                        .idsReference = std::nullopt,
+                        .properties = std::nullopt,
+                    });
+                    if (!request.has_value())
+                        return OperationError{
+                            .message =
+                                QStringLiteral("Failed to encode the Email/get delta request."),
+                        };
+                    handle.get =
+                        builder.call(*request, "updated-emails-get:" + std::to_string(index));
+                    break;
+                }
+                }
+                return handle;
+            };
+            const auto emptyRequest = []
+            {
+                javelin::jmap::api::RequestBuilder builder;
+                builder.useCore().useMail();
+                return builder;
+            };
+            const auto encodedSize =
+                [](const javelin::jmap::api::RequestBuilder& builder) -> std::optional<std::size_t>
+            {
+                const auto encoded = javelin::jmap::api::serializeRequestEnvelope(builder.build());
+                if (!encoded.has_value())
+                    return std::nullopt;
+                return encoded->size();
+            };
+            // RFC 8620 §2: a request larger than maxSizeRequest is rejected, so calls are packed by
+            // encoded size as well as by count. Each call adds its own encoding plus a separator.
+            const auto maxSizeRequest = apiRequestContext.requestLimits.has_value()
+                                            ? std::optional{static_cast<std::size_t>(
+                                                  apiRequestContext.requestLimits->maxSizeRequest)}
+                                            : std::nullopt;
+            const auto emptySize = encodedSize(emptyRequest());
+            if (!emptySize.has_value())
+                co_return OperationError{
+                    .message = QStringLiteral("Failed to encode the mailbox refresh request."),
+                };
+
             std::vector<FetchedEmails> fetched;
             std::size_t begin = 0;
             while (begin < calls.size())
@@ -463,89 +573,33 @@ namespace javelin::jmap::sync
                 builder.useCore().useMail();
                 std::vector<Handles> handles;
                 std::size_t usedCalls = 0;
+                auto requestSize = *emptySize;
                 auto end = begin;
                 while (end < calls.size() &&
                        (end == begin || usedCalls + methodCallCount(calls[end]) <= callsPerRequest))
                 {
                     const auto& call = calls[end];
-                    Handles handle;
-                    switch (call.kind)
+                    if (maxSizeRequest.has_value())
                     {
-                    case RefreshCallKind::QueryChanges:
-                    {
-                        const auto& work = works[call.mailboxIndex];
-                        const auto request = javelin::jmap::api::emailQueryChanges({
-                            .accountId = remoteAccountId,
-                            .sinceQueryState = work.expectedQueryState.value_or(std::string{}),
-                            .maxChanges = std::nullopt,
-                            .upToId = work.prefix.emailIds.empty()
-                                          ? std::optional<std::string>{}
-                                          : std::optional<std::string>{work.prefix.emailIds.back()},
-                            .filter = mailboxFilter(work.mailboxId),
-                            .sort = canonicalSort(),
-                            .collapseThreads = true,
-                            .calculateTotal = true,
-                        });
-                        if (!request.has_value())
-                            co_return OperationError{
-                                .message = QStringLiteral(
-                                    "Failed to encode the Email/queryChanges request."),
-                            };
-                        handle.changes =
-                            builder.call(*request, "mailbox-query-changes:" + work.mailboxId);
-                        break;
-                    }
-                    case RefreshCallKind::FullQuery:
-                    {
-                        const auto& work = works[call.mailboxIndex];
-                        const auto queryRequest = javelin::jmap::api::emailQuery({
-                            .accountId = remoteAccountId,
-                            .filter = mailboxFilter(work.mailboxId),
-                            .sort = canonicalSort(),
-                            .position = 0,
-                            .anchor = std::nullopt,
-                            .anchorOffset = 0,
-                            .limit = static_cast<std::uint64_t>(representativeLimit),
-                            .collapseThreads = true,
-                            .calculateTotal = true,
-                        });
-                        if (!queryRequest.has_value())
-                            co_return OperationError{
-                                .message = QStringLiteral(
-                                    "Failed to encode the mailbox Email/query request."),
-                            };
-                        handle.query =
-                            builder.call(*queryRequest, "mailbox-query:" + work.mailboxId);
-                        const auto representativeRequest =
-                            javelin::jmap::api::emailGet(javelin::jmap::api::getRequestFrom(
-                                remoteAccountId, *handle.query, "/ids"));
-                        if (!representativeRequest.has_value())
-                            co_return OperationError{
-                                .message = QStringLiteral(
-                                    "Failed to encode the representative Email/get request."),
-                            };
-                        handle.get = builder.call(*representativeRequest,
-                                                  "thread-ids-get:" + work.mailboxId);
-                        break;
-                    }
-                    case RefreshCallKind::EmailGet:
-                    {
-                        const auto request = javelin::jmap::api::emailGet({
-                            .accountId = remoteAccountId,
-                            .ids = call.emailIds,
-                            .idsReference = std::nullopt,
-                            .properties = std::nullopt,
-                        });
-                        if (!request.has_value())
+                        auto probe = emptyRequest();
+                        const auto probeHandle = appendCall(probe, end);
+                        if (const auto* error = std::get_if<OperationError>(&probeHandle))
+                            co_return *error;
+                        const auto probeSize = encodedSize(probe);
+                        if (!probeSize.has_value())
                             co_return OperationError{
                                 .message =
-                                    QStringLiteral("Failed to encode the Email/get delta request."),
+                                    QStringLiteral("Failed to encode the mailbox refresh request."),
                             };
-                        handle.get =
-                            builder.call(*request, "updated-emails-get:" + std::to_string(end));
-                        break;
+                        const auto callSize = *probeSize - *emptySize + (end == begin ? 0 : 1);
+                        if (end != begin && requestSize + callSize > *maxSizeRequest)
+                            break;
+                        requestSize += callSize;
                     }
-                    }
+                    auto appended = appendCall(builder, end);
+                    if (auto* error = std::get_if<OperationError>(&appended))
+                        co_return std::move(*error);
+                    auto handle = std::get<Handles>(std::move(appended));
                     usedCalls += methodCallCount(call);
                     handles.push_back(std::move(handle));
                     ++end;
