@@ -80,7 +80,8 @@ namespace javelin::jmap::sieve::detail
     struct SetResponse
     {
         std::string accountId;
-        std::string oldState;
+        // RFC 8620 §5.3: null when the server does not know the previous state.
+        std::optional<std::string> oldState;
         std::string newState;
         std::optional<std::unordered_map<std::string, SetError>> notUpdated;
         std::optional<std::unordered_map<std::string, SieveScript>> created;
