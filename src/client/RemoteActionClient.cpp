@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QUuid>
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -52,6 +53,7 @@ namespace javelin::app
         pending->payload = std::move(payload);
         pending->daemon = m_session.daemonInstance();
         pending->startedAt = std::chrono::steady_clock::now();
+        pending->sequence = m_nextSequence++;
         const auto pendingKey = key(commandId.value);
         m_pending.emplace(pendingKey, std::move(pending));
         submitPending(pendingKey);
@@ -169,17 +171,20 @@ namespace javelin::app
 
     void RemoteActionClient::retryPending()
     {
-        std::vector<QString> keys;
-        keys.reserve(m_pending.size());
+        // The daemon applies commands in arrival order, so resubmission must preserve invocation
+        // order: an older compose autosave must not overwrite a newer one.
+        std::vector<std::pair<std::uint64_t, QString>> ordered;
+        ordered.reserve(m_pending.size());
         for (const auto& [pendingKey, pending] : m_pending)
+            ordered.emplace_back(pending->sequence, pendingKey);
+        std::ranges::sort(ordered);
+        for (const auto& [sequence, pendingKey] : ordered)
         {
-            Q_UNUSED(pending)
-            keys.push_back(pendingKey);
-        }
-        for (const auto& pendingKey : keys)
+            Q_UNUSED(sequence)
             submitPending(pendingKey);
+        }
 
-        keys.clear();
+        std::vector<QString> keys;
         keys.reserve(m_pendingAcknowledgements.size());
         for (const auto& acknowledgedKey : m_pendingAcknowledgements)
             keys.push_back(acknowledgedKey);

@@ -2141,6 +2141,8 @@ add_library(javelin_gui_session STATIC
     src/client/GuiDaemonSession.h
     src/client/GuiMailApplicationEvents.cpp
     src/client/GuiMailApplicationEvents.h
+    src/client/RemoteActionClient.cpp
+    src/client/RemoteActionClient.h
 )
 target_include_directories(javelin_gui_session PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
@@ -2165,8 +2167,6 @@ qt_add_executable(javelin
     src/client/GuiServices.cpp
     src/client/GuiServices.h
     src/app/MessageListMaterializationPort.h
-    src/client/RemoteActionClient.cpp
-    src/client/RemoteActionClient.h
     src/app/RemoteActionTypes.h
     src/app/OnboardingApplicationPorts.h
     src/app/OnboardingTypes.h

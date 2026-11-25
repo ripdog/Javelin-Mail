@@ -14,6 +14,7 @@
 
 #include <chrono>
 #include <concepts>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -98,6 +99,8 @@ namespace javelin::app
             std::optional<std::chrono::steady_clock::time_point> submissionStartedAt;
             bool submissionInFlight = false;
             bool terminalTimeoutScheduled = false;
+            // Invocation order, so recovery resubmits stateful calls in the order they were made.
+            std::uint64_t sequence = 0;
         };
 
         void submitPending(const QString& pendingKey);
@@ -115,5 +118,6 @@ namespace javelin::app
         std::unordered_map<QString, std::unique_ptr<PendingCall>> m_pending;
         std::unordered_set<QString> m_pendingAcknowledgements;
         std::unordered_set<QString> m_acknowledgementsInFlight;
+        std::uint64_t m_nextSequence = 0;
     };
 } // namespace javelin::app
