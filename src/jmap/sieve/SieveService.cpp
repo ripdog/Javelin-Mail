@@ -1,3 +1,4 @@
+#include "jmap/api/BlobUpload.h"
 #include "jmap/sieve/SieveMutationEngine.h"
 #include "jmap/sieve/SieveProtocolClient.h"
 
@@ -34,14 +35,6 @@ namespace javelin::jmap::sieve::detail
         std::string state;
         std::vector<SieveScript> list;
         std::vector<std::string> notFound;
-    };
-
-    struct UploadResponse
-    {
-        std::string accountId;
-        std::string blobId;
-        std::string type;
-        std::uint64_t size = 0;
     };
 
     struct ValidateRequest
@@ -126,13 +119,6 @@ template <> struct glz::meta<javelin::jmap::sieve::detail::GetResponse>
     using T = javelin::jmap::sieve::detail::GetResponse;
     static constexpr auto value = glz::object("accountId", &T::accountId, "state", &T::state,
                                               "list", &T::list, "notFound", &T::notFound);
-};
-
-template <> struct glz::meta<javelin::jmap::sieve::detail::UploadResponse>
-{
-    using T = javelin::jmap::sieve::detail::UploadResponse;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "blobId", &T::blobId,
-                                              "type", &T::type, "size", &T::size);
 };
 
 template <> struct glz::meta<javelin::jmap::sieve::detail::ValidateRequest>
@@ -312,37 +298,18 @@ namespace javelin::jmap::sieve
         upload(api::AbstractTransport& transport, const detail::ResolvedContext& context,
                QByteArray content)
         {
-            QString url = QString::fromStdString(context.session.uploadUrl);
-            url.replace(QStringLiteral("{accountId}"),
-                        QString::fromUtf8(QUrl::toPercentEncoding(
-                            QString::fromStdString(context.sieveAccountId))));
-            auto result = co_await transport.send({
-                .method = api::HttpMethod::Post,
-                .url = QUrl{url},
-                .headers = {{.name = "Authorization",
-                             .value =
-                                 QByteArray{"Bearer "} +
-                                 QByteArray::fromStdString(context.credentials.token.accessToken)},
-                            {.name = "Accept", .value = "application/json"},
-                            {.name = "Content-Type", .value = "application/sieve"}},
-                .body = std::move(content),
-                .authentication =
-                    api::BearerAuthentication{
-                        .accountId = context.sieveAccountId,
-                        .accessToken = context.credentials.token.accessToken,
-                    },
-                .cancellation = {},
-                .dispatched = {},
-            });
+            auto uploadContext = api::blobUploadContext(context.session, context.sieveAccountId);
+            if (const auto* contextError = std::get_if<api::ProtocolError>(&uploadContext))
+                co_return operationError(*contextError);
+            auto result = co_await api::uploadBlobFromMemory(
+                transport, std::get<api::BlobUploadContext>(std::move(uploadContext)),
+                context.sieveAccountId, context.sieveAccountId,
+                context.credentials.token.accessToken, std::move(content), "application/sieve");
             if (const auto* transportError = std::get_if<api::TransportError>(&result))
                 co_return operationError(*transportError);
-            detail::UploadResponse response;
-            auto json = std::get<api::HttpResponse>(result).body.toStdString();
-            if (glz::read<glz::opts{.error_on_unknown_keys = false}>(response, json) ||
-                response.blobId.empty())
-                co_return error(OperationErrorCode::ProtocolViolation,
-                                QStringLiteral("The server returned an invalid upload response."));
-            co_return std::move(response.blobId);
+            if (const auto* protocolError = std::get_if<api::ProtocolError>(&result))
+                co_return operationError(*protocolError);
+            co_return std::move(std::get<api::BlobUploadResponse>(result).blobId);
         }
 
         [[nodiscard]] QCoro::Task<SieveValidationResult>

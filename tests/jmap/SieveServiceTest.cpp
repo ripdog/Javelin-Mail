@@ -325,6 +325,31 @@ TEST_CASE("new sieve scripts are validated before creation", "[jmap][sieve][serv
     CHECK(creation.arguments.find("blob-new") != std::string::npos);
 }
 
+TEST_CASE("a Sieve upload for another account is refused before any method call",
+          "[jmap][sieve][service]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto connection = testDatabase(directory, QStringLiteral("sieve-upload-account-test"));
+    FakeResourceTransport resources;
+    resources.results = {
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()},
+        javelin::jmap::api::HttpResponse{
+            .statusCode = 201,
+            .body =
+                QByteArray{
+                    R"({"accountId":"other-account","blobId":"B","type":"application/sieve","size":5})"}},
+    };
+    FakeMethodTransport methods;
+    javelin::jmap::sieve::SieveService service{connection, resources, methods};
+    const auto result = QCoro::waitFor(service.save(settings(), "owner",
+                                                    {.id = {}, .name = "vacation", .blobId = {}},
+                                                    QByteArrayLiteral("keep;")));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+    CHECK(methods.requests.empty());
+}
+
 TEST_CASE("deleting an active sieve script deactivates it in a separate call",
           "[jmap][sieve][service]")
 {
