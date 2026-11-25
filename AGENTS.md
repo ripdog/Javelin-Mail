@@ -6,7 +6,7 @@
 - Use the Qt 6/C++23 codebase directly. Do not add legacy fallbacks or accept old and new data shapes unless an explicit migration requires it.
 - Build, test, run, packaging, and analysis instructions live in `docs/DEVELOPMENT.md`. Read it before invoking build tools; do not guess commands or bypass the documented scripts.
 - Read `docs/ARCHITECTURE.md` and any relevant subsystem document before changing an architectural boundary.
-- Commit meaningful changes at the end of the task.
+- Commit meaningful changes in focused logical commits: one commit per fix or coherent unit of work, made as each unit is finished and verified. Never squash a multi-part task into a single commit, and keep each commit buildable.
 
 ## Source of Truth
 
