@@ -500,6 +500,27 @@ namespace javelin::jmap
                 co_return *error;
             }
             const auto& session = std::get<javelin::jmap::api::Session>(sessionResult);
+            // RFC 8620 §5.5: a sort the server does not advertise is rejected with unsupportedSort,
+            // so it fails here with the reason rather than as a generic method error.
+            const auto sortProperty = javelin::jmap::query::propertyName(sort.property);
+            const auto account = session.accounts.find(identity.remoteAccountId);
+            const auto* mailDetails =
+                account == session.accounts.end() ||
+                        !account->second.accountCapabilities.mailDetails.has_value()
+                    ? nullptr
+                    : &*account->second.accountCapabilities.mailDetails;
+            const bool sortSupported =
+                mailDetails != nullptr
+                    ? javelin::jmap::api::supportsEmailQuerySort(*mailDetails, sortProperty)
+                    : sortProperty == "receivedAt";
+            if (!sortSupported)
+            {
+                co_return OperationError{
+                    .code = OperationErrorCode::UnsupportedCapability,
+                    .message = QStringLiteral("This server cannot sort messages by %1.")
+                                   .arg(QString::fromStdString(sortProperty)),
+                };
+            }
 
             javelin::jmap::api::MethodCaller methodCaller{methodTransport};
             const auto apiRequestContext =

@@ -226,7 +226,11 @@ namespace
                            .isPersonal = true,
                            .isReadOnly = false,
                            .accountCapabilities = {.mail = true,
-                                                   .mailDetails = std::nullopt,
+                                                   .mailDetails =
+                                                       javelin::jmap::api::MailAccountCapability{
+                                                           .emailQuerySortOptions = {"receivedAt",
+                                                                                     "subject"},
+                                                       },
                                                    .submission = std::nullopt,
                                                    .contacts = std::nullopt,
                                                    .calendars = std::nullopt,
@@ -654,6 +658,25 @@ TEST_CASE("mail query admission fails after repeated cache supersession",
               javelin::jmap::OperationErrorCode::Conflict);
     }
     CHECK(fixture.methodTransport.calls == 3);
+}
+
+TEST_CASE("mail query rejects a sort the account does not advertise before any request",
+          "[app][mail-query][sort][capability]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    Fixture fixture;
+    auto intent = fixture.pageIntent();
+    intent.sort.property = javelin::jmap::query::EmailListSortProperty::From;
+    std::optional<javelin::app::MailboxWindowResult> result;
+    auto task = fixture.service.requestMailboxWindow(intent);
+    QCoro::connect(std::move(task), &fixture.service,
+                   [&result](auto value) { result = std::move(value); });
+    REQUIRE(waitUntil([&] { return result.has_value(); }));
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(*result));
+    CHECK(std::get<javelin::jmap::OperationError>(*result).code ==
+          javelin::jmap::OperationErrorCode::UnsupportedCapability);
+    CHECK(fixture.methodTransport.calls == 0);
 }
 
 TEST_CASE("mail query admission keeps distinct sort and anchor requests independent",

@@ -3412,13 +3412,29 @@ namespace javelin::gui::shell
     void MainWindow::showSortMenu()
     {
         QMenu menu{this};
+        // RFC 8621 §1.3.1: the account lists the Email/query sort properties it supports.
+        std::optional<std::vector<std::string>> sortOptions;
+        if (const auto accountId = activeAccountId(); accountId.has_value())
+        {
+            const auto accountResult = m_accountReader.findById(*accountId);
+            if (const auto* account =
+                    std::get_if<std::optional<javelin::jmap::cache::CachedAccount>>(&accountResult);
+                account != nullptr && account->has_value())
+            {
+                sortOptions = (*account)->emailQuerySortOptions;
+            }
+        }
         const auto addPropertyAction =
-            [this, &menu](const QString& label,
-                          const javelin::jmap::query::EmailListSortProperty property)
+            [this, &menu, &sortOptions](const QString& label,
+                                        const javelin::jmap::query::EmailListSortProperty property)
         {
             auto* action = menu.addAction(label);
             action->setCheckable(true);
             action->setChecked(m_emailListSort.property == property);
+            action->setEnabled(
+                !sortOptions.has_value() ||
+                property == javelin::jmap::query::EmailListSortProperty::ReceivedAt ||
+                std::ranges::contains(*sortOptions, javelin::jmap::query::propertyName(property)));
             connect(action, &QAction::triggered, this,
                     [this, property]
                     {
