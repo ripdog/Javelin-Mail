@@ -54,8 +54,10 @@ namespace javelin::jmap::sync
 
     [[nodiscard]] inline bool isGroupwareStateType(const std::string_view type)
     {
-        return type == "Calendar" || type == "CalendarEvent" || type == "AddressBook" ||
-               type == "ContactCard" || type == "Identity";
+        // Every non-mail type the account subscribes to; shared accounts carry no mail state.
+        return type == "Calendar" || type == "CalendarEvent" ||
+               type == "CalendarEventNotification" || type == "ParticipantIdentity" ||
+               type == "AddressBook" || type == "ContactCard" || type == "Identity";
     }
 
     [[nodiscard]] inline AccountTypeStateMap

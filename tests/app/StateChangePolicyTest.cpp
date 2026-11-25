@@ -59,6 +59,27 @@ TEST_CASE("secondary Identity changes survive subscription filtering", "[app][sy
                           {"identity-account", {{"Identity", "identity-2"}}}});
 }
 
+TEST_CASE("shared calendar notification changes survive subscription filtering",
+          "[app][sync][calendar]")
+{
+    const javelin::jmap::sync::StateChangeSubscription subscription{
+        .accountId = "owner-account",
+        .resumeToken = {},
+        .types = {"Email", "CalendarEvent", "CalendarEventNotification", "ParticipantIdentity"},
+        .groupwareAccountIds = {"owner-account", "shared-calendar"},
+    };
+    const auto filtered = javelin::jmap::sync::subscribedStateChanges(
+        subscription, {{"shared-calendar",
+                        {{"CalendarEventNotification", "notifications-2"},
+                         {"ParticipantIdentity", "participants-2"},
+                         {"Email", "shared-mail-2"}}}});
+
+    CHECK(filtered == javelin::jmap::sync::AccountTypeStateMap{
+                          {"shared-calendar",
+                           {{"CalendarEventNotification", "notifications-2"},
+                            {"ParticipantIdentity", "participants-2"}}}});
+}
+
 TEST_CASE("contact state changes are routed away from mail refresh", "[app][sync]")
 {
     auto routed = javelin::app::routeStateChanges(
