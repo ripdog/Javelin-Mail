@@ -1078,6 +1078,7 @@ namespace javelin::jmap::api
         HttpJmapMethodTransport& httpTransport;
         WebSocketFailureCooldowns& cooldowns;
         std::unordered_map<std::string, std::unique_ptr<WebSocketJmapConnection>> connections;
+        SessionStateObserver sessionStateObserver;
     };
 
     PreferredJmapMethodTransport::PreferredJmapMethodTransport(
@@ -1088,6 +1089,7 @@ namespace javelin::jmap::api
               .httpTransport = httpTransport,
               .cooldowns = cooldowns,
               .connections = {},
+              .sessionStateObserver = {},
           }))
     {
     }
@@ -1116,6 +1118,22 @@ namespace javelin::jmap::api
 
     QCoro::Task<JmapMethodTransportResult>
     PreferredJmapMethodTransport::call(JmapMethodRequest request)
+    {
+        auto apiUrl = request.apiUrl;
+        auto result = co_await dispatch(std::move(request));
+        if (const auto* envelope = std::get_if<ResponseEnvelope>(&result);
+            envelope != nullptr && !envelope->sessionState.empty() && m_impl->sessionStateObserver)
+            m_impl->sessionStateObserver(apiUrl, envelope->sessionState);
+        co_return result;
+    }
+
+    void PreferredJmapMethodTransport::setSessionStateObserver(SessionStateObserver observer)
+    {
+        m_impl->sessionStateObserver = std::move(observer);
+    }
+
+    QCoro::Task<JmapMethodTransportResult>
+    PreferredJmapMethodTransport::dispatch(JmapMethodRequest request)
     {
         if (request.accountId.empty())
         {

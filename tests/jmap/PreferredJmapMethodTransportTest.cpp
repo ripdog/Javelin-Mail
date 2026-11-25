@@ -365,3 +365,30 @@ TEST_CASE("preferred JMAP transport ignores remembered HTTP fallback after resta
     CHECK(resourceTransport.calls == 1);
     CHECK(cooldowns.retryDelay(session.capabilities.websocket->url).has_value());
 }
+
+TEST_CASE("preferred JMAP transport reports each response sessionState with its API URL",
+          "[jmap][method][transport][session]")
+{
+    ensureApplication();
+    auto database = makeDatabaseContext();
+    FakeHttpTransport resourceTransport;
+    resourceTransport.result = javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(javelin::tests::loadFixture("jmap/method/response.json")),
+    };
+    javelin::jmap::api::HttpJmapMethodTransport httpTransport{resourceTransport};
+    javelin::jmap::api::WebSocketFailureCooldowns cooldowns;
+    javelin::jmap::api::PreferredJmapMethodTransport preferred{database.connection, httpTransport,
+                                                               cooldowns};
+    std::vector<std::pair<std::string, std::string>> observed;
+    preferred.setSessionStateObserver(
+        [&observed](const std::string& apiUrl, const std::string& sessionState)
+        { observed.emplace_back(apiUrl, sessionState); });
+
+    const auto result = QCoro::waitFor(preferred.call(methodRequest()));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::api::ResponseEnvelope>(result));
+    REQUIRE(observed.size() == 1);
+    CHECK(observed.front().first == "https://mail.example.com/jmap/api");
+    CHECK(observed.front().second == "session-state-2");
+}

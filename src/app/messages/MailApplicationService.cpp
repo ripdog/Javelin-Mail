@@ -1035,6 +1035,7 @@ namespace javelin::app
             m_observedMailboxIds.erase(removedAccountId);
             m_notificationBaselineRetryAttempts.erase(removedAccountId);
             m_notificationBaselineRetriesPending.erase(removedAccountId);
+            m_knownSessionStates.erase(removedAccountId);
             Q_EMIT accountRemoved(QString::fromStdString(removedAccountId));
         }
         std::erase_if(m_configurations, [&configuredAccountIds](const auto& entry)
@@ -1227,6 +1228,41 @@ namespace javelin::app
         }
     }
 
+    void AccountRuntimeManager::observeSessionState(const std::string& apiUrl,
+                                                    const std::string& sessionState)
+    {
+        for (const auto& [ownerAccountId, configuration] : m_configurations)
+        {
+            auto known = m_knownSessionStates.find(ownerAccountId);
+            if (known == m_knownSessionStates.end())
+            {
+                javelin::jmap::cache::SessionRepository sessions{m_databaseConnection};
+                const auto loaded = sessions.load(ownerAccountId);
+                const auto* session =
+                    std::get_if<std::optional<javelin::jmap::api::Session>>(&loaded);
+                if (session == nullptr || !session->has_value())
+                    continue;
+                known = m_knownSessionStates
+                            .emplace(ownerAccountId,
+                                     KnownSessionState{
+                                         .apiUrl = (*session)->apiUrl,
+                                         .state = (*session)->state,
+                                     })
+                            .first;
+            }
+            if (known->second.apiUrl != apiUrl || known->second.state == sessionState)
+                continue;
+            qInfo().noquote() << "JMAP Session state changed; refetching the Session"
+                              << QString::fromStdString(ownerAccountId)
+                              << QString::fromStdString(known->second.state)
+                              << QString::fromStdString(sessionState);
+            // Refetch once per observed state, so a server whose Session resource lags behind its
+            // method responses cannot cause a refresh loop.
+            known->second.state = sessionState;
+            startSessionRefresh(ownerAccountId, configuration.settings);
+        }
+    }
+
     void AccountRuntimeManager::startSessionRefresh(const std::string& ownerAccountId,
                                                     const AccountConnectionSettings& settings)
     {
@@ -1276,6 +1312,7 @@ namespace javelin::app
                 }
 
                 m_errorCoordinator.reportSuccess(appliedSettings.connectionId);
+                m_knownSessionStates.erase(ownerAccountId);
 
                 const auto& summary = std::get<javelin::jmap::SessionRefreshSummary>(result);
                 qInfo() << "JMAP startup session discovered"

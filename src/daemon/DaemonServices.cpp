@@ -93,6 +93,7 @@
 #include <QCoroTask>
 
 #include <QDebug>
+#include <QPointer>
 
 #include <cstdint>
 #include <memory>
@@ -267,6 +268,13 @@ namespace javelin::app
             *m_accountRuntimeManager, *m_errorCoordinator, *m_workScheduler,
             *m_mailboxMaintenanceRegistry);
         m_accountRuntimeManager->setMailQueryRefreshPort(*m_mailQueryApplicationService);
+        m_preferredMethodTransport->setSessionStateObserver(
+            [runtime = QPointer<AccountRuntimeManager>{m_accountRuntimeManager.get()}](
+                const std::string& apiUrl, const std::string& sessionState)
+            {
+                if (runtime)
+                    runtime->observeSessionState(apiUrl, sessionState);
+            });
         m_mailMutationApplicationService = std::make_unique<MailMutationApplicationService>(
             m_databaseConnection, *m_emailMutationEngine, *m_mailboxMutationEngine,
             *m_mailQueryClient, *m_mailboxRepository, *m_mailTagRepository,

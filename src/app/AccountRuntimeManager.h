@@ -96,6 +96,9 @@ namespace javelin::app
                                                          std::string_view mailboxId);
         [[nodiscard]] std::vector<std::string> configuredAccountIds() const override;
         void refreshAccountConfiguration(std::string_view accountId);
+        // Refetches the Session of the accounts served by apiUrl when a method response reports a
+        // sessionState other than the cached Session's (RFC 8620 §3.4).
+        void observeSessionState(const std::string& apiUrl, const std::string& sessionState);
         [[nodiscard]] QCoro::Task<javelin::jmap::LiveRefreshResult>
         bootstrapAccount(AccountBootstrapIntent intent);
 
@@ -147,6 +150,12 @@ namespace javelin::app
         std::unordered_map<std::string, unsigned int> m_notificationBaselineRetryAttempts;
         std::unordered_set<std::string> m_notificationBaselineRetriesPending;
         std::unordered_set<std::string> m_sessionRefreshesInFlight;
+        struct KnownSessionState
+        {
+            std::string apiUrl;
+            std::string state;
+        };
+        std::unordered_map<std::string, KnownSessionState> m_knownSessionStates;
         bool m_networkReachable = true;
     };
 
