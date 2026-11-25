@@ -83,6 +83,8 @@ namespace javelin::gui::messages
             std::uint8_t memberReadFailureCount = 0;
             bool membersLoaded = false;
             bool membersLoading = false;
+            // The cache changed while a member read was in flight; read once more when it ends.
+            bool membersRefreshPending = false;
         };
 
         struct VisibleRow
