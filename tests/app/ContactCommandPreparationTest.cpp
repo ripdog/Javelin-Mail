@@ -326,3 +326,35 @@ TEST_CASE("contact merge commands update the primary and destroy duplicates", "[
     REQUIRE(request.update.contains("contact-1"));
     CHECK(request.update.at("contact-1").json.find("alice@example.test") != std::string::npos);
 }
+
+TEST_CASE("contact star changes patch only the keyword paths", "[app][contacts]")
+{
+    const std::string document =
+        R"({"uid":"u","kind":"individual","addressBookIds":{"book-1":true},"name":{"full":"Alice"},"keywords":{"starred":true}})";
+    auto unstar = javelin::app::prepareSetContactsStarred({
+        .accountId = "contacts-account",
+        .contacts = {{.id = "c1", .document = document}},
+        .starred = false,
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(unstar));
+    const auto& unstarPatch =
+        std::get<javelin::jmap::api::ContactCardSetRequest>(unstar).update.at("c1").json;
+    CHECK(unstarPatch.find("Alice") == std::string::npos);
+    const auto unstarred = javelin::jmap::api::applyPatchObject(document, unstarPatch);
+    REQUIRE(std::holds_alternative<std::string>(unstarred));
+    CHECK(std::get<std::string>(unstarred).find("starred") == std::string::npos);
+
+    auto star = javelin::app::prepareSetContactsStarred({
+        .accountId = "contacts-account",
+        .contacts =
+            {{.id = "c1",
+              .document =
+                  R"({"uid":"u","kind":"individual","addressBookIds":{"book-1":true},"name":{"full":"Alice"}})"}},
+        .starred = true,
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(star));
+    const auto& starPatch =
+        std::get<javelin::jmap::api::ContactCardSetRequest>(star).update.at("c1").json;
+    CHECK(starPatch.find("Alice") == std::string::npos);
+    CHECK(starPatch.find("starred") != std::string::npos);
+}

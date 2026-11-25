@@ -5,6 +5,8 @@
 
 #include <QUuid>
 
+#include <optional>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -26,6 +28,25 @@ namespace javelin::app
         [[nodiscard]] std::string generatedUid()
         {
             return QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        }
+
+        // RFC 8620 PatchObject from one card document to another. Paths outside the change are
+        // never named, so a whole-document snapshot cannot revert concurrent edits elsewhere.
+        [[nodiscard]] std::optional<std::string> exactContactPatch(const std::string_view before,
+                                                                   const std::string_view after)
+        {
+            const auto preparedBefore =
+                javelin::jmap::contacts::prepareContactDocument(before, false);
+            const auto preparedAfter =
+                javelin::jmap::contacts::prepareContactDocument(after, false);
+            if (!std::holds_alternative<std::string>(preparedBefore) ||
+                !std::holds_alternative<std::string>(preparedAfter))
+                return std::nullopt;
+            auto patch = javelin::jmap::api::makePatchObject(std::get<std::string>(preparedBefore),
+                                                             std::get<std::string>(preparedAfter));
+            if (!std::holds_alternative<std::string>(patch))
+                return std::nullopt;
+            return std::get<std::string>(std::move(patch));
         }
     } // namespace
 
@@ -150,9 +171,14 @@ namespace javelin::app
                 javelin::jmap::contacts::setContactStarred(contact.document, command.starred);
             if (const auto* message = std::get_if<std::string_view>(&document))
                 return invalidContactCommand(*message);
-            request.update.emplace(
-                std::move(contact.id),
-                javelin::jmap::api::ContactDocument{.json = std::get<std::string>(document)});
+            // Only the keyword paths change; a full document would leave an emptied keywords map
+            // untouched on the server and assert every other property from the snapshot.
+            auto patch = exactContactPatch(contact.document, std::get<std::string>(document));
+            if (!patch.has_value())
+                return invalidContactCommand(
+                    "The contact star change cannot be represented as a JMAP patch.");
+            request.update.emplace(std::move(contact.id),
+                                   javelin::jmap::api::ContactDocument{.json = std::move(*patch)});
         }
         return request;
     }
@@ -256,6 +282,7 @@ namespace javelin::app
             return invalidContactCommand(
                 "Merging contacts requires an account, a primary contact, and duplicates.");
 
+        const std::string primaryDocument = command.primary.document;
         std::string mergedDocument = std::move(command.primary.document);
         javelin::jmap::api::ContactCardSetRequest request;
         request.accountId = std::move(command.accountId);
@@ -271,9 +298,12 @@ namespace javelin::app
             mergedDocument = std::get<std::string>(merged);
             request.destroy.push_back(duplicate.id);
         }
-        request.update.emplace(
-            std::move(command.primary.id),
-            javelin::jmap::api::ContactDocument{.json = std::move(mergedDocument)});
+        auto patch = exactContactPatch(primaryDocument, mergedDocument);
+        if (!patch.has_value())
+            return invalidContactCommand(
+                "The merged contact cannot be represented as a JMAP patch.");
+        request.update.emplace(std::move(command.primary.id),
+                               javelin::jmap::api::ContactDocument{.json = std::move(*patch)});
         return request;
     }
 } // namespace javelin::app
