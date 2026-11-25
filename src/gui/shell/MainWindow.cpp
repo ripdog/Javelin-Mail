@@ -3021,17 +3021,32 @@ namespace javelin::gui::shell
             }
         }
 
-        std::vector<std::optional<std::string>> tabAccountIds;
-        tabAccountIds.reserve(m_tabs.size());
-        for (const auto& tab : m_tabs)
-            tabAccountIds.push_back(tabAccountId(tab));
-        const auto removedTabs =
-            tabIndexesOfRemovedAccounts(tabAccountIds, m_accountActionAccounts);
-        if (removedTabs.empty())
+        const auto removedTabIndexes = [this]
+        {
+            std::vector<std::optional<std::string>> tabAccountIds;
+            tabAccountIds.reserve(m_tabs.size());
+            for (const auto& tab : m_tabs)
+                tabAccountIds.push_back(tabAccountId(tab));
+            return tabIndexesOfRemovedAccounts(tabAccountIds, m_accountActionAccounts);
+        };
+        const auto initiallyRemoved = removedTabIndexes().size();
+        if (initiallyRemoved == 0)
             return;
 
-        for (const auto index : removedTabs)
-            closeTabForReason(static_cast<int>(index), TabCloseReason::AccountRemoved);
+        // Closing a compose tab can run a nested confirmation loop that inserts or erases tabs, so
+        // each close resolves its index afresh. Tabs that stay open, such as a compose tab waiting
+        // for the daemon to discard its working copy, are skipped by rank on later passes.
+        std::size_t keptOpen = 0;
+        for (std::size_t attempt = 0; attempt < initiallyRemoved; ++attempt)
+        {
+            const auto removedTabs = removedTabIndexes();
+            if (removedTabs.size() <= keptOpen)
+                break;
+            closeTabForReason(static_cast<int>(removedTabs[keptOpen]),
+                              TabCloseReason::AccountRemoved);
+            if (removedTabIndexes().size() >= removedTabs.size())
+                ++keptOpen;
+        }
 
         // The mailbox tree selection drives the home tab, so reselect an Inbox once the tree has
         // been rebuilt without the removed account.
