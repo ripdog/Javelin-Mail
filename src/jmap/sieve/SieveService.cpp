@@ -341,6 +341,33 @@ namespace javelin::jmap::sieve
                                : QStringLiteral("The server rejected the Sieve script.")};
         }
 
+        // RFC 9661 §2.4 and §6.3.2 and RFC 8620 §5.3 SetErrors are expected, user-correctable
+        // outcomes rather than protocol faults.
+        [[nodiscard]] OperationError setError(const detail::SetError& rejected,
+                                              const QString& fallback)
+        {
+            const auto code = [&rejected]
+            {
+                const std::string_view type = rejected.type;
+                if (type == "invalidSieve" || type == "tooLarge" || type == "overQuota" ||
+                    type == "invalidProperties")
+                    return OperationErrorCode::InvalidUserInput;
+                if (type == "alreadyExists")
+                    return OperationErrorCode::Conflict;
+                if (type == "forbidden")
+                    return OperationErrorCode::PermissionDenied;
+                if (type == "sieveIsActive")
+                    return OperationErrorCode::PreconditionFailed;
+                if (type == "notFound")
+                    return OperationErrorCode::NotFound;
+                if (type == "stateMismatch")
+                    return OperationErrorCode::Conflict;
+                return OperationErrorCode::ProtocolViolation;
+            }();
+            return error(code, rejected.description ? QString::fromStdString(*rejected.description)
+                                                    : fallback);
+        }
+
         [[nodiscard]] std::variant<std::vector<SieveScript>, OperationError>
         cachedScripts(cache::SieveRepository& repository, const std::string& accountId)
         {
@@ -692,12 +719,8 @@ namespace javelin::jmap::sieve
                     if (const auto cacheError =
                             journal.restoreRejected(mutation, std::nullopt, rejected->second.type))
                         co_return operationError(*cacheError);
-                    co_return error(rejected->second.type == "invalidSieve"
-                                        ? OperationErrorCode::InvalidUserInput
-                                        : OperationErrorCode::ProtocolViolation,
-                                    rejected->second.description
-                                        ? QString::fromStdString(*rejected->second.description)
-                                        : QStringLiteral("The server rejected the new script."));
+                    co_return setError(rejected->second,
+                                       QStringLiteral("The server rejected the new script."));
                 }
             }
             if (!response.created)
@@ -748,12 +771,8 @@ namespace javelin::jmap::sieve
                 if (const auto cacheError =
                         journal.restoreRejected(mutation, std::nullopt, rejected->second.type))
                     co_return operationError(*cacheError);
-                co_return error(rejected->second.type == "invalidSieve"
-                                    ? OperationErrorCode::InvalidUserInput
-                                    : OperationErrorCode::ProtocolViolation,
-                                rejected->second.description
-                                    ? QString::fromStdString(*rejected->second.description)
-                                    : QStringLiteral("The server rejected the script update."));
+                co_return setError(rejected->second,
+                                   QStringLiteral("The server rejected the script update."));
             }
         }
         if (!response.updated || !response.updated->contains(serverScriptId))
@@ -915,10 +934,8 @@ namespace javelin::jmap::sieve
                 if (const auto cacheError = journal.restoreRejected(mutation, mutation.baseState,
                                                                     rejected->second.type))
                     co_return operationError(*cacheError);
-                co_return error(OperationErrorCode::ProtocolViolation,
-                                rejected->second.description
-                                    ? QString::fromStdString(*rejected->second.description)
-                                    : QStringLiteral("The server rejected the script deletion."));
+                co_return setError(rejected->second,
+                                   QStringLiteral("The server rejected the script deletion."));
             }
         }
         if (!response.destroyed ||
