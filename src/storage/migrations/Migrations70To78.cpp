@@ -222,6 +222,28 @@ namespace javelin::jmap::cache::migrations
                         QStringLiteral("DROP TABLE calendar_default_alerts_v77"),
                     },
             },
+            MigrationStep{
+                .version = 79,
+                .name = QStringLiteral("sieve_confirmed_scripts"),
+                .statements =
+                    {
+                        // The server's confirmed scripts at the cached SieveScript state. The
+                        // effective sieve_scripts list is rebuilt from it plus active mutations.
+                        QStringLiteral(
+                            "CREATE TABLE sieve_confirmed_scripts ("
+                            "account_id TEXT NOT NULL REFERENCES accounts(account_id) ON "
+                            "DELETE CASCADE,script_id TEXT NOT NULL,name TEXT NOT NULL,"
+                            "blob_id TEXT NOT NULL,is_active INTEGER NOT NULL DEFAULT 0 "
+                            "CHECK(is_active IN (0,1)),"
+                            "PRIMARY KEY(account_id,script_id)) STRICT"),
+                        // Earlier versions kept only the effective list, which is the closest
+                        // available confirmed snapshot.
+                        QStringLiteral(
+                            "INSERT INTO sieve_confirmed_scripts(account_id,script_id,name,blob_id,"
+                            "is_active) SELECT account_id,script_id,name,blob_id,is_active FROM "
+                            "sieve_scripts"),
+                    },
+            },
         };
     }
 } // namespace javelin::jmap::cache::migrations

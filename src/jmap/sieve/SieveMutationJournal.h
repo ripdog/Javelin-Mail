@@ -42,13 +42,20 @@ namespace javelin::jmap::sieve
     [[nodiscard]] std::vector<SieveScript> applySieveMutation(std::vector<SieveScript> scripts,
                                                               const SieveMutationRecord& record);
 
-    // Reverses only the change this mutation made, restoring its script from the base snapshot.
-    [[nodiscard]] std::vector<SieveScript> revertSieveMutation(std::vector<SieveScript> scripts,
-                                                               const SieveMutationRecord& record);
+    enum class SieveMutationEvidence
+    {
+        /// The server list contains the mutation's requested change.
+        Reflected,
+        /// The server list cannot contain the requested change any more.
+        Contradicted,
+        /// The server list neither proves nor contradicts the change.
+        Unresolved,
+    };
 
-    // True when the server list already contains this mutation's change.
-    [[nodiscard]] bool sieveMutationReflected(const std::vector<SieveScript>& serverScripts,
-                                              const SieveMutationRecord& record);
+    /// Classifies an authoritative server list against a mutation's exact intent.
+    [[nodiscard]] SieveMutationEvidence
+    sieveMutationEvidence(const std::vector<SieveScript>& serverScripts,
+                          const SieveMutationRecord& record);
 
     class SieveMutationJournal
     {
@@ -61,10 +68,17 @@ namespace javelin::jmap::sieve
         transition(const SieveMutationRecord& record, sync::MutationStatus status,
                    std::optional<std::string_view> acceptedState = std::nullopt,
                    std::optional<std::string_view> errorJson = std::nullopt);
+        /// Rejects the mutation and rebuilds the effective list from the confirmed scripts and the
+        /// remaining active mutations.
         [[nodiscard]] std::optional<cache::DatabaseError>
         restoreRejected(const SieveMutationRecord& record,
-                        std::optional<std::string_view> acceptedState = std::nullopt,
                         std::optional<std::string_view> errorJson = std::nullopt);
+        /// Records a server-confirmed deactivation of every script at `newState`.
+        [[nodiscard]] std::optional<cache::DatabaseError>
+        confirmDeactivation(std::string_view accountId, std::string_view newState);
+        /// Rewrites the effective list as the confirmed scripts with active mutations applied.
+        [[nodiscard]] std::optional<cache::DatabaseError>
+        rebuildEffective(cache::DatabaseTransaction& transaction, std::string_view accountId);
         [[nodiscard]] std::variant<std::vector<SieveMutationRecord>, cache::DatabaseError>
         listActive(std::string_view accountId) const;
 

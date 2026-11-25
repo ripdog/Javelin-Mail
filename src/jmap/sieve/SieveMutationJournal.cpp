@@ -159,51 +159,44 @@ namespace javelin::jmap::sieve
         return scripts;
     }
 
-    std::vector<SieveScript> revertSieveMutation(std::vector<SieveScript> scripts,
-                                                 const SieveMutationRecord& record)
+    SieveMutationEvidence sieveMutationEvidence(const std::vector<SieveScript>& serverScripts,
+                                                const SieveMutationRecord& record)
     {
-        const auto base = std::ranges::find(record.baseScripts, record.objectId, &SieveScript::id);
-        const auto target = std::ranges::find(scripts, record.objectId, &SieveScript::id);
+        const auto projected =
+            std::ranges::find(record.projectedScripts, record.objectId, &SieveScript::id);
+        const auto target = std::ranges::find(serverScripts, record.objectId, &SieveScript::id);
         switch (record.kind)
         {
         case SieveMutationKind::Create:
-            if (target != scripts.end())
-                scripts.erase(target);
-            break;
-        case SieveMutationKind::Update:
-            if (base == record.baseScripts.end() || target == scripts.end())
-                break;
-            target->name = base->name;
-            target->blobId = base->blobId;
-            break;
-        case SieveMutationKind::Destroy:
-            if (base != record.baseScripts.end() && target == scripts.end())
-                scripts.push_back(*base);
-            break;
-        case SieveMutationKind::Activate:
-            for (auto& script : scripts)
-            {
-                const auto previous =
-                    std::ranges::find(record.baseScripts, script.id, &SieveScript::id);
-                if (previous != record.baseScripts.end())
-                    script.isActive = previous->isActive;
-            }
-            break;
+        {
+            if (projected == record.projectedScripts.end())
+                return SieveMutationEvidence::Unresolved;
+            // Script names are unique within an account (RFC 9661 §2.4). The server may store the
+            // content under its own blob id, so the name is the correlation key.
+            return std::ranges::contains(serverScripts, projected->name, &SieveScript::name)
+                       ? SieveMutationEvidence::Reflected
+                       : SieveMutationEvidence::Unresolved;
         }
-        return scripts;
-    }
-
-    bool sieveMutationReflected(const std::vector<SieveScript>& serverScripts,
-                                const SieveMutationRecord& record)
-    {
-        const auto applied = applySieveMutation(serverScripts, record);
-        return std::ranges::equal(applied, serverScripts,
-                                  [](const SieveScript& left, const SieveScript& right)
-                                  {
-                                      return left.id == right.id && left.name == right.name &&
-                                             left.blobId == right.blobId &&
-                                             left.isActive == right.isActive;
-                                  });
+        case SieveMutationKind::Update:
+            if (projected == record.projectedScripts.end())
+                return SieveMutationEvidence::Unresolved;
+            if (target == serverScripts.end())
+                return SieveMutationEvidence::Contradicted;
+            return target->name == projected->name && target->blobId == projected->blobId
+                       ? SieveMutationEvidence::Reflected
+                       : SieveMutationEvidence::Unresolved;
+        case SieveMutationKind::Destroy:
+            return target == serverScripts.end() ? SieveMutationEvidence::Reflected
+                                                 : SieveMutationEvidence::Unresolved;
+        case SieveMutationKind::Activate:
+            if (projected == record.projectedScripts.end())
+                return SieveMutationEvidence::Unresolved;
+            if (target == serverScripts.end())
+                return SieveMutationEvidence::Contradicted;
+            return target->isActive == projected->isActive ? SieveMutationEvidence::Reflected
+                                                           : SieveMutationEvidence::Unresolved;
+        }
+        return SieveMutationEvidence::Unresolved;
     }
 
     SieveMutationJournal::SieveMutationJournal(cache::DatabaseConnection& connection,
@@ -244,7 +237,6 @@ namespace javelin::jmap::sieve
 
     std::optional<cache::DatabaseError>
     SieveMutationJournal::restoreRejected(const SieveMutationRecord& record,
-                                          const std::optional<std::string_view> acceptedState,
                                           const std::optional<std::string_view> errorJson)
     {
         auto transactionResult = sync::MutationProjectionTransaction::begin(
@@ -254,21 +246,11 @@ namespace javelin::jmap::sieve
         auto transaction =
             std::get<sync::MutationProjectionTransaction>(std::move(transactionResult));
         if (const auto error = transaction.transition(
-                record.mutationId, sync::MutationStatus::Rejected, acceptedState, errorJson))
+                record.mutationId, sync::MutationStatus::Rejected, std::nullopt, errorJson))
             return error;
-        const auto current = m_repository.list(record.accountId);
-        if (const auto* error = std::get_if<cache::DatabaseError>(&current))
-            return *error;
-        const auto restored =
-            revertSieveMutation(std::get<std::vector<SieveScript>>(current), record);
-        if (acceptedState.has_value())
-        {
-            if (const auto error = m_repository.replaceAll(
-                    transaction.cacheTransaction(), record.accountId, restored, *acceptedState))
-                return error;
-        }
-        else if (const auto error = m_repository.project(transaction.cacheTransaction(),
-                                                         record.accountId, restored))
+        // The rejected change leaves the confirmed scripts as they are; every other active
+        // mutation stays projected over them.
+        if (const auto error = rebuildEffective(transaction.cacheTransaction(), record.accountId))
             return error;
         const std::array domains{sync::ConsistencyDomain{
             .accountId = record.accountId,
@@ -279,6 +261,52 @@ namespace javelin::jmap::sieve
         if (const auto error = transaction.retireTerminal())
             return error;
         return transaction.commit();
+    }
+
+    std::optional<cache::DatabaseError>
+    SieveMutationJournal::confirmDeactivation(const std::string_view accountId,
+                                              const std::string_view newState)
+    {
+        auto transactionResult = sync::MutationProjectionTransaction::begin(
+            m_connection, QStringLiteral("Confirm Sieve deactivation"));
+        if (const auto* error = std::get_if<cache::DatabaseError>(&transactionResult))
+            return *error;
+        auto transaction =
+            std::get<sync::MutationProjectionTransaction>(std::move(transactionResult));
+        const auto confirmedResult = m_repository.confirmed(accountId);
+        if (const auto* error = std::get_if<cache::DatabaseError>(&confirmedResult))
+            return *error;
+        auto confirmed = std::get<std::vector<SieveScript>>(confirmedResult);
+        for (auto& script : confirmed)
+            script.isActive = false;
+        if (const auto error = m_repository.replaceConfirmed(transaction.cacheTransaction(),
+                                                             accountId, confirmed, newState))
+            return error;
+        if (const auto error = rebuildEffective(transaction.cacheTransaction(), accountId))
+            return error;
+        const std::array domains{sync::ConsistencyDomain{
+            .accountId = std::string{accountId},
+            .dataType = "SieveScript",
+        }};
+        if (const auto error = transaction.advance(domains))
+            return error;
+        return transaction.commit();
+    }
+
+    std::optional<cache::DatabaseError>
+    SieveMutationJournal::rebuildEffective(cache::DatabaseTransaction& transaction,
+                                           const std::string_view accountId)
+    {
+        const auto confirmedResult = m_repository.confirmed(accountId);
+        if (const auto* error = std::get_if<cache::DatabaseError>(&confirmedResult))
+            return *error;
+        const auto activeResult = listActive(accountId);
+        if (const auto* error = std::get_if<cache::DatabaseError>(&activeResult))
+            return *error;
+        auto effective = std::get<std::vector<SieveScript>>(confirmedResult);
+        for (const auto& mutation : std::get<std::vector<SieveMutationRecord>>(activeResult))
+            effective = applySieveMutation(std::move(effective), mutation);
+        return m_repository.project(transaction, accountId, effective);
     }
 
     std::variant<std::vector<SieveMutationRecord>, cache::DatabaseError>
