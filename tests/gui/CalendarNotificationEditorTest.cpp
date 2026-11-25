@@ -227,18 +227,18 @@ TEST_CASE("event editor shows effective calendar defaults and preserves dormant 
         { return checkBox->text().contains(QStringLiteral("default notifications")); });
     REQUIRE(useDefaults != checkBoxes.end());
 
+    // The acknowledged copy of the default only records its dismissal (JMAP Calendars §6.2); it is
+    // not an event notification and must not become one when defaults are turned off.
     (*useDefaults)->setChecked(false);
     values = amounts();
-    REQUIRE(values.size() == 2);
-    CHECK(std::ranges::count(values, 10) == 1);
-    CHECK(std::ranges::count(values, 30) == 1);
+    REQUIRE(values.size() == 1);
+    CHECK(values.front() == 30);
 
     auto edited = dialog.eventDocument();
     CHECK_FALSE(edited.useDefaultAlerts);
     REQUIRE(edited.alerts.contains("event-30"));
-    REQUIRE(edited.alerts.contains("default-10"));
+    CHECK_FALSE(edited.alerts.contains("default-10"));
     CHECK(edited.alerts.at("event-30").acknowledged == dormantAlert.acknowledged);
-    CHECK(edited.alerts.at("default-10").acknowledged == acknowledgedDefault.acknowledged);
 
     (*useDefaults)->setChecked(true);
     values = amounts();

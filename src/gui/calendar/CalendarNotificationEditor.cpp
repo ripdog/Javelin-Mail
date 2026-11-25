@@ -92,7 +92,7 @@ namespace javelin::gui::calendar
                             if (enabled)
                                 captureEventAlerts();
                             m_edited = true;
-                            showAlerts(enabled ? m_defaultAlerts : m_eventAlerts);
+                            showAlerts(enabled ? m_defaultAlerts : visibleEventAlerts());
                         }
                         updateEnabledState();
                         Q_EMIT useCalendarDefaultsChanged(enabled);
@@ -156,7 +156,7 @@ namespace javelin::gui::calendar
             captureEventAlerts();
         m_loading = true;
         m_useCalendarDefaults->setChecked(enabled);
-        showAlerts(enabled ? m_defaultAlerts : m_eventAlerts);
+        showAlerts(enabled ? m_defaultAlerts : visibleEventAlerts());
         updateEnabledState();
         m_loading = false;
     }
@@ -310,9 +310,29 @@ namespace javelin::gui::calendar
         return result;
     }
 
+    bool CalendarNotificationEditor::isDefaultAcknowledgement(
+        const std::string& id, const javelin::jmap::calendar::Alert& alert) const
+    {
+        // JMAP Calendars §6.2: dismissing a default alert stores an acknowledged copy under the
+        // default's id. It records state for the default and is not an event notification.
+        return alert.acknowledged.has_value() && m_defaultAlerts.contains(id);
+    }
+
+    CalendarNotificationEditor::Alerts CalendarNotificationEditor::visibleEventAlerts() const
+    {
+        auto alerts = m_eventAlerts;
+        std::erase_if(alerts, [this](const auto& entry)
+                      { return isDefaultAcknowledgement(entry.first, entry.second); });
+        return alerts;
+    }
+
     void CalendarNotificationEditor::captureEventAlerts()
     {
-        m_eventAlerts = eventAlertsFromRows();
+        auto alerts = eventAlertsFromRows();
+        for (const auto& [id, alert] : m_eventAlerts)
+            if (isDefaultAcknowledgement(id, alert))
+                alerts.try_emplace(id, alert);
+        m_eventAlerts = std::move(alerts);
     }
 
     void CalendarNotificationEditor::updateEnabledState()
