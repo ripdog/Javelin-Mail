@@ -4,6 +4,8 @@
 #include <QStringList>
 #include <QTextDocument>
 
+#include <algorithm>
+#include <optional>
 #include <vector>
 
 namespace javelin::gui::compose
@@ -102,11 +104,19 @@ namespace javelin::gui::compose
         // tens of seconds. Tables nested beyond this depth are reduced to plain blocks.
         constexpr int maximumTableNesting = 2;
 
+        struct OpenTableElement
+        {
+            bool table = false;
+            bool flattened = false;
+        };
+
         [[nodiscard]] QString flattenDeeplyNestedTables(const QString& html)
         {
+            // A quoted attribute value may contain `>`. Only a quote that starts an attribute value
+            // opens one, so the stray quotes of malformed markup do not swallow the document.
             static const QRegularExpression tableTag{
-                QStringLiteral(
-                    "<(/?)(table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col)\\b[^>]*>"),
+                QStringLiteral("<(/?)(table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col)\\b"
+                               "(?:=\\s*+\"[^\"]*+\"|=\\s*+'[^']*+'|[^>])*+>"),
                 QRegularExpression::CaseInsensitiveOption};
 
             if (!html.contains(QStringLiteral("<table"), Qt::CaseInsensitive))
@@ -114,7 +124,51 @@ namespace javelin::gui::compose
 
             QString result;
             result.reserve(html.size());
-            std::vector<bool> flattenedTables;
+            // Open tables and cells, innermost last. A cell's end tag also ends any table left
+            // unclosed inside it, so one unclosed inner table does not nest every later table.
+            std::vector<OpenTableElement> open;
+            const auto innermostTableFlattened = [&open]
+            {
+                for (auto element = open.rbegin(); element != open.rend(); ++element)
+                {
+                    if (element->table)
+                        return element->flattened;
+                }
+                return false;
+            };
+            const auto openTables = [&open]
+            { return std::ranges::count_if(open, &OpenTableElement::table); };
+            const auto closeImplicitly = [&result](const OpenTableElement& element)
+            {
+                if (element.table && !element.flattened)
+                    result.append(QStringLiteral("</table>"));
+                else if (!element.table && element.flattened)
+                    result.append(QStringLiteral("</div>"));
+            };
+            const auto closeOpenCell = [&open, &closeImplicitly]
+            {
+                if (!open.empty() && !open.back().table)
+                {
+                    closeImplicitly(open.back());
+                    open.pop_back();
+                }
+            };
+            // Pops through the innermost element of the given kind, closing the elements left
+            // open inside it. Returns the matched element, or nothing when none is open.
+            const auto closeThrough = [&open, &closeImplicitly](const bool table)
+            {
+                const auto match =
+                    std::ranges::find(open.rbegin(), open.rend(), table, &OpenTableElement::table);
+                if (match == open.rend())
+                    return std::optional<OpenTableElement>{};
+                const auto matched = *match;
+                const auto first = match.base() - 1;
+                for (auto element = open.end() - 1; element != first; --element)
+                    closeImplicitly(*element);
+                open.erase(first, open.end());
+                return std::optional{matched};
+            };
+
             qsizetype previousEnd = 0;
             auto matches = tableTag.globalMatch(html);
             while (matches.hasNext())
@@ -129,32 +183,55 @@ namespace javelin::gui::compose
                 {
                     if (closing)
                     {
-                        const bool flattened = !flattenedTables.empty() && flattenedTables.back();
-                        if (!flattenedTables.empty())
-                            flattenedTables.pop_back();
-                        if (!flattened)
+                        const auto table = closeThrough(true);
+                        if (!table.has_value() || !table->flattened)
                             result.append(match.capturedView());
                     }
                     else
                     {
-                        const bool flattened =
-                            static_cast<int>(flattenedTables.size()) >= maximumTableNesting;
-                        flattenedTables.push_back(flattened);
+                        const bool flattened = openTables() >= maximumTableNesting;
+                        open.push_back({.table = true, .flattened = flattened});
                         if (!flattened)
                             result.append(match.capturedView());
                     }
                     continue;
                 }
-                if (flattenedTables.empty() || !flattenedTables.back())
+
+                const bool cell = name == QStringLiteral("td") || name == QStringLiteral("th") ||
+                                  name == QStringLiteral("caption");
+                if (cell && closing)
                 {
-                    result.append(match.capturedView());
+                    const auto element = closeThrough(false);
+                    const bool flattened =
+                        element.has_value() ? element->flattened : innermostTableFlattened();
+                    if (flattened)
+                        result.append(QStringLiteral("</div>"));
+                    else
+                        result.append(match.capturedView());
                     continue;
                 }
-                if (name == QStringLiteral("td") || name == QStringLiteral("th") ||
-                    name == QStringLiteral("caption"))
-                    result.append(closing ? QStringLiteral("</div>") : QStringLiteral("<div>"));
+
+                // Any other table structure tag ends a cell whose end tag was omitted.
+                closeOpenCell();
+                const bool flattened = innermostTableFlattened();
+                if (cell)
+                {
+                    open.push_back({.table = false, .flattened = flattened});
+                    if (flattened)
+                        result.append(QStringLiteral("<div>"));
+                    else
+                        result.append(match.capturedView());
+                    continue;
+                }
+                if (!flattened)
+                    result.append(match.capturedView());
             }
             result.append(html.sliced(previousEnd));
+            while (!open.empty())
+            {
+                closeImplicitly(open.back());
+                open.pop_back();
+            }
             return result;
         }
 
