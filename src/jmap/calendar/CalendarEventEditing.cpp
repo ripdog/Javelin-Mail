@@ -139,6 +139,12 @@ namespace javelin::jmap::calendar
     bool eventEditableWithRights(const CalendarEvent& event, const CalendarRights& rights,
                                  const std::string_view calendarAddress)
     {
+        return event.isOrigin && eventRemovableWithRights(event, rights, calendarAddress);
+    }
+
+    bool eventRemovableWithRights(const CalendarEvent& event, const CalendarRights& rights,
+                                  const std::string_view calendarAddress)
+    {
         if (!event.isOrigin && eventInvitesAddress(event, calendarAddress))
             return false;
         if (rights.mayWriteAll)

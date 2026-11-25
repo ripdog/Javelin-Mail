@@ -84,7 +84,7 @@ TEST_CASE("calendar owner and invitation classification are independent of isOri
 TEST_CASE("calendar editability follows write-all write-own and invitation rights")
 {
     javelin::jmap::calendar::CalendarEvent event;
-    event.isOrigin = false;
+    event.isOrigin = true;
     const javelin::jmap::calendar::CalendarRights writeOwn{.mayWriteOwn = true};
     const javelin::jmap::calendar::CalendarRights writeAll{.mayWriteAll = true};
     const javelin::jmap::calendar::CalendarRights readOnly;
@@ -100,6 +100,18 @@ TEST_CASE("calendar editability follows write-all write-own and invitation right
     CHECK(javelin::jmap::calendar::eventEditableWithRights(event, writeAll, "other@example.test"));
     CHECK_FALSE(
         javelin::jmap::calendar::eventEditableWithRights(event, writeOwn, "other@example.test"));
+}
+
+TEST_CASE("events whose scheduling is owned elsewhere permit only per-user edits")
+{
+    javelin::jmap::calendar::CalendarEvent event;
+    event.isOrigin = false;
+    const javelin::jmap::calendar::CalendarRights writeAll{.mayWriteAll = true,
+                                                           .mayWriteOwn = true};
+
+    CHECK_FALSE(
+        javelin::jmap::calendar::eventEditableWithRights(event, writeAll, "alice@example.test"));
+    CHECK(javelin::jmap::calendar::eventRemovableWithRights(event, writeAll, "alice@example.test"));
 }
 
 TEST_CASE("attendee edits preserve matching scheduling records and owners")

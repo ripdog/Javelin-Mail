@@ -120,6 +120,23 @@ namespace javelin::gui::shell
                 });
         }
 
+        [[nodiscard]] bool
+        canRemoveEvent(const javelin::jmap::calendar::CalendarEvent& event,
+                       const std::vector<javelin::jmap::calendar::Calendar>& calendars,
+                       const std::string_view configuredAddress)
+        {
+            return std::ranges::any_of(calendars,
+                                       [&event, configuredAddress](const auto& calendar)
+                                       {
+                                           const auto membership =
+                                               event.calendarIds.find(calendar.id);
+                                           return membership != event.calendarIds.end() &&
+                                                  membership->second &&
+                                                  javelin::jmap::calendar::eventRemovableWithRights(
+                                                      event, calendar.myRights, configuredAddress);
+                                       });
+        }
+
         [[nodiscard]] bool canRsvp(const javelin::jmap::calendar::CalendarEvent& event,
                                    const std::vector<javelin::jmap::calendar::Calendar>& calendars,
                                    const std::string_view configuredAddress)
@@ -734,6 +751,7 @@ namespace javelin::gui::shell
             participant &&
             actionEvent->attendees[*participant].participationStatus == "needs-action";
         const bool editable = canEditEvent(*actionEvent, *calendars, participantAddress);
+        const bool removable = canRemoveEvent(*actionEvent, *calendars, participantAddress);
         const bool rsvp = !editable && canRsvp(*actionEvent, *calendars, participantAddress);
         const bool canDuplicate =
             std::ranges::any_of(*calendars, [&writable](const auto& calendar)
@@ -786,7 +804,7 @@ namespace javelin::gui::shell
             if (id == QStringLiteral("calendar_event_copy_details"))
                 return &m_eventContextActions->copyDetails;
             if (id == QStringLiteral("calendar_event_delete"))
-                return editable ? &m_eventContextActions->deleteEvent : nullptr;
+                return removable ? &m_eventContextActions->deleteEvent : nullptr;
             return nullptr;
         };
 

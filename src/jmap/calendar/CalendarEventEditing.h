@@ -21,9 +21,16 @@ namespace javelin::jmap::calendar
     [[nodiscard]] bool eventHasOwner(const CalendarEvent& event);
     [[nodiscard]] bool eventInvitesAddress(const CalendarEvent& event,
                                            std::string_view calendarAddress);
+    /// Whether the user may edit non-per-user properties. draft-ietf-jmap-calendars-26 §5.9:
+    /// when isOrigin is false, clients MUST NOT allow editing anything but per-user properties.
     [[nodiscard]] bool eventEditableWithRights(const CalendarEvent& event,
                                                const CalendarRights& rights,
                                                std::string_view calendarAddress);
+    /// Whether the user may remove the event from their calendars. Invitations addressed to the
+    /// user are declined instead of removed.
+    [[nodiscard]] bool eventRemovableWithRights(const CalendarEvent& event,
+                                                const CalendarRights& rights,
+                                                std::string_view calendarAddress);
 
     [[nodiscard]] std::vector<std::string>
     editableAttendeeAddresses(const std::vector<Attendee>& attendees);
