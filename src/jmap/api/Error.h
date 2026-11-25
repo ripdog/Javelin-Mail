@@ -19,6 +19,16 @@ namespace javelin::jmap::api
         ResponseDecodingFailed,
     };
 
+    // RFC 8620 §3.6.1: a request-level error is an RFC 7807 problem details object.
+    struct ProblemDetails
+    {
+        std::string type;
+        std::optional<std::string> limit = std::nullopt;
+        std::optional<std::string> detail = std::nullopt;
+    };
+
+    inline constexpr std::string_view jmapRequestErrorPrefix = "urn:ietf:params:jmap:error:";
+
     struct TransportError
     {
         TransportErrorCode code;
@@ -26,7 +36,17 @@ namespace javelin::jmap::api
         std::optional<int> httpStatus = std::nullopt;
         std::optional<int> networkError = std::nullopt;
         std::optional<std::chrono::seconds> retryAfter = std::nullopt;
+        std::optional<ProblemDetails> problem = std::nullopt;
     };
+
+    // The JMAP request-level error type without its URN prefix, such as "limit".
+    [[nodiscard]] constexpr std::optional<std::string_view>
+    jmapRequestErrorType(const TransportError& error)
+    {
+        if (!error.problem.has_value() || !error.problem->type.starts_with(jmapRequestErrorPrefix))
+            return std::nullopt;
+        return std::string_view{error.problem->type}.substr(jmapRequestErrorPrefix.size());
+    }
 
     enum class AuthErrorCode
     {

@@ -112,9 +112,26 @@ namespace javelin::jmap
         else if (error.code == api::TransportErrorCode::ResponseDecodingFailed)
             code = OperationErrorCode::ProtocolViolation;
 
+        auto message = QString::fromStdString(error.message);
+        if (const auto requestError = api::jmapRequestErrorType(error))
+        {
+            // RFC 8620 §3.6.1 request-level errors: the server processed none of the request.
+            if (*requestError == "unknownCapability")
+                code = OperationErrorCode::UnsupportedCapability;
+            else if (*requestError == "limit")
+                code = OperationErrorCode::InvalidRequest;
+            else
+                code = OperationErrorCode::ProtocolViolation;
+            if (*requestError == "limit" && error.problem->limit.has_value())
+                message = QStringLiteral("The request exceeded the server limit %1.")
+                              .arg(QString::fromStdString(*error.problem->limit));
+            else if (error.problem->detail.has_value())
+                message = QString::fromStdString(*error.problem->detail);
+        }
+
         return {
             .code = code,
-            .message = QString::fromStdString(error.message),
+            .message = std::move(message),
             .httpStatus = error.httpStatus,
             .retryAfter = error.retryAfter,
         };

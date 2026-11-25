@@ -4,6 +4,8 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
 #endif
+#include <glaze/glaze.hpp>
+
 #include <QCoroNetworkReply>
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
@@ -49,6 +51,29 @@ namespace javelin::jmap::api
                 return std::nullopt;
             return parseRetryAfter(reply.rawHeader(QByteArrayLiteral("Retry-After")),
                                    QDateTime::currentDateTimeUtc());
+        }
+
+        struct RawProblemDetails
+        {
+            std::string type;
+            std::optional<std::string> limit;
+            std::optional<std::string> detail;
+        };
+
+        [[nodiscard]] std::optional<ProblemDetails> problemDetails(QNetworkReply& reply,
+                                                                   const QByteArray& body)
+        {
+            const auto contentType =
+                reply.header(QNetworkRequest::ContentTypeHeader).toString().toLower();
+            if (!contentType.contains(QLatin1String("json")) || body.isEmpty())
+                return std::nullopt;
+            RawProblemDetails raw;
+            if (glz::read<glz::opts{.error_on_unknown_keys = false}>(raw, body.toStdString()) ||
+                raw.type.empty())
+                return std::nullopt;
+            return ProblemDetails{.type = std::move(raw.type),
+                                  .limit = std::move(raw.limit),
+                                  .detail = std::move(raw.detail)};
         }
 
         template <typename Response>
@@ -124,6 +149,8 @@ namespace javelin::jmap::api
                     statusCode.isValid() ? std::optional{statusCode.toInt()} : std::nullopt,
                 .networkError = static_cast<int>(reply.error()),
                 .retryAfter = retryAfter(reply),
+                .problem =
+                    statusCode.isValid() ? problemDetails(reply, reply.readAll()) : std::nullopt,
             };
         }
 
@@ -462,6 +489,7 @@ namespace javelin::jmap::api
                 .httpStatus = statusCode,
                 .networkError = static_cast<int>(reply->error()),
                 .retryAfter = retryAfter(*reply),
+                .problem = problemDetails(*reply, responseBody),
             };
         }
 
@@ -569,6 +597,7 @@ namespace javelin::jmap::api
                 .httpStatus = statusCode,
                 .networkError = static_cast<int>(reply->error()),
                 .retryAfter = retryAfter(*reply),
+                .problem = problemDetails(*reply, responseBody),
             };
         }
 

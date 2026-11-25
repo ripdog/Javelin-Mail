@@ -125,3 +125,61 @@ TEST_CASE("invalidating one account's connections leaves other accounts' request
     REQUIRE(otherError != nullptr);
     CHECK(otherError->code == javelin::jmap::api::TransportErrorCode::Cancelled);
 }
+
+TEST_CASE("a JMAP request-level error keeps its problem details", "[jmap][transport]")
+{
+    ensureApplication();
+    QTcpServer server;
+    REQUIRE(server.listen(QHostAddress::LocalHost));
+    QObject::connect(
+        &server, &QTcpServer::newConnection, &server,
+        [&server]
+        {
+            while (auto* socket = server.nextPendingConnection())
+            {
+                QObject::connect(
+                    socket, &QTcpSocket::readyRead, socket,
+                    [socket]
+                    {
+                        static_cast<void>(socket->readAll());
+                        const QByteArray body = QByteArrayLiteral(
+                            R"({"type":"urn:ietf:params:jmap:error:limit","limit":"maxSizeRequest","status":400})");
+                        socket->write(
+                            QByteArrayLiteral("HTTP/1.1 400 Bad Request\r\nContent-Type: "
+                                              "application/problem+json\r\nConnection: close\r\n"
+                                              "Content-Length: ") +
+                            QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                        socket->disconnectFromHost();
+                    });
+            }
+        });
+
+    QNetworkAccessManager networkAccessManager;
+    javelin::jmap::api::QtNetworkTransport transport{networkAccessManager};
+    std::optional<javelin::jmap::api::TransportResult> result;
+    QObject context;
+    QCoro::connect(
+        transport.send({
+            .method = javelin::jmap::api::HttpMethod::Post,
+            .url = QUrl{QStringLiteral("http://127.0.0.1:%1/api").arg(server.serverPort())},
+            .headers = {},
+            .body = QByteArrayLiteral("{}"),
+            .authentication = javelin::jmap::api::BearerAuthentication{.accountId = "account-a",
+                                                                       .accessToken = "token"},
+            .cancellation = {},
+            .dispatched = {},
+        }),
+        &context,
+        [&result](javelin::jmap::api::TransportResult value) { result = std::move(value); });
+    REQUIRE(waitUntil([&result] { return result.has_value(); }));
+
+    const auto* error = std::get_if<javelin::jmap::api::TransportError>(&*result);
+    REQUIRE(error != nullptr);
+    CHECK(error->httpStatus == std::optional{400});
+    REQUIRE(error->problem.has_value());
+    CHECK(error->problem->type == "urn:ietf:params:jmap:error:limit");
+    CHECK(error->problem->limit == std::optional<std::string>{"maxSizeRequest"});
+    CHECK(javelin::jmap::api::jmapRequestErrorType(*error) ==
+          std::optional<std::string_view>{"limit"});
+}
+

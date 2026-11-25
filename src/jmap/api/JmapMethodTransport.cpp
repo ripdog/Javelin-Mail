@@ -42,6 +42,9 @@ namespace javelin::jmap::api::detail
         std::optional<std::string> title;
         std::optional<std::string> detail;
         std::optional<int> status;
+        // RFC 7807 problem `type` and the RFC 8620 §3.6.1 `limit` of a RequestError.
+        std::optional<std::string> problemType;
+        std::optional<std::string> limit;
     };
 } // namespace javelin::jmap::api::detail
 
@@ -50,7 +53,7 @@ template <> struct glz::meta<javelin::jmap::api::detail::WebSocketMessageHeader>
     using T = javelin::jmap::api::detail::WebSocketMessageHeader;
     static constexpr auto value =
         glz::object("@type", &T::type, "requestId", &T::requestId, "title", &T::title, "detail",
-                    &T::detail, "status", &T::status);
+                    &T::detail, "status", &T::status, "type", &T::problemType, "limit", &T::limit);
 };
 
 namespace javelin::jmap::api::detail
@@ -710,6 +713,23 @@ namespace javelin::jmap::api
                                 co_return finish(
                                     decodingError("Failed to parse JMAP WebSocket request error"),
                                     true, false);
+                            }
+                            if (header.problemType.has_value())
+                            {
+                                // The server processed none of the request (RFC 8620 §3.6.1).
+                                co_return finish(
+                                    TransportError{
+                                        .code = TransportErrorCode::HttpFailure,
+                                        .message = requestErrorMessage(header).toStdString(),
+                                        .httpStatus = header.status,
+                                        .problem =
+                                            ProblemDetails{
+                                                .type = *header.problemType,
+                                                .limit = header.limit,
+                                                .detail = header.detail,
+                                            },
+                                    },
+                                    true, true);
                             }
                             co_return finish(
                                 invalidResponseError(requestErrorMessage(header).toStdString()),

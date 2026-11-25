@@ -2509,8 +2509,18 @@ namespace javelin::jmap
         const auto envelopeResult = co_await methodCaller.call(apiRequestContext, requestBuilder);
         if (const auto* error = std::get_if<javelin::jmap::api::TransportError>(&envelopeResult))
         {
-            if (const auto transitionError =
-                    transitionSubmittedMutations(javelin::jmap::sync::MutationStatus::Unknown))
+            // A request-level error proves the server processed none of the request
+            // (RFC 8620 §3.6.1). A limit may clear once the Session limits are refetched; the
+            // other request-level errors would reject the same request again.
+            const auto requestError = javelin::jmap::api::jmapRequestErrorType(*error);
+            if (requestError.has_value() && *requestError != "limit")
+            {
+                if (const auto rejectionError = rejectSubmittedMutations())
+                    co_return *rejectionError;
+            }
+            else if (const auto transitionError = transitionSubmittedMutations(
+                         requestError.has_value() ? javelin::jmap::sync::MutationStatus::Pending
+                                                  : javelin::jmap::sync::MutationStatus::Unknown))
             {
                 co_return *transitionError;
             }
