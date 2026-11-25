@@ -915,7 +915,26 @@ namespace javelin::jmap::sync
                                          works, calls, callsPerRequest, representativeLimit);
         if (auto* error = std::get_if<OperationError>(&firstRound))
             co_return std::move(*error);
-        auto fetchedEmails = std::get<std::vector<FetchedEmails>>(std::move(firstRound));
+        // Groups are merged in round order so a later server copy of an Email replaces an earlier
+        // one. Each work item's full query result is tagged with the round that fetched it.
+        std::vector<std::size_t> fetchRounds(works.size(), 0);
+        const auto tagFetchRound = [&works, &fetchRounds](const std::size_t round)
+        {
+            for (std::size_t index = 0; index < works.size(); ++index)
+            {
+                if (fetchRounds[index] == 0 && works[index].fetch.has_value())
+                    fetchRounds[index] = round;
+            }
+        };
+        tagFetchRound(1);
+        static_cast<void>(std::get<std::vector<FetchedEmails>>(std::move(firstRound)));
+        std::unordered_set<std::string> firstRoundEmailIds;
+        for (const auto& work : works)
+        {
+            if (work.fetch.has_value() && !work.failure.has_value())
+                for (const auto& email : work.fetch->emails)
+                    firstRoundEmailIds.insert(email.id);
+        }
 
         std::vector<std::string> insertedIds;
         for (auto& work : works)
@@ -965,7 +984,7 @@ namespace javelin::jmap::sync
         std::vector<std::string> missingIds;
         for (auto& id : insertedIds)
         {
-            if (!cachedInserted.contains(id))
+            if (!cachedInserted.contains(id) && !firstRoundEmailIds.contains(id))
                 missingIds.push_back(std::move(id));
         }
 
@@ -991,6 +1010,7 @@ namespace javelin::jmap::sync
                              missingIds.begin() + static_cast<std::ptrdiff_t>(end)},
             });
         }
+        std::vector<FetchedEmails> secondRoundGets;
         if (!calls.empty())
         {
             auto secondRound =
@@ -998,8 +1018,53 @@ namespace javelin::jmap::sync
                                              works, calls, callsPerRequest, representativeLimit);
             if (auto* error = std::get_if<OperationError>(&secondRound))
                 co_return std::move(*error);
-            for (auto& fetched : std::get<std::vector<FetchedEmails>>(secondRound))
-                fetchedEmails.push_back(std::move(fetched));
+            secondRoundGets = std::get<std::vector<FetchedEmails>>(std::move(secondRound));
+        }
+        tagFetchRound(2);
+
+        // An addition can be destroyed or moved between Email/queryChanges and Email/get, so
+        // Email/get reports it notFound. That is an ordinary race: re-query those mailboxes in
+        // full rather than failing them.
+        std::unordered_set<std::string> fetchedEmailIds = firstRoundEmailIds;
+        for (const auto& group : secondRoundGets)
+            for (const auto& email : group.emails)
+                fetchedEmailIds.insert(email.id);
+        for (std::size_t index = 0; index < works.size(); ++index)
+        {
+            if (fetchRounds[index] == 2 && !works[index].failure.has_value())
+                for (const auto& email : works[index].fetch->emails)
+                    fetchedEmailIds.insert(email.id);
+        }
+        calls.clear();
+        for (std::size_t index = 0; index < works.size(); ++index)
+        {
+            auto& work = works[index];
+            if (work.reconciliation != MailboxReconciliation::QueryChanges ||
+                work.failure.has_value())
+                continue;
+            const auto omitted = std::ranges::any_of(
+                work.rebased.insertedEmailIds, [&cachedInserted, &fetchedEmailIds](const auto& id)
+                { return !cachedInserted.contains(id) && !fetchedEmailIds.contains(id); });
+            if (!omitted)
+                continue;
+            work.reconciliation = MailboxReconciliation::FullQuery;
+            calls.push_back({
+                .kind = RefreshCallKind::FullQuery,
+                .mailboxIndex = index,
+                .emailIds = {},
+            });
+        }
+        if (!calls.empty())
+        {
+            qInfo().noquote() << "Email/get omitted additions to"
+                              << static_cast<qulonglong>(calls.size())
+                              << "mailbox windows; re-querying them in full";
+            auto thirdRound =
+                co_await executeRefreshCalls(m_methodCaller, m_apiRequestContext, remoteAccountId,
+                                             works, calls, callsPerRequest, representativeLimit);
+            if (auto* error = std::get_if<OperationError>(&thirdRound))
+                co_return std::move(*error);
+            tagFetchRound(3);
         }
 
         const auto refreshCurrent = consistencyRepository.isCurrent(refreshFence);
@@ -1008,14 +1073,25 @@ namespace javelin::jmap::sync
         if (!std::get<bool>(refreshCurrent))
             co_return supersededBatchRefresh();
 
-        for (const auto& work : works)
+        std::vector<FetchedEmails> fetchedEmails;
+        const auto appendFetchGroups =
+            [&works, &fetchRounds, &fetchedEmails](const std::size_t round)
         {
-            if (work.fetch.has_value() && !work.failure.has_value())
-                fetchedEmails.push_back({
-                    .state = work.fetch->emailState,
-                    .emails = work.fetch->emails,
-                });
-        }
+            for (std::size_t index = 0; index < works.size(); ++index)
+            {
+                const auto& work = works[index];
+                if (fetchRounds[index] == round && !work.failure.has_value())
+                    fetchedEmails.push_back({
+                        .state = work.fetch->emailState,
+                        .emails = work.fetch->emails,
+                    });
+            }
+        };
+        appendFetchGroups(1);
+        appendFetchGroups(2);
+        for (auto& group : secondRoundGets)
+            fetchedEmails.push_back(std::move(group));
+        appendFetchGroups(3);
         // One server copy per Email: the last group that returned it wins, and pending patches are
         // reconciled once against that copy at the state of the group that returned it.
         // Reconciling again would compare a patch against its own projection and accept it.
