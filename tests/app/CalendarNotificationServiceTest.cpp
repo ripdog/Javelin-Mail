@@ -228,7 +228,7 @@ namespace
             .calendarIds = {{"work", true}},
             .title = "Uncached reminder",
             .description = std::nullopt,
-            .location = std::nullopt,
+            .locations = {},
             .start = {.value = "2026-09-03T10:00:00"},
             .duration = {.value = "PT30M"},
             .timeZone = javelin::jmap::calendar::TimeZoneId{.value = "Etc/UTC"},

@@ -8,10 +8,21 @@
 #include <QSqlQuery>
 #include <QTimeZone>
 
+#include <algorithm>
+#include <utility>
+#include <vector>
+
 namespace javelin::jmap::cache
 {
     namespace
     {
+        // The schema constrains the column; an unrecognised value is treated as never-evaluated.
+        calendar::AlertTriggerKind triggerKind(const QVariant& value)
+        {
+            return calendar::alertTriggerKindFromName(value.toString().toStdString())
+                .value_or(calendar::AlertTriggerKind::Unknown);
+        }
+
         DatabaseError queryError(const QString& operation, const QSqlQuery& query)
         {
             return {.code = DatabaseErrorCode::QueryFailed,
@@ -236,34 +247,50 @@ namespace javelin::jmap::cache
             "c.calendar_id=d.calendar_id WHERE d.account_id=:account AND d.calendar_id=:calendar "
             "AND c.is_subscribed=1 AND d.alert_id=:alert AND d.without_time=:without_time LIMIT "
             "1"));
-        bool foundDefault = false;
-        for (const auto& [calendarId, present] : event.calendarIds)
+        const auto findDefault = [&](const std::string_view id) -> std::optional<DatabaseError>
         {
-            if (!present)
-                continue;
-            defaults.bindValue(QStringLiteral(":account"),
-                               QString::fromStdString(std::string{accountId}));
-            defaults.bindValue(QStringLiteral(":calendar"), QString::fromStdString(calendarId));
-            defaults.bindValue(QStringLiteral(":alert"),
-                               QString::fromStdString(std::string{alertId}));
-            defaults.bindValue(QStringLiteral(":without_time"), event.showWithoutTime ? 1 : 0);
-            if (!defaults.exec())
-                return queryError(QStringLiteral("Read pushed calendar default alert"), defaults);
-            if (defaults.next())
+            for (const auto& [calendarId, present] : event.calendarIds)
             {
-                foundDefault = true;
-                break;
+                if (!present)
+                    continue;
+                defaults.bindValue(QStringLiteral(":account"),
+                                   QString::fromStdString(std::string{accountId}));
+                defaults.bindValue(QStringLiteral(":calendar"), QString::fromStdString(calendarId));
+                defaults.bindValue(QStringLiteral(":alert"),
+                                   QString::fromStdString(std::string{id}));
+                defaults.bindValue(QStringLiteral(":without_time"), event.showWithoutTime ? 1 : 0);
+                if (!defaults.exec())
+                    return queryError(QStringLiteral("Read pushed calendar default alert"),
+                                      defaults);
+                if (defaults.next())
+                    return std::nullopt;
             }
-        }
-        if (!foundDefault)
+            defaults.finish();
+            return std::nullopt;
+        };
+        if (const auto databaseError = findDefault(alertId))
+            return *databaseError;
+        if (!defaults.isValid())
+        {
+            // JMAP Calendars §6.1: with default alerts in use, an event alert still applies when
+            // it is related to one of the defaults.
+            const auto related = event.alerts.find(std::string{alertId});
+            if (related == event.alerts.end())
+                return std::optional<calendar::Alert>{std::nullopt};
+            for (const auto& [parentId, relation] : related->second.relatedTo)
+            {
+                if (const auto databaseError = findDefault(parentId))
+                    return *databaseError;
+                if (defaults.isValid())
+                    return std::optional{related->second};
+            }
             return std::optional<calendar::Alert>{std::nullopt};
+        }
 
         calendar::Alert alert{
             .id = std::string{alertId},
             .action = defaults.value(0).toString().toStdString(),
-            .triggerKind = defaults.value(1).toString() == QStringLiteral("absolute")
-                               ? calendar::AlertTriggerKind::Absolute
-                               : calendar::AlertTriggerKind::Offset,
+            .triggerKind = triggerKind(defaults.value(1)),
             .relativeTo = defaults.value(2).toString().toStdString(),
             .offset = defaults.value(3).isNull()
                           ? std::nullopt
@@ -367,9 +394,7 @@ namespace javelin::jmap::cache
                     calendar::Alert alert{
                         .id = alertId,
                         .action = defaults.value(1).toString().toStdString(),
-                        .triggerKind = defaults.value(2).toString() == QStringLiteral("absolute")
-                                           ? calendar::AlertTriggerKind::Absolute
-                                           : calendar::AlertTriggerKind::Offset,
+                        .triggerKind = triggerKind(defaults.value(2)),
                         .relativeTo = defaults.value(3).toString().toStdString(),
                         .offset =
                             defaults.value(4).isNull()
@@ -393,6 +418,19 @@ namespace javelin::jmap::cache
                         alert.acknowledged = overridden->second.acknowledged;
                     effectiveAlerts.emplace(alertId, std::move(alert));
                 }
+                // JMAP Calendars §6.1: event alerts related to a default alert remain in effect.
+                std::vector<std::pair<std::string, calendar::Alert>> related;
+                for (const auto& [alertId, alert] : parsed.value->alerts)
+                {
+                    if (effectiveAlerts.contains(alertId))
+                        continue;
+                    if (std::ranges::any_of(alert.relatedTo,
+                                            [&effectiveAlerts](const auto& relation)
+                                            { return effectiveAlerts.contains(relation.first); }))
+                        related.emplace_back(alertId, alert);
+                }
+                for (auto& [alertId, alert] : related)
+                    effectiveAlerts.emplace(std::move(alertId), std::move(alert));
             }
             else
             {

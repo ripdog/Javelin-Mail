@@ -7,7 +7,9 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDateTimeEdit>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -394,4 +396,73 @@ TEST_CASE("event default notification warning opens direct calendar configuratio
                                               QStringLiteral("Save failed"));
     CHECK_FALSE(warning->isHidden());
     CHECK(configure->isEnabled());
+}
+
+TEST_CASE("event editor keeps untouched timing, description and location encodings",
+          "[gui][calendar]")
+{
+    const javelin::jmap::calendar::Calendar calendar{
+        .accountId = "account",
+        .id = "calendar",
+        .name = "Calendar",
+        .description = std::nullopt,
+        .color = std::nullopt,
+        .sortOrder = 0,
+        .isSubscribed = true,
+        .isVisible = true,
+        .isDefault = true,
+        .timeZone = std::nullopt,
+        .defaultAlertsWithTime = {},
+        .defaultAlertsWithoutTime = {},
+        .myRights = {.mayWriteAll = true},
+    };
+    javelin::jmap::calendar::CalendarEvent event;
+    event.accountId = "account";
+    event.id = "event";
+    event.uid = "uid";
+    event.calendarIds = {{"calendar", true}};
+    event.title = "Event";
+    event.description = "  Agenda\n";
+    event.start = {.value = "2026-08-21T12:00:00"};
+    event.duration = {.value = "PT1H"};
+    event.timeZone = javelin::jmap::calendar::TimeZoneId{.value = "Pacific/Auckland"};
+    event.locations = {
+        {"L1",
+         {.name = "Room 1",
+          .otherProperties = {.values = {{"@type", R"("Location")"},
+                                         {"coordinates", R"("geo:1,2")"}}}}},
+    };
+
+    javelin::gui::calendar::EventDialog dialog{{calendar}};
+    dialog.setEvent(event);
+
+    SECTION("adding a reminder changes nothing else")
+    {
+        auto* add = dialog.findChild<QPushButton*>(QStringLiteral("addNotification"));
+        REQUIRE(add != nullptr);
+        add->click();
+        const auto edited = dialog.eventDocument();
+        CHECK(edited.alerts.size() == 1);
+        CHECK(edited.start == event.start);
+        CHECK(edited.duration.value == "PT1H");
+        CHECK(edited.description == event.description);
+        CHECK(edited.locations == event.locations);
+    }
+
+    SECTION("a changed end and location are re-encoded in place")
+    {
+        auto* end = dialog.findChild<QComboBox*>(QStringLiteral("eventEndTime"));
+        auto* location = dialog.findChild<QLineEdit*>(QStringLiteral("eventLocation"));
+        REQUIRE(end != nullptr);
+        REQUIRE(location != nullptr);
+        end->setCurrentText(QStringLiteral("13:30"));
+        location->setText(QStringLiteral("Room 2"));
+        const auto edited = dialog.eventDocument();
+        CHECK(edited.duration.value == "PT5400S");
+        REQUIRE(edited.locations.size() == 1);
+        REQUIRE(edited.locations.contains("L1"));
+        CHECK(edited.locations.at("L1").name == "Room 2");
+        CHECK(edited.locations.at("L1").otherProperties ==
+              event.locations.at("L1").otherProperties);
+    }
 }

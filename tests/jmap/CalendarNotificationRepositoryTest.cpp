@@ -81,7 +81,7 @@ TEST_CASE("calendar notification scans expose the next exact trigger and sync co
         .calendarIds = {{"work", true}},
         .title = "Stand-up",
         .description = std::nullopt,
-        .location = std::nullopt,
+        .locations = {},
         .start = {.value = "2026-07-28T10:00:00"},
         .duration = {.value = "PT30M"},
         .timeZone = javelin::jmap::calendar::TimeZoneId{.value = "Etc/UTC"},

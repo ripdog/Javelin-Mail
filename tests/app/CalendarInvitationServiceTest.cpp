@@ -472,9 +472,8 @@ TEST_CASE("calendar invitation service resolves the next recurring occurrence fo
             continue;
         ++eventReads;
         REQUIRE(calls.size() == 2);
-        CHECK(calls[0].arguments.find(R"("recurrenceOverrides")") != std::string::npos);
-        CHECK(calls[0].arguments.find(R"("utcStart")") == std::string::npos);
-        CHECK(calls[0].arguments.find(R"("utcEnd")") == std::string::npos);
+        // Every stored property, which excludes the computed UTC times.
+        CHECK(calls[0].arguments.find(R"("properties")") == std::string::npos);
         CHECK(calls[1].callId == "calendar-invitation-event-get-timing");
         CHECK(calls[1].arguments.find(R"("properties":["id","utcStart","utcEnd"])") !=
               std::string::npos);

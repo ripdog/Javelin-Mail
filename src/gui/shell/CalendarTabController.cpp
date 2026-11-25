@@ -378,9 +378,11 @@ namespace javelin::gui::shell
                     }()
                                                  : QString{};
                     agendaEvent.organizer = std::move(organizer);
-                    agendaEvent.location = detailEvent != nullptr && detailEvent->location
-                                               ? QString::fromStdString(*detailEvent->location)
-                                               : QString{};
+                    const auto location =
+                        detailEvent != nullptr
+                            ? javelin::jmap::calendar::primaryLocationName(*detailEvent)
+                            : std::nullopt;
+                    agendaEvent.location = location ? QString::fromStdString(*location) : QString{};
                     agendaEvent.description =
                         detailEvent != nullptr && detailEvent->description
                             ? QString::fromStdString(*detailEvent->description)
@@ -1004,9 +1006,8 @@ namespace javelin::gui::shell
                             QLocale{}.toString(start.date(), QLocale::LongFormat),
                             QLocale{}.toString(start.time(), QLocale::ShortFormat)),
             };
-            if (selectedEvent.location && !selectedEvent.location->empty())
-                details.push_back(
-                    i18n("Location: %1", QString::fromStdString(*selectedEvent.location)));
+            if (const auto location = javelin::jmap::calendar::primaryLocationName(selectedEvent))
+                details.push_back(i18n("Location: %1", QString::fromStdString(*location)));
             if (selectedEvent.organizerCalendarAddress ||
                 std::ranges::any_of(selectedEvent.attendees,
                                     [](const auto& attendee) { return attendee.isOwner; }))
@@ -1049,6 +1050,7 @@ namespace javelin::gui::shell
             auto task = m_calendarCommandPort.updateCalendarEvent(
                 ownerAccountId, {.accountId = calendarAccountId,
                                  .event = std::move(moved),
+                                 .base = *foundEvent,
                                  .operationGroupId = std::nullopt,
                                  .ifInState = std::nullopt,
                                  .materialization = materialization});
@@ -1090,6 +1092,7 @@ namespace javelin::gui::shell
                 auto task = m_calendarCommandPort.updateCalendarEvent(
                     ownerAccountId, {.accountId = calendarAccountId,
                                      .event = std::move(updated),
+                                     .base = *foundEvent,
                                      .operationGroupId = std::nullopt,
                                      .ifInState = std::nullopt,
                                      .materialization = materialization});
@@ -1149,6 +1152,9 @@ namespace javelin::gui::shell
         duplicate.recurrenceId.reset();
         duplicate.uid.clear();
         duplicate.isOrigin = true;
+        // A duplicate is a new event: it inherits content, not the original's revision history.
+        for (const auto* property : {"created", "updated", "sequence"})
+            duplicate.otherProperties.values.erase(property);
         if (!canEditEvent(*foundEvent, *calendars, participantAddress))
         {
             duplicate.organizerCalendarAddress.reset();
@@ -1754,7 +1760,7 @@ namespace javelin::gui::shell
                     .calendarIds = {{destination.id, true}},
                     .title = {},
                     .description = std::nullopt,
-                    .location = std::nullopt,
+                    .locations = {},
                     .start = {.value = start.toString(Qt::ISODate).toStdString()},
                     .duration = {.value =
                                      QStringLiteral("PT%1S").arg(start.secsTo(end)).toStdString()},
@@ -1999,6 +2005,7 @@ namespace javelin::gui::shell
                               account->ownerAccountId,
                               {.accountId = account->accountId,
                                .event = editedEvent,
+                               .base = baseEvent,
                                .operationGroupId = std::nullopt,
                                .ifInState = std::nullopt,
                                .materialization =

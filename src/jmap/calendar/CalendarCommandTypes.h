@@ -55,6 +55,9 @@ namespace javelin::jmap::calendar
     {
         std::string accountId;
         CalendarEvent event;
+        /// The snapshot the edit was derived from. The daemon sends only the changes from base to
+        /// event, rebased over the current cache, so concurrent server changes are not reverted.
+        CalendarEvent base;
         std::optional<std::string> operationGroupId;
         std::optional<std::string> ifInState;
         std::optional<CalendarRangeMaterialization> materialization;

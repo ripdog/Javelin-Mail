@@ -646,13 +646,14 @@ namespace javelin::app
         if (!event)
             co_return;
 
+        auto acknowledged = javelin::jmap::calendar::acknowledgeAlert(
+            *event, candidate.alert,
+            {.value = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString()});
         auto result = co_await m_calendarEvents.updateCalendarEvent(
             candidate.ownerAccountId,
             {.accountId = candidate.accountId,
-             .event = javelin::jmap::calendar::acknowledgeAlert(
-                 std::move(*event), candidate.alert,
-                 {.value =
-                      QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString()}),
+             .event = std::move(acknowledged),
+             .base = std::move(*event),
              .operationGroupId = std::nullopt,
              .ifInState = std::nullopt,
              .materialization = std::nullopt},

@@ -95,11 +95,16 @@ TEST_CASE("calendar editability follows write-all write-own and invitation right
 
     event.attendees = {attendee("owner", "owner@example.test", true),
                        attendee("me", "alice@example.test")};
-    CHECK_FALSE(
-        javelin::jmap::calendar::eventEditableWithRights(event, writeAll, "alice@example.test"));
     CHECK(javelin::jmap::calendar::eventEditableWithRights(event, writeAll, "other@example.test"));
     CHECK_FALSE(
         javelin::jmap::calendar::eventEditableWithRights(event, writeOwn, "other@example.test"));
+
+    event.isOrigin = false;
+    CHECK_FALSE(
+        javelin::jmap::calendar::eventEditableWithRights(event, writeAll, "alice@example.test"));
+    CHECK_FALSE(
+        javelin::jmap::calendar::eventRemovableWithRights(event, writeAll, "alice@example.test"));
+    CHECK(javelin::jmap::calendar::eventRemovableWithRights(event, writeAll, "other@example.test"));
 }
 
 TEST_CASE("events whose scheduling is owned elsewhere permit only per-user edits")
@@ -279,7 +284,7 @@ TEST_CASE("occurrence edits create an override without changing the base event")
     CHECK(occurrence.title == std::optional<std::string>{"Moved meeting"});
 }
 
-TEST_CASE("deleting one occurrence preserves its existing override as an exclusion")
+TEST_CASE("deleting one occurrence replaces its existing override with a bare exclusion")
 {
     javelin::jmap::calendar::CalendarEvent base;
     base.id = "series";
@@ -296,11 +301,12 @@ TEST_CASE("deleting one occurrence preserves its existing override as an exclusi
     const auto result =
         javelin::jmap::calendar::excludeOccurrence(base, {.value = "2026-07-14T09:00:00"});
 
+    // RFC 8984 §4.3.5: an excluded override MUST NOT patch any other property.
     const auto& occurrence = result.recurrenceOverrides.at("2026-07-14T09:00:00");
     CHECK(occurrence.excluded);
-    CHECK(occurrence.start ==
-          javelin::jmap::calendar::LocalDateTime{.value = "2026-07-14T10:00:00"});
-    CHECK(occurrence.title == std::optional<std::string>{"Changed"});
+    CHECK_FALSE(occurrence.start.has_value());
+    CHECK_FALSE(occurrence.duration.has_value());
+    CHECK_FALSE(occurrence.title.has_value());
 }
 
 TEST_CASE("occurrence edits only override properties that differ from the series")

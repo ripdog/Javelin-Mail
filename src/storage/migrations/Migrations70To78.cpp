@@ -194,6 +194,34 @@ namespace javelin::jmap::cache::migrations
                             "s.mailbox_id=mailbox_query_windows.mailbox_id)"),
                     },
             },
+            MigrationStep{
+                .version = 78,
+                .name = QStringLiteral("calendar_default_alert_unknown_trigger"),
+                .statements =
+                    {
+                        // RFC 8984 §4.5.2 UnknownTrigger alerts are retained so that edits of other
+                        // default alerts leave them in place on the server.
+                        QStringLiteral("ALTER TABLE calendar_default_alerts RENAME TO "
+                                       "calendar_default_alerts_v77"),
+                        QStringLiteral(
+                            "CREATE TABLE calendar_default_alerts (account_id TEXT NOT NULL,"
+                            "calendar_id TEXT NOT NULL,alert_id TEXT NOT NULL,without_time "
+                            "INTEGER NOT NULL CHECK(without_time IN (0,1)),action TEXT NOT "
+                            "NULL,trigger_kind TEXT NOT NULL CHECK(trigger_kind IN "
+                            "('offset','absolute','unknown')),relative_to TEXT NOT NULL,offset "
+                            "TEXT,trigger_at TEXT,acknowledged TEXT,PRIMARY KEY(account_id,"
+                            "calendar_id,alert_id,without_time),FOREIGN KEY(account_id,"
+                            "calendar_id) REFERENCES calendars(account_id,calendar_id) ON "
+                            "DELETE CASCADE) STRICT"),
+                        QStringLiteral(
+                            "INSERT INTO calendar_default_alerts(account_id,calendar_id,alert_id,"
+                            "without_time,action,trigger_kind,relative_to,offset,trigger_at,"
+                            "acknowledged) SELECT account_id,calendar_id,alert_id,without_time,"
+                            "action,trigger_kind,relative_to,offset,trigger_at,acknowledged FROM "
+                            "calendar_default_alerts_v77"),
+                        QStringLiteral("DROP TABLE calendar_default_alerts_v77"),
+                    },
+            },
         };
     }
 } // namespace javelin::jmap::cache::migrations

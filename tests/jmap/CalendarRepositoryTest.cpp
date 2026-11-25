@@ -47,7 +47,7 @@ namespace
                 .calendarIds = {{"work", true}},
                 .title = "Event " + id,
                 .description = std::nullopt,
-                .location = std::nullopt,
+                .locations = {},
                 .start = {.value = std::move(start)},
                 .duration = {.value = "PT1H"},
                 .timeZone = javelin::jmap::calendar::TimeZoneId{.value = "Pacific/Auckland"},
@@ -1768,6 +1768,125 @@ TEST_CASE("calendar reminders are claimed once and can be snoozed or dismissed",
     CHECK(std::ranges::find(afterPushCandidates, "event-2",
                             &javelin::jmap::cache::CalendarNotificationCandidate::eventId) ==
           afterPushCandidates.end());
+}
+
+TEST_CASE("calendar default reminders keep related snoozes and unknown default triggers",
+          "[jmap][calendar][notification]")
+{
+    using javelin::jmap::calendar::Alert;
+    using javelin::jmap::calendar::AlertTriggerKind;
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open(
+        {.connectionName = QStringLiteral("calendar-notification-default-snooze"),
+         .databasePath = directory.filePath(QStringLiteral("cache.sqlite3"))});
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    REQUIRE(QSqlQuery{connection.database()}.exec(QStringLiteral(
+        "INSERT INTO accounts (account_id,email_address,session_url,is_primary) VALUES "
+        "('a1','alice@example.test','https://example.test/jmap',1)")));
+
+    const auto offsetAlert = [](std::string id, std::string offset)
+    {
+        return Alert{.id = id,
+                     .action = "display",
+                     .triggerKind = AlertTriggerKind::Offset,
+                     .relativeTo = "start",
+                     .offset = javelin::jmap::calendar::Duration{.value = std::move(offset)},
+                     .when = std::nullopt,
+                     .acknowledged = std::nullopt};
+    };
+    Alert unknownDefault{.id = "legacy",
+                         .action = "display",
+                         .triggerKind = AlertTriggerKind::Unknown,
+                         .relativeTo = "start",
+                         .offset = std::nullopt,
+                         .when = std::nullopt,
+                         .acknowledged = std::nullopt};
+    javelin::jmap::cache::CalendarRepository calendars{connection};
+    const javelin::jmap::calendar::Calendar calendar{
+        .accountId = "a1",
+        .id = "work",
+        .name = "Work",
+        .description = std::nullopt,
+        .color = std::nullopt,
+        .sortOrder = 0,
+        .isSubscribed = true,
+        .isVisible = true,
+        .isDefault = true,
+        .timeZone = javelin::jmap::calendar::TimeZoneId{.value = "Etc/UTC"},
+        .defaultAlertsWithTime = {{"default-alert", offsetAlert("default-alert", "-PT10M")},
+                                  {"legacy", unknownDefault}},
+        .defaultAlertsWithoutTime = {},
+        .myRights = {.mayReadFreeBusy = true, .mayReadItems = true}};
+    REQUIRE_FALSE(calendars.replaceCalendars("a1", "c1", {calendar}).has_value());
+
+    const auto listed = calendars.listCalendars("a1");
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::calendar::Calendar>>(listed));
+    const auto& stored = std::get<std::vector<javelin::jmap::calendar::Calendar>>(listed);
+    REQUIRE(stored.size() == 1);
+    CHECK(stored.front().defaultAlertsWithTime == calendar.defaultAlertsWithTime);
+
+    // The default fired at 09:50 and was snoozed (JMAP Calendars §6.3) until 10:02.
+    auto snoozedEvent = event("event-1", "2026-07-18T10:00:00");
+    snoozedEvent.timeZone = javelin::jmap::calendar::TimeZoneId{.value = "Etc/UTC"};
+    snoozedEvent.utcStart = javelin::jmap::calendar::UtcInstant{.value = "2026-07-18T10:00:00Z"};
+    snoozedEvent.utcEnd = javelin::jmap::calendar::UtcInstant{.value = "2026-07-18T11:00:00Z"};
+    snoozedEvent.useDefaultAlerts = true;
+    auto acknowledged = offsetAlert("default-alert", "-PT10M");
+    acknowledged.acknowledged =
+        javelin::jmap::calendar::UtcInstant{.value = "2026-07-18T09:51:00Z"};
+    Alert snooze{.id = "snooze",
+                 .action = "display",
+                 .triggerKind = AlertTriggerKind::Absolute,
+                 .relativeTo = "start",
+                 .offset = std::nullopt,
+                 .when = javelin::jmap::calendar::UtcInstant{.value = "2026-07-18T10:02:00Z"},
+                 .acknowledged = std::nullopt};
+    snooze.relatedTo = {{"default-alert", {{"snooze", true}}}};
+    snoozedEvent.alerts = {{"default-alert", acknowledged},
+                           {"snooze", snooze},
+                           {"ignored", offsetAlert("ignored", "-PT5M")}};
+    auto snoozedOccurrence = occurrence("event-1", "2026-07-18T10:00:00");
+    snoozedOccurrence.localEnd = {.value = "2026-07-18T11:00:00"};
+    snoozedOccurrence.utcStart =
+        javelin::jmap::calendar::UtcInstant{.value = "2026-07-18T10:00:00Z"};
+    snoozedOccurrence.utcEnd = javelin::jmap::calendar::UtcInstant{.value = "2026-07-18T11:00:00Z"};
+    REQUIRE_FALSE(calendars
+                      .reconcileWindow({.accountId = "a1",
+                                        .start = {.value = "2026-07-01T00:00:00"},
+                                        .end = {.value = "2026-08-01T00:00:00"},
+                                        .displayTimeZone = {.value = "Etc/UTC"},
+                                        .queryState = "q1",
+                                        .eventState = "e1",
+                                        .events = {snoozedEvent},
+                                        .occurrences = {snoozedOccurrence}})
+                      .has_value());
+    retainForReminders(connection, {"event-1"});
+
+    javelin::jmap::cache::CalendarNotificationRepository notifications{connection};
+    const auto claimed = notifications.claimDue(
+        QDateTime::fromString(QStringLiteral("2026-07-18T10:05:00Z"), Qt::ISODate));
+    REQUIRE(
+        std::holds_alternative<std::vector<javelin::jmap::cache::CalendarNotificationCandidate>>(
+            claimed));
+    const auto& candidates =
+        std::get<std::vector<javelin::jmap::cache::CalendarNotificationCandidate>>(claimed);
+    REQUIRE(candidates.size() == 1);
+    CHECK(candidates.front().alertId == "snooze");
+
+    const auto snoozeAlert = notifications.effectiveAlert("a1", snoozedEvent, "snooze");
+    REQUIRE(std::holds_alternative<std::optional<Alert>>(snoozeAlert));
+    CHECK(std::get<std::optional<Alert>>(snoozeAlert) == std::optional{snooze});
+    const auto ignoredAlert = notifications.effectiveAlert("a1", snoozedEvent, "ignored");
+    REQUIRE(std::holds_alternative<std::optional<Alert>>(ignoredAlert));
+    CHECK_FALSE(std::get<std::optional<Alert>>(ignoredAlert).has_value());
+    const auto defaultAlert = notifications.effectiveAlert("a1", snoozedEvent, "default-alert");
+    REQUIRE(std::holds_alternative<std::optional<Alert>>(defaultAlert));
+    REQUIRE(std::get<std::optional<Alert>>(defaultAlert).has_value());
+    CHECK(std::get<std::optional<Alert>>(defaultAlert)->acknowledged == acknowledged.acknowledged);
 }
 
 TEST_CASE("calendar reminders use their actual trigger rather than occurrence start bounds",

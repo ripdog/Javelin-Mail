@@ -152,6 +152,19 @@ namespace javelin::jmap::calendar
             return QJsonDocument{root}.toJson(QJsonDocument::Compact).toStdString();
         }
 
+        // The cache keeps only the modelled scheduling fields of default alerts, so server state is
+        // compared with a cache-derived payload in that form.
+        DefaultAlertMap cachedDefaultAlerts(DefaultAlertMap alerts)
+        {
+            for (auto& [id, alert] : alerts)
+            {
+                alert.relatedTo.clear();
+                alert.otherTriggerProperties = {};
+                alert.otherProperties = {};
+            }
+            return alerts;
+        }
+
         std::optional<DefaultAlertMap> defaultAlertMapFromJson(const QJsonValue& value)
         {
             if (!value.isObject())
@@ -306,37 +319,11 @@ namespace javelin::jmap::calendar
             return operationError(value);
         }
 
-        // JMAP Calendars forbids requesting "recurrenceOverrides" together with "utcStart" or
-        // "utcEnd". Base events need their overrides, so they are read with these properties
-        // and their UTC timing is read by a separate timing get in the same request.
-        const std::vector<std::string>& calendarEventDefinitionProperties()
-        {
-            static const std::vector<std::string> properties{
-                "id",
-                "baseEventId",
-                "recurrenceId",
-                "uid",
-                "calendarIds",
-                "title",
-                "description",
-                "locations",
-                "start",
-                "duration",
-                "timeZone",
-                "showWithoutTime",
-                "isDraft",
-                "isOrigin",
-                "status",
-                "organizerCalendarAddress",
-                "useDefaultAlerts",
-                "alerts",
-                "recurrenceRule",
-                "recurrenceOverrides",
-                "participants",
-            };
-            return properties;
-        }
-
+        // Base events are read without a property list: draft-ietf-jmap-calendars-26 §5.7 then
+        // returns every stored JSCalendar property except the computed UTC times, so properties
+        // the model does not interpret survive the cache and later writes. Their UTC timing is
+        // read by a separate timing get in the same request, because "recurrenceOverrides" must
+        // not be requested together with "utcStart" or "utcEnd".
         // Reads whose overrides are not needed: server-expanded instances, whose
         // "recurrenceOverrides" the server returns as null, and post-update timing reads.
         const std::vector<std::string>& calendarEventTimedProperties()
@@ -401,8 +388,8 @@ namespace javelin::jmap::calendar
                     {.accountId = accountId,
                      .ids = batch,
                      .idsReference = std::nullopt,
-                     .properties = baseEvents ? calendarEventDefinitionProperties()
-                                              : calendarEventTimedProperties(),
+                     .properties =
+                         baseEvents ? std::nullopt : std::optional{calendarEventTimedProperties()},
                      .recurrenceOverridesBefore = std::nullopt,
                      .recurrenceOverridesAfter = std::nullopt,
                      .reduceParticipants = false,
@@ -1345,6 +1332,13 @@ namespace javelin::jmap::calendar
                         authoritativeRangeMaterializationRequired ||
                         projectedEvent.recurrenceRule.has_value() ||
                         !projectedEvent.recurrenceOverrides.empty();
+                    if (hasSingleOccurrence(projectedEvent))
+                    {
+                        // Like a move, the projection added the single occurrence to every
+                        // window whose display time zone compares directly with its timing.
+                        restrictExactWindowsTo(projectedEvent.timeZone);
+                        continue;
+                    }
                 }
 
                 if (record.kind == CalendarMutationKind::Destroy)
@@ -2627,23 +2621,6 @@ namespace javelin::jmap::calendar
         std::string calendarId, std::unordered_map<std::string, Alert> withTime,
         std::unordered_map<std::string, Alert> withoutTime)
     {
-        const auto validDefaults = [](const auto& alerts)
-        {
-            return std::ranges::all_of(alerts,
-                                       [](const auto& item)
-                                       {
-                                           const auto& [id, alert] = item;
-                                           return !id.empty() && alert.id == id &&
-                                                  alert.triggerKind == AlertTriggerKind::Offset &&
-                                                  alert.offset.has_value() &&
-                                                  !alert.when.has_value();
-                                       });
-        };
-        if (!validDefaults(withTime) || !validDefaults(withoutTime))
-            co_return error(OperationErrorCode::InvalidUserInput,
-                            QStringLiteral("Calendar default notifications must be relative to the "
-                                           "event start or end."));
-
         const auto listed = m_reader.calendars(accountId);
         if (const auto* serviceError = std::get_if<OperationError>(&listed))
             co_return *serviceError;
@@ -2657,6 +2634,30 @@ namespace javelin::jmap::calendar
                 OperationErrorCode::PermissionDenied,
                 QStringLiteral(
                     "Subscribe to the calendar before changing its default notifications."));
+
+        // Alerts this client cannot model (absolute or unknown triggers) may remain untouched;
+        // only entries the change adds or edits must be relative offsets.
+        const auto validDefaults = [](const auto& previous, const auto& desired)
+        {
+            return std::ranges::all_of(
+                desired,
+                [&previous](const auto& item)
+                {
+                    const auto& [id, alert] = item;
+                    if (id.empty() || alert.id != id)
+                        return false;
+                    if (const auto existing = previous.find(id);
+                        existing != previous.end() && existing->second == alert)
+                        return true;
+                    return alert.triggerKind == AlertTriggerKind::Offset &&
+                           alert.offset.has_value() && !alert.when.has_value();
+                });
+        };
+        if (!validDefaults(selected->defaultAlertsWithTime, withTime) ||
+            !validDefaults(selected->defaultAlertsWithoutTime, withoutTime))
+            co_return error(OperationErrorCode::InvalidUserInput,
+                            QStringLiteral("Calendar default notifications must be relative to the "
+                                           "event start or end."));
 
         const auto sessionResult = loadSession(m_connection, ownerAccountId);
         if (const auto* serviceError = std::get_if<OperationError>(&sessionResult))
@@ -2701,8 +2702,13 @@ namespace javelin::jmap::calendar
             .update = {{calendarId,
                         {.isSubscribed = std::nullopt,
                          .color = std::nullopt,
-                         .defaultAlertsWithTime = withTime,
-                         .defaultAlertsWithoutTime = withoutTime}}},
+                         .defaultAlertsWithTime =
+                             api::CalendarSetRequest::DefaultAlertsChange{
+                                 .previous = selected->defaultAlertsWithTime, .desired = withTime},
+                         .defaultAlertsWithoutTime =
+                             api::CalendarSetRequest::DefaultAlertsChange{
+                                 .previous = selected->defaultAlertsWithoutTime,
+                                 .desired = withoutTime}}}},
             .destroy = {},
             .onDestroyRemoveEvents = false,
             .onSuccessSetIsDefault = std::nullopt,
@@ -3682,8 +3688,10 @@ namespace javelin::jmap::calendar
                         if (calendar == calendars.list.end() || !desired.has_value())
                             co_return summary;
                         const auto status =
-                            calendar->defaultAlertsWithTime == desired->first &&
-                                    calendar->defaultAlertsWithoutTime == desired->second
+                            cachedDefaultAlerts(calendar->defaultAlertsWithTime) ==
+                                        desired->first &&
+                                    cachedDefaultAlerts(calendar->defaultAlertsWithoutTime) ==
+                                        desired->second
                                 ? sync::MutationStatus::Accepted
                                 : sync::MutationStatus::Rejected;
                         auto resolveResult = sync::MutationProjectionTransaction::begin(
@@ -4312,6 +4320,16 @@ namespace javelin::jmap::calendar
         if (!previous)
             co_return error(OperationErrorCode::InvalidRequest,
                             QStringLiteral("The calendar event is no longer in the cache."));
+        if (command.base.id != eventId)
+            co_return error(OperationErrorCode::InvalidRequest,
+                            QStringLiteral("The calendar edit does not name its base event."));
+        if (command.base != *previous)
+        {
+            auto rebased = rebaseCalendarEventUpdate(command.base, command.event, *previous);
+            if (auto* rebaseError = std::get_if<OperationError>(&rebased))
+                co_return std::move(*rebaseError);
+            command.event = std::get<CalendarEvent>(std::move(rebased));
+        }
         const bool privateOnly = onlyPerUserPropertiesChanged(*previous, command.event);
         const auto calendarsResult = repository.listCalendars(command.accountId);
         if (const auto* cacheError = std::get_if<cache::DatabaseError>(&calendarsResult))

@@ -32,6 +32,13 @@ namespace javelin::jmap::calendar
                                                 const CalendarRights& rights,
                                                 std::string_view calendarAddress);
 
+    /// The name of the first named location, ordered by location id.
+    [[nodiscard]] std::optional<std::string> primaryLocationName(const CalendarEvent& event);
+    /// Renames the primary location in place, keeping its id and other properties, or adds a
+    /// location when none is named. An absent name removes the name, and the location too when
+    /// nothing else describes it.
+    void setPrimaryLocationName(CalendarEvent& event, std::optional<std::string> name);
+
     [[nodiscard]] std::vector<std::string>
     editableAttendeeAddresses(const std::vector<Attendee>& attendees);
 
@@ -56,7 +63,11 @@ namespace javelin::jmap::calendar
     [[nodiscard]] std::optional<LocalDateTime>
     localEndOf(const LocalDateTime& start, const Duration& duration,
                const std::optional<TimeZoneId>& timeZone);
+    /// Stable cache encoding of an alert trigger kind.
+    [[nodiscard]] std::string_view alertTriggerKindName(AlertTriggerKind kind);
+    [[nodiscard]] std::optional<AlertTriggerKind> alertTriggerKindFromName(std::string_view name);
 
+    /// The trigger instant, or an invalid QDateTime when the alert has no evaluable trigger.
     [[nodiscard]] QDateTime alertTrigger(const Alert& alert, const QDateTime& startsAt,
                                          const QDateTime& endsAt, const QTimeZone& timeZone);
     [[nodiscard]] CalendarEvent acknowledgeAlert(CalendarEvent event, Alert alert,

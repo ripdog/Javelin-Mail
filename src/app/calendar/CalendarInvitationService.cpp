@@ -93,34 +93,6 @@ namespace javelin::app
             co_return std::get<Response>(read);
         }
 
-        // JMAP Calendars forbids requesting "recurrenceOverrides" together with "utcStart" or
-        // "utcEnd"; getEvents reads UTC timing with a separate timing get in the same request.
-        [[nodiscard]] const std::vector<std::string>& eventProperties()
-        {
-            static const std::vector<std::string> properties{"id",
-                                                             "baseEventId",
-                                                             "recurrenceId",
-                                                             "uid",
-                                                             "calendarIds",
-                                                             "title",
-                                                             "description",
-                                                             "locations",
-                                                             "start",
-                                                             "duration",
-                                                             "timeZone",
-                                                             "showWithoutTime",
-                                                             "isDraft",
-                                                             "isOrigin",
-                                                             "status",
-                                                             "organizerCalendarAddress",
-                                                             "useDefaultAlerts",
-                                                             "alerts",
-                                                             "recurrenceRule",
-                                                             "recurrenceOverrides",
-                                                             "participants"};
-            return properties;
-        }
-
         [[nodiscard]] const std::vector<std::string>& notificationProperties()
         {
             static const std::vector<std::string> properties{
@@ -169,7 +141,12 @@ namespace javelin::app
                     javelin::jmap::api::calendarEventGet({.accountId = accountId,
                                                           .ids = batch,
                                                           .idsReference = std::nullopt,
-                                                          .properties = eventProperties(),
+                                                          // All stored properties, so
+                                                          // unmodelled ones survive writes
+                                                          // (draft-ietf-jmap-calendars-26
+                                                          // §5.7). UTC timing needs a separate
+                                                          // get: it excludes overrides.
+                                                          .properties = std::nullopt,
                                                           .recurrenceOverridesBefore = std::nullopt,
                                                           .recurrenceOverridesAfter = std::nullopt,
                                                           .reduceParticipants = false,

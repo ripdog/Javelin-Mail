@@ -1,5 +1,7 @@
 #include "jmap/api/CalendarMethods.h"
 #include "FixtureReader.h"
+#include "jmap/api/PatchObject.h"
+#include "jmap/calendar/CalendarEventEditing.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -304,6 +306,37 @@ TEST_CASE("calendar get parses draft-26 rights", "[jmap][calendar]")
     CHECK_FALSE(parsed.value->list.front().myRights.mayDelete);
 }
 
+TEST_CASE("calendar and event maps may be null", "[jmap][calendar]")
+{
+    const auto calendars = javelin::jmap::api::parseCalendarGetResponse(
+        R"({"accountId":"a1","state":"c2","list":[{"id":"work","name":"Work","defaultAlertsWithTime":null,"defaultAlertsWithoutTime":null,"myRights":{"mayReadItems":true}}],"notFound":[]})");
+    REQUIRE(calendars.ok());
+    REQUIRE(calendars.value->list.size() == 1);
+    CHECK(calendars.value->list.front().defaultAlertsWithTime.empty());
+
+    const auto events = javelin::jmap::api::parseCalendarEventGetResponse(
+        R"({"accountId":"a1","state":"e2","list":[{"@type":"Event","id":"e1","uid":"u1","calendarIds":{"work":true},"title":"Plain","start":"2026-03-02T09:00:00","duration":"PT1H","participants":null,"alerts":null,"locations":null}],"notFound":[]})");
+    REQUIRE(events.ok());
+    REQUIRE(events.value->list.size() == 1);
+    CHECK(events.value->list.front().attendees.empty());
+    CHECK(events.value->list.front().alerts.empty());
+    CHECK(events.value->list.front().locations.empty());
+}
+
+TEST_CASE("omitted alert actions and participation statuses take RFC 8984 defaults",
+          "[jmap][calendar]")
+{
+    const auto events = javelin::jmap::api::parseCalendarEventGetResponse(
+        R"({"accountId":"a1","state":"e2","list":[{"@type":"Event","id":"e1","uid":"u1","calendarIds":{"work":true},"title":"Defaults","start":"2026-03-02T09:00:00","duration":"PT1H","isOrigin":true,"alerts":{"a1":{"@type":"Alert","trigger":{"@type":"OffsetTrigger","offset":"-PT15M"}}},"participants":{"p1":{"@type":"Participant","calendarAddress":"mailto:guest@example.test","roles":{"attendee":true}}}}],"notFound":[]})");
+    REQUIRE(events.ok());
+    REQUIRE(events.value->list.size() == 1);
+    const auto& event = events.value->list.front();
+    REQUIRE(event.alerts.contains("a1"));
+    CHECK(event.alerts.at("a1").action == "display");
+    REQUIRE(event.attendees.size() == 1);
+    CHECK(event.attendees.front().participationStatus == "needs-action");
+}
+
 TEST_CASE("calendar set changes the server default through the draft argument", "[jmap][calendar]")
 {
     const auto method = javelin::jmap::api::calendarSet({.accountId = "a1",
@@ -400,38 +433,127 @@ TEST_CASE("calendar set serializes server calendar color updates", "[jmap][calen
 
 TEST_CASE("calendar set serializes calendar default notifications", "[jmap][calendar]")
 {
-    const std::unordered_map<std::string, javelin::jmap::calendar::Alert> timed{
-        {"reminder",
-         {.id = "reminder",
-          .action = "display",
-          .triggerKind = javelin::jmap::calendar::AlertTriggerKind::Offset,
-          .relativeTo = "start",
-          .offset = javelin::jmap::calendar::Duration{.value = "-PT15M"},
-          .when = std::nullopt,
-          .acknowledged = std::nullopt}},
+    using javelin::jmap::api::CalendarSetRequest;
+    using javelin::jmap::calendar::Alert;
+    using javelin::jmap::calendar::AlertTriggerKind;
+    const auto offsetAlert = [](std::string id, std::string offset)
+    {
+        return Alert{.id = id,
+                     .action = "display",
+                     .triggerKind = AlertTriggerKind::Offset,
+                     .relativeTo = "start",
+                     .offset = javelin::jmap::calendar::Duration{.value = std::move(offset)},
+                     .when = std::nullopt,
+                     .acknowledged = std::nullopt};
     };
-    const auto method = javelin::jmap::api::calendarSet({
-        .accountId = "a1",
-        .ifInState = "c1",
-        .create = {},
-        .update = {{"work",
-                    {.isSubscribed = std::nullopt,
-                     .color = std::nullopt,
-                     .defaultAlertsWithTime = timed,
-                     .defaultAlertsWithoutTime =
-                         std::unordered_map<std::string, javelin::jmap::calendar::Alert>{}}}},
-        .destroy = {},
-        .onDestroyRemoveEvents = false,
-        .onSuccessSetIsDefault = std::nullopt,
-    });
+    const auto serialize = [](std::optional<CalendarSetRequest::DefaultAlertsChange> withTime,
+                              std::optional<CalendarSetRequest::DefaultAlertsChange> withoutTime)
+    {
+        return javelin::jmap::api::calendarSet({
+            .accountId = "a1",
+            .ifInState = "c1",
+            .create = {},
+            .update = {{"work",
+                        {.isSubscribed = std::nullopt,
+                         .color = std::nullopt,
+                         .defaultAlertsWithTime = std::move(withTime),
+                         .defaultAlertsWithoutTime = std::move(withoutTime)}}},
+            .destroy = {},
+            .onDestroyRemoveEvents = false,
+            .onSuccessSetIsDefault = std::nullopt,
+        });
+    };
 
-    REQUIRE(method.has_value());
-    CHECK(method->arguments.find(R"("defaultAlertsWithTime":{"reminder")") != std::string::npos);
-    CHECK(method->arguments.find(R"("@type":"OffsetTrigger")") != std::string::npos);
-    CHECK(method->arguments.find(R"("offset":"-PT15M")") != std::string::npos);
-    CHECK(method->arguments.find(R"("defaultAlertsWithoutTime":{})") != std::string::npos);
-    CHECK(method->arguments.find(R"("isSubscribed")") == std::string::npos);
-    CHECK(method->arguments.find(R"("color")") == std::string::npos);
+    SECTION("a map with no known previous entries is written whole")
+    {
+        const auto method = serialize(
+            CalendarSetRequest::DefaultAlertsChange{
+                .previous = {}, .desired = {{"reminder", offsetAlert("reminder", "-PT15M")}}},
+            CalendarSetRequest::DefaultAlertsChange{.previous = {}, .desired = {}});
+        REQUIRE(method.has_value());
+        INFO(method->arguments);
+        CHECK(
+            method->arguments.find(
+                R"("update":{"work":{"defaultAlertsWithTime":{"reminder":{"@type":"Alert","action":"display","trigger":{"@type":"OffsetTrigger","relativeTo":"start","offset":"-PT15M"}}}}})") !=
+            std::string::npos);
+    }
+
+    SECTION("changed entries are patched by their own paths")
+    {
+        Alert unknown{.id = "legacy",
+                      .action = "display",
+                      .triggerKind = AlertTriggerKind::Unknown,
+                      .relativeTo = "start",
+                      .offset = std::nullopt,
+                      .when = std::nullopt,
+                      .acknowledged = std::nullopt};
+        unknown.otherTriggerProperties.values.emplace("@type", R"("example.com:Trigger")");
+        const std::unordered_map<std::string, Alert> previous{
+            {"reminder", offsetAlert("reminder", "-PT15M")},
+            {"legacy", unknown},
+            {"gone", offsetAlert("gone", "-PT1H")}};
+        const std::unordered_map<std::string, Alert> desired{
+            {"reminder", offsetAlert("reminder", "-PT30M")},
+            {"legacy", unknown},
+            {"added", offsetAlert("added", "PT0S")}};
+        const auto method = serialize(
+            CalendarSetRequest::DefaultAlertsChange{.previous = previous, .desired = desired},
+            std::nullopt);
+        REQUIRE(method.has_value());
+        INFO(method->arguments);
+        CHECK(
+            method->arguments.find(
+                R"("defaultAlertsWithTime/added":{"@type":"Alert","action":"display","trigger":{"@type":"OffsetTrigger","relativeTo":"start","offset":"PT0S"}})") !=
+            std::string::npos);
+        CHECK(method->arguments.find(R"("defaultAlertsWithTime/gone":null)") != std::string::npos);
+        CHECK(method->arguments.find(R"("defaultAlertsWithTime/reminder":{)") != std::string::npos);
+        CHECK(method->arguments.find(R"("offset":"-PT30M")") != std::string::npos);
+        CHECK(method->arguments.find("legacy") == std::string::npos);
+        CHECK(method->arguments.find(R"("defaultAlertsWithTime":)") == std::string::npos);
+        CHECK(method->arguments.find(R"("defaultAlertsWithoutTime)") == std::string::npos);
+        CHECK(method->arguments.find(R"("isSubscribed")") == std::string::npos);
+        CHECK(method->arguments.find(R"("color")") == std::string::npos);
+    }
+}
+
+TEST_CASE("calendar alerts preserve unknown triggers and relations", "[jmap][calendar]")
+{
+    const auto parsed = javelin::jmap::api::parseCalendarGetResponse(
+        R"({"accountId":"a1","state":"c1","list":[{"id":"work","name":"Work","isSubscribed":true,"isVisible":true,"isDefault":true,"sortOrder":0,"defaultAlertsWithTime":{"legacy":{"@type":"Alert","trigger":{"@type":"example.com:Trigger","rule":"sunset"},"example.com:tone":"bell"}},"defaultAlertsWithoutTime":null,"myRights":{}}],"notFound":[]})");
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.value->list.size() == 1);
+    const auto& legacy = parsed.value->list.front().defaultAlertsWithTime.at("legacy");
+    CHECK(legacy.action == "display");
+    CHECK(legacy.triggerKind == javelin::jmap::calendar::AlertTriggerKind::Unknown);
+    CHECK(legacy.otherTriggerProperties.values.at("@type") == R"("example.com:Trigger")");
+    CHECK(legacy.otherTriggerProperties.values.at("rule") == R"("sunset")");
+    CHECK(legacy.otherProperties.values.at("example.com:tone") == R"("bell")");
+    CHECK_FALSE(javelin::jmap::calendar::alertTrigger(legacy, QDateTime::currentDateTimeUtc(),
+                                                      QDateTime::currentDateTimeUtc(), {})
+                    .isValid());
+
+    const auto events = javelin::jmap::api::parseCalendarEventGetResponse(
+        R"({"accountId":"a1","state":"e1","list":[{"@type":"Event","id":"e1","uid":"u1","calendarIds":{"work":true},"title":"Snoozed","start":"2026-03-03T09:00:00","duration":"PT1H","useDefaultAlerts":true,"alerts":{"legacy":{"@type":"Alert","acknowledged":"2026-03-03T08:45:00Z","trigger":{"@type":"example.com:Trigger","rule":"sunset"}},"snooze":{"@type":"Alert","trigger":{"@type":"AbsoluteTrigger","when":"2026-03-03T08:55:00Z"},"relatedTo":{"legacy":{"@type":"Relation","relation":{"snooze":true}}}}}}],"notFound":[]})");
+    REQUIRE(events.ok());
+    REQUIRE(events.value->list.size() == 1);
+    auto event = events.value->list.front();
+    const auto& snooze = event.alerts.at("snooze");
+    CHECK(snooze.triggerKind == javelin::jmap::calendar::AlertTriggerKind::Absolute);
+    CHECK(snooze.relatedTo ==
+          std::map<std::string, std::map<std::string, bool>>{{"legacy", {{"snooze", true}}}});
+    CHECK(snooze.otherProperties.values.empty());
+
+    const auto document = javelin::jmap::api::serializeCalendarEventDocument(event);
+    REQUIRE(document.has_value());
+    CHECK(document->find(
+              R"("relatedTo":{"legacy":{"@type":"Relation","relation":{"snooze":true}}})") !=
+          std::string::npos);
+    CHECK(document->find(R"("trigger":{"@type":"example.com:Trigger","rule":"sunset"})") !=
+          std::string::npos);
+    const auto reparsed = javelin::jmap::api::parseCalendarEventDocument("a1", *document);
+    REQUIRE(reparsed.ok());
+    REQUIRE(reparsed.value.has_value());
+    CHECK(reparsed.value->alerts == event.alerts);
 }
 
 TEST_CASE("calendar set serializes creation and destructive deletion", "[jmap][calendar]")
@@ -580,7 +702,11 @@ TEST_CASE("calendar scheduling serializes participant sets and RSVP patches",
     CHECK(created->arguments.find(R"("roles":{"attendee":true})") != std::string::npos);
     CHECK(created->arguments.find(R"("expectReply":true)") != std::string::npos);
     CHECK(created->arguments.find(R"("owner":false)") == std::string::npos);
-    CHECK(created->arguments.find(R"("organizerCalendarAddress")") == std::string::npos);
+    // Recreating a scheduled copy (undoing its deletion) keeps its organizer; omitting it would
+    // let the server make this account the organizer (draft-ietf-jmap-calendars-26 §5.9).
+    CHECK(
+        created->arguments.find(R"("organizerCalendarAddress":"mailto:organizer@example.test")") !=
+        std::string::npos);
 
     auto accepted = previous;
     accepted.attendees.front().participationStatus = "accepted";
@@ -728,7 +854,7 @@ TEST_CASE("calendar set omits server-set event properties", "[jmap][calendar]")
         .calendarIds = {{"work", true}},
         .title = "Planning",
         .description = std::nullopt,
-        .location = std::nullopt,
+        .locations = {},
         .start = {.value = "2026-03-03T09:00:00"},
         .duration = {.value = "PT1H"},
         .timeZone = javelin::jmap::calendar::TimeZoneId{.value = "Pacific/Auckland"},
@@ -770,7 +896,7 @@ TEST_CASE("calendar alert acknowledgements use exact patch paths", "[jmap][calen
         .calendarIds = {{"work", true}},
         .title = "Planning",
         .description = std::nullopt,
-        .location = std::nullopt,
+        .locations = {},
         .start = {.value = "2026-03-03T09:00:00"},
         .duration = {.value = "PT1H"},
         .timeZone = javelin::jmap::calendar::TimeZoneId{.value = "Pacific/Auckland"},
@@ -886,4 +1012,118 @@ TEST_CASE("calendar set serializes occurrence edits as base-series overrides",
     CHECK(method->arguments.find(R"("title":"Moved planning")") != std::string::npos);
     CHECK(method->arguments.find(R"("2026-07-27T09:00:00":{"excluded":true)") != std::string::npos);
     CHECK(method->arguments.find("synthetic") == std::string::npos);
+}
+
+TEST_CASE("calendar writes preserve locations, override entries and unmodelled properties",
+          "[jmap][calendar]")
+{
+    const auto parsed = javelin::jmap::api::parseCalendarEventGetResponse(
+        R"({"accountId":"a1","state":"e2","list":[{"@type":"Event","id":"e1","uid":"u1","calendarIds":{"work":true},"title":"Series","start":"2026-03-03T09:00:00","duration":"PT1H","timeZone":"Europe/Berlin","isOrigin":true,"privacy":"private","sequence":3,"method":"request","virtualLocations":{"v1":{"@type":"VirtualLocation","uri":"https://meet.example.test/1"}},"locations":{"L1":{"@type":"Location","name":"Room 1","coordinates":"geo:1,2"},"L2":{"@type":"Location","coordinates":"geo:3,4"}},"recurrenceRule":{"@type":"RecurrenceRule","frequency":"weekly"},"recurrenceOverrides":{"2026-03-10T09:00:00":{"title":"Moved","description":"Bring slides","participants/p2":null},"2026-03-17T09:00:00":{"description":"Organizer note"}},"participants":{"p1":{"@type":"Participant","calendarAddress":"mailto:me@example.test","participationStatus":"accepted","roles":{"attendee":true}},"p2":{"@type":"Participant","calendarAddress":"mailto:guest@example.test","roles":{"attendee":true}}}}],"notFound":[]})");
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.value->list.size() == 1);
+    const auto event = parsed.value->list.front();
+
+    CHECK(event.locations.size() == 2);
+    CHECK(javelin::jmap::calendar::primaryLocationName(event) == "Room 1");
+    CHECK(event.otherProperties.values.at("privacy") == R"("private")");
+    CHECK(event.otherProperties.values.at("sequence") == "3");
+    CHECK(event.otherProperties.values.contains("virtualLocations"));
+    CHECK_FALSE(event.otherProperties.values.contains("method"));
+    const auto& moved = event.recurrenceOverrides.at("2026-03-10T09:00:00");
+    CHECK(moved.title == "Moved");
+    CHECK(moved.otherPatches.values.at("description") == R"("Bring slides")");
+    CHECK(moved.otherPatches.values.at("participants/p2") == "null");
+
+    const auto patchFor = [&event](const javelin::jmap::calendar::CalendarEvent& edited)
+    {
+        const auto request = javelin::jmap::api::calendarEventSet(
+            {.accountId = "a1",
+             .ifInState = "e2",
+             .create = {},
+             .update = {{"e1", {.previous = event, .event = edited}}},
+             .destroy = {},
+             .sendSchedulingMessages = false});
+        REQUIRE(request.has_value());
+        const auto begin = request->arguments.find(R"("update":{"e1":)");
+        REQUIRE(begin != std::string::npos);
+        const auto end = request->arguments.find(R"(},"destroy")", begin);
+        REQUIRE(end != std::string::npos);
+        return request->arguments.substr(begin + 15, end - begin - 15);
+    };
+
+    SECTION("a title edit sends only the title")
+    {
+        auto edited = event;
+        edited.title = "Renamed";
+        CHECK(patchFor(edited) == R"({"title":"Renamed"})");
+    }
+
+    SECTION("renaming and clearing the location patch the existing entry")
+    {
+        auto renamed = event;
+        javelin::jmap::calendar::setPrimaryLocationName(renamed, "Room 2");
+        CHECK(patchFor(renamed) == R"({"locations/L1/name":"Room 2"})");
+
+        auto cleared = event;
+        javelin::jmap::calendar::setPrimaryLocationName(cleared, std::nullopt);
+        CHECK(patchFor(cleared) == R"({"locations/L1/name":null})");
+    }
+
+    SECTION("an RSVP matching the base keeps the organizer's occurrence override")
+    {
+        const auto responded = javelin::jmap::calendar::setOccurrenceParticipationStatus(
+            event, {.value = "2026-03-17T09:00:00"}, "p1", "accepted");
+        CHECK(responded.recurrenceOverrides.contains("2026-03-17T09:00:00"));
+        CHECK(patchFor(responded) == "{}");
+    }
+
+    SECTION("excluding an overridden occurrence leaves only the exclusion")
+    {
+        const auto excluded =
+            javelin::jmap::calendar::excludeOccurrence(event, {.value = "2026-03-10T09:00:00"});
+        const auto before = javelin::jmap::api::serializeCalendarEventDocument(event);
+        const auto patch = patchFor(excluded);
+        REQUIRE(before.has_value());
+        const auto applied = javelin::jmap::api::applyPatchObject(*before, patch);
+        REQUIRE(std::holds_alternative<std::string>(applied));
+        CHECK(std::get<std::string>(applied).find(R"("2026-03-10T09:00:00":{"excluded":true})") !=
+              std::string::npos);
+    }
+
+    SECTION("an occurrence override removes its participant")
+    {
+        const auto occurrence = javelin::jmap::calendar::effectiveOccurrenceEvent(
+            event, {.value = "2026-03-10T09:00:00"});
+        REQUIRE(occurrence.has_value());
+        REQUIRE(occurrence->attendees.size() == 1);
+        CHECK(occurrence->attendees.front().id == "p1");
+    }
+
+    SECTION("recreating the event restores every client-settable property")
+    {
+        const auto created =
+            javelin::jmap::api::calendarEventSet({.accountId = "a1",
+                                                  .ifInState = "e2",
+                                                  .create = {{"restore", event}},
+                                                  .update = {},
+                                                  .destroy = {},
+                                                  .sendSchedulingMessages = false});
+        REQUIRE(created.has_value());
+        CHECK(created->arguments.find(R"("privacy":"private")") != std::string::npos);
+        CHECK(created->arguments.find(R"("sequence":3)") != std::string::npos);
+        CHECK(created->arguments.find(R"("coordinates":"geo:3,4")") != std::string::npos);
+        CHECK(created->arguments.find(R"("participants/p2":null)") != std::string::npos);
+        CHECK(created->arguments.find(R"("method")") == std::string::npos);
+        CHECK(created->arguments.find(R"("isOrigin")") == std::string::npos);
+        CHECK(created->arguments.find(R"("id":"e1")") == std::string::npos);
+    }
+
+    SECTION("cached documents round-trip the preserved data")
+    {
+        const auto document = javelin::jmap::api::serializeCalendarEventDocument(event);
+        REQUIRE(document.has_value());
+        const auto reparsed = javelin::jmap::api::parseCalendarEventDocument("a1", *document);
+        REQUIRE(reparsed.ok());
+        CHECK(*reparsed.value == event);
+    }
 }
