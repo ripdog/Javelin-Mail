@@ -2791,6 +2791,18 @@ namespace javelin::gui::shell
                                               const QString title, std::optional<std::string> role,
                                               const bool refreshRemote)
     {
+        // Tabs opened while the persisted tabs are being recreated would land ahead of them.
+        if (m_mailWorkspaceController->restoring())
+        {
+            m_mailWorkspaceController->whenRestored(
+                [this, accountId = std::move(accountId), mailboxId = std::move(mailboxId), title,
+                 role = std::move(role), refreshRemote]() mutable
+                {
+                    openOrActivateMailboxTab(std::move(accountId), std::move(mailboxId), title,
+                                             std::move(role), refreshRemote);
+                });
+            return;
+        }
         const auto index = m_mailWorkspaceController->openMailbox(
             std::move(accountId), std::move(mailboxId), title, std::move(role));
         updateTabBar();
@@ -2801,6 +2813,18 @@ namespace javelin::gui::shell
                                               QString title, std::optional<std::string> role,
                                               const bool refreshRemote)
     {
+        // A home tab created mid-restore would duplicate the restored home tab.
+        if (m_mailWorkspaceController->restoring())
+        {
+            m_mailWorkspaceController->whenRestored(
+                [this, accountId = std::move(accountId), mailboxId = std::move(mailboxId),
+                 title = std::move(title), role = std::move(role), refreshRemote]() mutable
+                {
+                    activateMailboxInHomeTab(std::move(accountId), std::move(mailboxId),
+                                             std::move(title), std::move(role), refreshRemote);
+                });
+            return;
+        }
         const auto index = m_mailWorkspaceController->activateHomeMailbox(
             std::move(accountId), std::move(mailboxId), std::move(title), std::move(role));
         updateTabBar();
@@ -3200,6 +3224,12 @@ namespace javelin::gui::shell
 
     void MainWindow::openMailboxSelectionInTab(const bool refreshRemote)
     {
+        if (m_mailWorkspaceController->restoring())
+        {
+            m_mailWorkspaceController->whenRestored([this, refreshRemote]
+                                                    { openMailboxSelectionInTab(refreshRemote); });
+            return;
+        }
         const auto accountId = currentAccountId(*m_mailboxView);
         const auto mailboxId = currentMailboxId(*m_mailboxView);
         if (!accountId.has_value() || !mailboxId.has_value())
@@ -3609,6 +3639,13 @@ namespace javelin::gui::shell
     {
         if (!m_pendingInitialMailboxAccountId.has_value())
             return;
+
+        // The restored home tab, once recreated, supersedes the initial Inbox selection.
+        if (m_mailWorkspaceController->restoring())
+        {
+            m_mailWorkspaceController->whenRestored([this] { selectPendingInitialMailbox(); });
+            return;
+        }
 
         if (hasHomeMailboxTab() || currentMailboxId(*m_mailboxView).has_value())
         {
@@ -4307,25 +4344,9 @@ namespace javelin::gui::shell
 
         if (m_tabs.empty())
         {
-            for (int rootRow = 0; rootRow < m_mailboxModel->rowCount(); ++rootRow)
-            {
-                const auto rootIndex = m_mailboxModel->index(rootRow, 0);
-                if (!rootIndex.isValid() || m_mailboxModel->rowCount(rootIndex) <= 0)
-                {
-                    continue;
-                }
-
-                const auto mailboxIndex = m_mailboxModel->index(0, 0, rootIndex);
-                if (!mailboxIndex.isValid())
-                {
-                    continue;
-                }
-
-                m_mailboxView->setCurrentIndex(mailboxIndex);
-                activateMailboxSelection(true);
-                break;
-            }
-            m_mailWorkspaceController->finishRestore();
+            // Nothing was restored, so the first mailbox opens as an ordinary activation, ahead of
+            // the actions that waited for the restore.
+            m_mailWorkspaceController->finishRestore([this] { activateFirstMailbox(); });
             co_return;
         }
 
@@ -4334,6 +4355,28 @@ namespace javelin::gui::shell
         updateTabBar();
         activateTab(*m_activeTabIndex, false);
         m_mailWorkspaceController->finishRestore();
+    }
+
+    void MainWindow::activateFirstMailbox()
+    {
+        for (int rootRow = 0; rootRow < m_mailboxModel->rowCount(); ++rootRow)
+        {
+            const auto rootIndex = m_mailboxModel->index(rootRow, 0);
+            if (!rootIndex.isValid() || m_mailboxModel->rowCount(rootIndex) <= 0)
+            {
+                continue;
+            }
+
+            const auto mailboxIndex = m_mailboxModel->index(0, 0, rootIndex);
+            if (!mailboxIndex.isValid())
+            {
+                continue;
+            }
+
+            m_mailboxView->setCurrentIndex(mailboxIndex);
+            activateMailboxSelection(true);
+            break;
+        }
     }
 
     void MainWindow::restoreMailboxTab(const PersistedMailboxTab& tab)

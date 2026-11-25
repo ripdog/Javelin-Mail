@@ -84,9 +84,11 @@ namespace javelin::gui::shell
         m_restoring = true;
     }
 
-    void MailWorkspaceController::finishRestore()
+    void MailWorkspaceController::finishRestore(const std::function<void()>& firstAction)
     {
         m_restoring = false;
+        if (firstAction)
+            firstAction();
         for (auto& action : std::exchange(m_afterRestore, {}))
             action();
     }

@@ -323,6 +323,7 @@ namespace javelin::gui::shell
         void restoreComposeTab(const PersistedComposeTab& tab,
                                javelin::jmap::submission::DraftSnapshot snapshot);
         void restoreContactsTab(const PersistedContactsTab& tab);
+        void activateFirstMailbox();
         void savePersistentState() const;
         void updateEmptyStates();
         void activateMessageListEmptyAction();

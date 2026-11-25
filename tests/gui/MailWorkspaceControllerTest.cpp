@@ -15,6 +15,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -243,4 +244,27 @@ TEST_CASE("home mailbox activation waits for a restore and reuses the restored h
     bool ranImmediately = false;
     workspace.whenRestored([&] { ranImmediately = true; });
     CHECK(ranImmediately);
+}
+
+TEST_CASE("finishing a restore runs its first action before the actions that waited for it",
+          "[gui][mail-workspace][restore]")
+{
+    IdleMaterializationPort materialization;
+    FakeMailEvents events;
+    RecordingSessionFactory factory{materialization, events};
+    QObject sessionParent;
+    javelin::gui::shell::MailWorkspaceController workspace{factory, 100, &sessionParent};
+
+    workspace.prepareRestore(0);
+    std::vector<std::string> order;
+    workspace.whenRestored([&] { order.emplace_back("queued"); });
+    workspace.finishRestore(
+        [&]
+        {
+            // The first action runs as an ordinary activation, not as another deferred one.
+            CHECK_FALSE(workspace.restoring());
+            order.emplace_back("first");
+        });
+
+    CHECK(order == std::vector<std::string>{"first", "queued"});
 }

@@ -44,7 +44,8 @@ namespace javelin::gui::shell
         [[nodiscard]] bool promoteSearch(TabState& tab);
         // Clears the workspace for a restore of the persisted tabs; finishRestore ends it.
         void prepareRestore(std::size_t tabCount);
-        void finishRestore();
+        // Ends the restore. firstAction runs before the actions queued by whenRestored.
+        void finishRestore(const std::function<void()>& firstAction = {});
         [[nodiscard]] bool restoring() const;
         // Runs action now, or once the restore finishes. Work that opens or reuses tabs must wait,
         // or its tab lands ahead of the restored ones and displaces the home tab.
