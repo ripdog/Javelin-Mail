@@ -13,6 +13,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QLocale>
+#include <QPointer>
 #include <QTimeZone>
 #include <QTimer>
 
@@ -581,27 +582,32 @@ namespace javelin::app
             return;
         auto candidate = found->second;
         m_candidates.erase(found);
-        auto eventKey =
-            candidate.ownerAccountId + '\n' + candidate.accountId + '\n' + candidate.eventId;
-        const auto [queue, inserted] = m_pendingDismissals.try_emplace(eventKey);
+        // Each acknowledgement is a compare-and-swap on the account-wide CalendarEvent state, so
+        // dismissals in one account are sent one at a time rather than racing each other.
+        auto accountKey = candidate.ownerAccountId + '\n' + candidate.accountId;
+        const auto [queue, inserted] = m_pendingDismissals.try_emplace(accountKey);
         queue->second.push_back(std::move(candidate));
         if (!inserted)
             return;
-        QCoro::connect(drainDismissals(std::move(eventKey)), this, []() {});
+        QCoro::connect(drainDismissals(std::move(accountKey)), this, []() {});
     }
 
-    QCoro::Task<void> CalendarNotificationService::drainDismissals(std::string eventKey)
+    QCoro::Task<void> CalendarNotificationService::drainDismissals(std::string accountKey)
     {
+        // The connection drops the continuation, not this coroutine, when the service is destroyed.
+        const QPointer<CalendarNotificationService> self{this};
         while (true)
         {
-            auto& queue = m_pendingDismissals[eventKey];
+            auto& queue = m_pendingDismissals[accountKey];
             if (queue.empty())
                 break;
             auto candidate = std::move(queue.front());
             queue.pop_front();
             co_await synchronizeDismissal(std::move(candidate));
+            if (!self)
+                co_return;
         }
-        m_pendingDismissals.erase(eventKey);
+        m_pendingDismissals.erase(accountKey);
     }
 
     QCoro::Task<void> CalendarNotificationService::synchronizeDismissal(
@@ -619,9 +625,12 @@ namespace javelin::app
 
         if (!event && candidate.pushedAlert)
         {
+            const QPointer<CalendarNotificationService> self{this};
             auto authoritative = co_await m_calendarEvents.getAuthoritativeCalendarEvent(
                 candidate.ownerAccountId, candidate.accountId, candidate.eventId,
                 candidate.pushedAlert->uid);
+            if (!self)
+                co_return;
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&authoritative))
             {
                 qWarning().noquote()

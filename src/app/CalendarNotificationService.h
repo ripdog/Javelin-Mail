@@ -73,7 +73,7 @@ namespace javelin::app
         resolvePushedAlert(javelin::jmap::cache::CalendarPushedAlert alert);
         [[nodiscard]] QCoro::Task<void>
         synchronizeDismissal(javelin::jmap::cache::CalendarNotificationCandidate candidate);
-        [[nodiscard]] QCoro::Task<void> drainDismissals(std::string eventKey);
+        [[nodiscard]] QCoro::Task<void> drainDismissals(std::string accountKey);
 
         std::unordered_map<std::string, javelin::jmap::cache::CalendarNotificationCandidate>
             m_candidates;
