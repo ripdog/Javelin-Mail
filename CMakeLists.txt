@@ -2023,6 +2023,7 @@ add_library(javelin_daemon_core STATIC
     src/daemon/DaemonAccountConfiguration.h
     src/daemon/DaemonBackgroundController.cpp
     src/daemon/DaemonBackgroundController.h
+    src/daemon/NetworkReachabilityPolicy.h
     src/daemon/DaemonProcess.cpp
     src/daemon/DaemonProcess.h
     src/daemon/actions/DaemonRemoteActionDispatcher.cpp

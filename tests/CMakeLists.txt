@@ -379,6 +379,7 @@ add_executable(javelin_daemon_integration_tests
     app/DaemonProcessTest.cpp
     app/DesktopAuthActionExecutorTest.cpp
     app/DesktopNotificationControllerTest.cpp
+    app/NetworkReachabilityPolicyTest.cpp
 )
 target_link_libraries(javelin_daemon_integration_tests
     PRIVATE
