@@ -719,6 +719,10 @@ TEST_CASE("local mail search separates words and preserves explicit phrases",
     checkQuery("chai",
                {"cross-field", "separated", "phrase", "literal-operator", "escaped", "chai-only"},
                bodyMatches);
+    // Punctuation-only words tokenize to nothing and must not empty the whole query.
+    checkQuery("chai & order", allMatches, bodyMatches);
+    checkQuery("chai - order", allMatches, bodyMatches);
+    checkQuery("chai / order", allMatches, bodyMatches);
     checkQuery("", {}, {});
     checkQuery(" \t\n ", {}, {});
 }
