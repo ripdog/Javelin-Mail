@@ -231,6 +231,38 @@ TEST_CASE("session repository replacement preserves cached mailboxes for retaine
     CHECK(countQuery.value(0).toInt() == 1);
 }
 
+TEST_CASE("session repository drops accounts the Session no longer lists",
+          "[jmap][cache][repository]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+
+    auto databaseContext = makeDatabaseContext();
+    javelin::jmap::cache::SessionRepository repository{databaseContext.connection};
+    auto session = loadSessionFixture();
+    auto shared = session.accounts.at("u1");
+    shared.id = "shared1";
+    shared.name = "Shared";
+    shared.isPersonal = false;
+    session.accounts.insert_or_assign("shared1", shared);
+    if (const auto error = repository.replace("u1", session))
+        FAIL(error->message.toStdString());
+    const auto withShared = repository.load("u1");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::api::Session>>(withShared));
+    REQUIRE(std::get<std::optional<javelin::jmap::api::Session>>(withShared)
+                ->accounts.contains("shared1"));
+
+    session.accounts.erase("shared1");
+    if (const auto error = repository.replace("u1", session))
+        FAIL(error->message.toStdString());
+    const auto revoked = repository.load("u1");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::api::Session>>(revoked));
+    REQUIRE(std::get<std::optional<javelin::jmap::api::Session>>(revoked).has_value());
+    const auto& accounts = std::get<std::optional<javelin::jmap::api::Session>>(revoked)->accounts;
+    CHECK_FALSE(accounts.contains("shared1"));
+    CHECK(accounts.contains("u1"));
+}
+
 TEST_CASE("session repository isolates duplicate remote account ids across connections",
           "[jmap][cache][repository][account-identity]")
 {

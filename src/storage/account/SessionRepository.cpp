@@ -1,13 +1,16 @@
 #include "jmap/cache/SessionRepository.h"
 
+#include "jmap/api/Session.h"
 #include "jmap/cache/AccountRepository.h"
 
 #include <glaze/glaze.hpp>
 
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QStringList>
 #include <QUuid>
 
+#include <ranges>
 #include <string>
 
 namespace javelin::jmap::cache
@@ -394,6 +397,32 @@ namespace javelin::jmap::cache
                 database.rollback();
                 return makeQueryError(QStringLiteral("Insert cached account"), insertAccount);
             }
+        }
+
+        // The Session lists every account the user can access (RFC 8620 §2). An owned account it
+        // no longer lists has been revoked, so it and its cached data are removed.
+        QStringList retainedPlaceholders;
+        retainedPlaceholders.reserve(static_cast<qsizetype>(session.accounts.size()));
+        for (std::size_t index = 0; index < session.accounts.size(); ++index)
+            retainedPlaceholders.push_back(QStringLiteral(":retained_%1").arg(index));
+        QSqlQuery deleteRevoked{database};
+        deleteRevoked.prepare(
+            QStringLiteral("DELETE FROM accounts WHERE owner_account_id = :owner_account_id AND "
+                           "account_id NOT IN (%1)")
+                .arg(retainedPlaceholders.join(QLatin1Char(','))));
+        deleteRevoked.bindValue(QStringLiteral(":owner_account_id"),
+                                QString::fromStdString(storedAccounts.ownerAccountId));
+        std::size_t retainedIndex = 0;
+        for (const auto& remoteAccountId : session.accounts | std::views::keys)
+        {
+            deleteRevoked.bindValue(
+                retainedPlaceholders.at(static_cast<qsizetype>(retainedIndex++)),
+                QString::fromStdString(storedAccounts.accountIdsByRemoteId.at(remoteAccountId)));
+        }
+        if (!deleteRevoked.exec())
+        {
+            database.rollback();
+            return makeQueryError(QStringLiteral("Remove revoked cached accounts"), deleteRevoked);
         }
 
         QSqlQuery insertSession{database};
