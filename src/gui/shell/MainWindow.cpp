@@ -2983,10 +2983,19 @@ namespace javelin::gui::shell
         return !m_tabs.empty() && std::holds_alternative<MailboxTabState>(m_tabs.front().content);
     }
 
-    void MainWindow::closeTabsOfRemovedAccounts()
+    void MainWindow::closeTabsOfRemovedAccounts(const QStringList& removedAccountIds)
     {
         if (!refreshAccountActionAccounts())
             return;
+
+        // The daemon deletes removed accounts' cache rows after Preferences closes, so the cache
+        // may still list them. Treat the accounts Preferences committed for removal as gone.
+        const auto isRemoved = [&removedAccountIds](const std::string& accountId)
+        { return removedAccountIds.contains(QString::fromStdString(accountId)); };
+        std::erase_if(m_accountActionAccounts, [&isRemoved](const AccountActionAccount& account)
+                      { return isRemoved(account.accountId); });
+        std::erase_if(m_mailAccountNames,
+                      [&isRemoved](const auto& entry) { return isRemoved(entry.first); });
 
         if (m_lastClosedTab != nullptr)
         {
@@ -3826,7 +3835,7 @@ namespace javelin::gui::shell
             dialog.selectConfiguredAccount(connectionId);
         const bool accepted = dialog.exec() == QDialog::Accepted;
         // Apply followed by Cancel can also remove accounts.
-        closeTabsOfRemovedAccounts();
+        closeTabsOfRemovedAccounts(dialog.committedRemovedAccountIds());
         m_mailboxModel->refresh();
         if (accepted)
         {

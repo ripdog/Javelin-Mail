@@ -71,6 +71,14 @@ namespace javelin::gui::settings
 
         void selectConfiguredAccount(const QString& connectionId);
 
+        /// JMAP account IDs whose removal this dialog has committed, across every Apply. The
+        /// daemon removes the cached rows asynchronously, so callers must not wait on the cache to
+        /// learn which accounts are gone.
+        [[nodiscard]] const QStringList& committedRemovedAccountIds() const noexcept
+        {
+            return m_committedRemovedAccountIds;
+        }
+
       Q_SIGNALS:
         void accountAdded(const javelin::gui::settings::ConnectionSettings& settings);
         void accountReauthenticated(const javelin::gui::settings::ConnectionSettings& settings);
@@ -138,6 +146,7 @@ namespace javelin::gui::settings
         javelin::app::DeveloperMaintenancePort& m_developerMaintenancePort;
         std::vector<ConnectionSettings> m_accounts;
         std::vector<ConnectionSettings> m_removedAccounts;
+        QStringList m_committedRemovedAccountIds;
         QStringList m_loadedAccountIds;
         QStringList m_remoteContentSenders;
         QStringList m_remoteContentDomains;

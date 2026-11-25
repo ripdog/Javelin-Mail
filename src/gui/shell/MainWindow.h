@@ -274,7 +274,7 @@ namespace javelin::gui::shell
             AccountRemoved,
         };
         void closeTabForReason(int index, TabCloseReason reason);
-        void closeTabsOfRemovedAccounts();
+        void closeTabsOfRemovedAccounts(const QStringList& removedAccountIds);
         [[nodiscard]] bool hasHomeMailboxTab() const;
         void loadActiveTabFromCache(bool forceReload = false, bool refreshRemote = true);
         void refreshActiveTabFromServer();
