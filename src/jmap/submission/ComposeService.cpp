@@ -2022,7 +2022,14 @@ namespace javelin::jmap::submission
             {
                 for (const auto& address : addresses)
                 {
-                    if (!address.email.empty() && recipients.insert(address.email).second)
+                    // RFC 8621 7: the envelope holds the deduplicated set of addresses. Mail
+                    // systems treat addresses case-insensitively in practice, so the first
+                    // spelling is kept on the wire and later case variants are dropped.
+                    if (!address.email.empty() &&
+                        recipients
+                            .insert(
+                                QString::fromStdString(address.email).toCaseFolded().toStdString())
+                            .second)
                     {
                         envelope.rcptTo.push_back(javelin::jmap::api::EnvelopeAddress{
                             .email = address.email,
