@@ -2,6 +2,7 @@
 
 #include "gui/IconUtils.h"
 
+#include <QCollator>
 #include <QString>
 
 #include <algorithm>
@@ -27,16 +28,21 @@ namespace javelin::gui::mailboxes
         return it == roles.end() ? 100 : static_cast<int>(std::distance(roles.begin(), it));
     }
 
-    bool mailboxDisplayLess(const std::optional<std::string>& leftRole, const std::string& leftName,
-                            const std::optional<std::string>& rightRole,
-                            const std::string& rightName)
+    bool mailboxDisplayLess(const javelin::jmap::cache::MailboxTreeItem& left,
+                            const javelin::jmap::cache::MailboxTreeItem& right,
+                            const QCollator& collator)
     {
-        const int leftRank = specialUseMailboxRank(leftRole);
-        const int rightRank = specialUseMailboxRank(rightRole);
+        const int leftRank = specialUseMailboxRank(left.role);
+        const int rightRank = specialUseMailboxRank(right.role);
         if (leftRank != rightRank)
             return leftRank < rightRank;
-        return QString::compare(QString::fromStdString(leftName), QString::fromStdString(rightName),
-                                Qt::CaseInsensitive) < 0;
+        if (left.sortOrder != right.sortOrder)
+            return left.sortOrder < right.sortOrder;
+        const int byName =
+            collator.compare(QString::fromStdString(left.name), QString::fromStdString(right.name));
+        if (byName != 0)
+            return byName < 0;
+        return left.id < right.id;
     }
 
     MailboxPresentation
@@ -56,11 +62,12 @@ namespace javelin::gui::mailboxes
                 childrenByParent[*mailbox.parentId].push_back(&mailbox);
         }
 
-        const auto sortItems = [](auto& items)
+        QCollator collator;
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        const auto sortItems = [&collator](auto& items)
         {
-            std::ranges::sort(
-                items, [](const auto* left, const auto* right)
-                { return mailboxDisplayLess(left->role, left->name, right->role, right->name); });
+            std::ranges::sort(items, [&collator](const auto* left, const auto* right)
+                              { return mailboxDisplayLess(*left, *right, collator); });
         };
         for (auto& [parentId, children] : childrenByParent)
         {

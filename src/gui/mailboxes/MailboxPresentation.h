@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+class QCollator;
+
 namespace javelin::gui::mailboxes
 {
     enum class MailboxPresentationGroup
@@ -41,10 +43,11 @@ namespace javelin::gui::mailboxes
     };
 
     [[nodiscard]] int specialUseMailboxRank(const std::optional<std::string>& role);
-    [[nodiscard]] bool mailboxDisplayLess(const std::optional<std::string>& leftRole,
-                                          const std::string& leftName,
-                                          const std::optional<std::string>& rightRole,
-                                          const std::string& rightName);
+    // Special-use mailboxes keep their fixed role order first, a deliberate product choice. Within
+    // a role group, RFC 8621 sortOrder decides and equal orders fall back to a locale-aware name.
+    [[nodiscard]] bool mailboxDisplayLess(const javelin::jmap::cache::MailboxTreeItem& left,
+                                          const javelin::jmap::cache::MailboxTreeItem& right,
+                                          const QCollator& collator);
 
     // accountId is deliberately part of every node. A caller may present several forests in one
     // menu later without losing the account half of the destination identity.
