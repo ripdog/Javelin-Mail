@@ -260,6 +260,8 @@ namespace
         std::string setArguments;
         bool membershipApplied = false;
         std::vector<std::string> reconciliationCreatedIds;
+        std::string candidateBlobId = "uploaded-blob";
+        std::uint64_t candidateSize = 57;
 
         [[nodiscard]] QCoro::Task<JmapMethodTransportResult>
         call(JmapMethodRequest request) override
@@ -307,8 +309,10 @@ namespace
                         if (!list.empty())
                             list += ',';
                         list +=
-                            std::string{R"({"id":")"} + id +
-                            R"(","blobId":"uploaded-blob","threadId":"candidate-thread","mailboxIds":{"archive":true},"keywords":{},"size":57,"receivedAt":"2026-08-22T00:00:00Z","hasAttachment":false,"subject":"Imported","from":[],"to":[],"cc":[],"bcc":[],"replyTo":[],"preview":"Imported"})";
+                            std::string{R"({"id":")"} + id + R"(","blobId":")" + candidateBlobId +
+                            R"(","threadId":"candidate-thread","mailboxIds":{"archive":true},"keywords":{},"size":)" +
+                            std::to_string(candidateSize) +
+                            R"(,"receivedAt":"2026-08-22T00:00:00Z","hasAttachment":false,"subject":"Imported","from":[],"to":[],"cc":[],"bcc":[],"replyTo":[],"preview":"Imported"})";
                     }
                     co_return ResponseEnvelope{
                         .methodResponses = {{
@@ -889,4 +893,64 @@ TEST_CASE("mail import service reconciles ambiguous Email import without replayi
     const auto progress = fixture.progress(admission.operationId);
     CHECK(progress.createdItems == 1);
     CHECK(progress.unknownItems == 0);
+}
+
+TEST_CASE("mail import reconciles an ambiguous import stored under a new blob id",
+          "[app][mail-import][service][ambiguity]")
+{
+    Fixture fixture;
+    fixture.methodTransport.behavior = ImportBehavior::DispatchedFailure;
+    const auto admission = fixture.start();
+    REQUIRE(spinUntil(
+        [&]
+        {
+            return fixture.operation(admission.operationId).status ==
+                   MailImportStatus::BlockedUnknown;
+        }));
+
+    fixture.methodTransport.reconciliationCreatedIds = {"other-email", "candidate-email"};
+    fixture.methodTransport.candidateBlobId = "server-blob-7";
+    const auto uploadedSize =
+        static_cast<std::uint64_t>(fixture.resourceTransport.uploadedPayload.size());
+    SECTION("the uploaded size identifies the only new Email in the destination")
+    {
+        fixture.methodTransport.candidateSize = uploadedSize;
+        fixture.methodTransport.reconciliationCreatedIds = {"candidate-email"};
+        REQUIRE_FALSE(fixture.scheduler.retry(admission.jobId).has_value());
+        REQUIRE(spinUntil(
+            [&]
+            {
+                return fixture.operation(admission.operationId).status ==
+                       MailImportStatus::Complete;
+            }));
+        CHECK(fixture.methodTransport.importCalls == 1);
+        CHECK(fixture.progress(admission.operationId).createdItems == 1);
+    }
+    SECTION("several same-size candidates stay blocked")
+    {
+        fixture.methodTransport.candidateSize = uploadedSize;
+        REQUIRE_FALSE(fixture.scheduler.retry(admission.jobId).has_value());
+        REQUIRE(spinUntil([&] { return fixture.methodTransport.candidateGetCalls == 1; }));
+        REQUIRE(spinUntil(
+            [&]
+            {
+                return fixture.operation(admission.operationId).status ==
+                       MailImportStatus::BlockedUnknown;
+            }));
+        CHECK(fixture.methodTransport.importCalls == 1);
+    }
+    SECTION("a different size is not the imported message")
+    {
+        fixture.methodTransport.candidateSize = uploadedSize + 1;
+        fixture.methodTransport.reconciliationCreatedIds = {"candidate-email"};
+        REQUIRE_FALSE(fixture.scheduler.retry(admission.jobId).has_value());
+        REQUIRE(spinUntil([&] { return fixture.methodTransport.candidateGetCalls == 1; }));
+        REQUIRE(spinUntil(
+            [&]
+            {
+                return fixture.operation(admission.operationId).status ==
+                       MailImportStatus::BlockedUnknown;
+            }));
+        CHECK(fixture.methodTransport.importCalls == 1);
+    }
 }

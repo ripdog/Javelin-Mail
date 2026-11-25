@@ -1622,21 +1622,43 @@ namespace javelin::app
             co_return std::nullopt;
         }
         const auto& response = std::get<javelin::jmap::api::EmailGetResponse>(read);
-        const javelin::jmap::domain::Email* match = nullptr;
-        bool multiple = false;
-        for (const auto& candidate : response.list)
+        // RFC 8621 §4.8 does not promise that the imported Email reuses the uploaded blob id, only
+        // its content. A matching blob id identifies the import directly; otherwise a new Email in
+        // the destination with the uploaded size (and the requested receivedAt, when one was sent)
+        // must be the only candidate.
+        const auto requestedReceivedAt = item.receivedAt.transform(
+            [](const std::string& value)
+            { return QDateTime::fromString(QString::fromStdString(value), Qt::ISODateWithMs); });
+        const auto sameContent = [&item, &requestedReceivedAt](const auto& candidate)
         {
-            if (candidate.blobId != *item.uploadedBlobId ||
-                !std::ranges::contains(candidate.mailboxIds, *item.resolvedMailboxId))
-                continue;
-            if (match != nullptr)
+            if (candidate.size != item.decodedSize)
+                return false;
+            if (!requestedReceivedAt.has_value())
+                return true;
+            const auto receivedAt = QDateTime::fromString(
+                QString::fromStdString(candidate.receivedAt), Qt::ISODateWithMs);
+            return requestedReceivedAt->isValid() && receivedAt.isValid() &&
+                   receivedAt == *requestedReceivedAt;
+        };
+        const auto uniqueCandidate = [&response, &item](const auto& correlates)
+        {
+            const javelin::jmap::domain::Email* found = nullptr;
+            for (const auto& candidate : response.list)
             {
-                multiple = true;
-                break;
+                if (!std::ranges::contains(candidate.mailboxIds, *item.resolvedMailboxId) ||
+                    !correlates(candidate))
+                    continue;
+                if (found != nullptr)
+                    return static_cast<const javelin::jmap::domain::Email*>(nullptr);
+                found = &candidate;
             }
-            match = &candidate;
-        }
-        if (match != nullptr && !multiple)
+            return found;
+        };
+        const auto* match = uniqueCandidate([&item](const auto& candidate)
+                                            { return candidate.blobId == *item.uploadedBlobId; });
+        if (match == nullptr)
+            match = uniqueCandidate(sameContent);
+        if (match != nullptr)
         {
             if (const auto error =
                     repository.transitionItem(item.itemId, {.phase = MailImportItemPhase::Created,
