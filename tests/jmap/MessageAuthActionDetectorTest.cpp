@@ -268,6 +268,15 @@ TEST_CASE("authentication action detector recognizes contextual plain-text links
               QStringLiteral("https://accounts.example.test/login?token=secret"));
         CHECK_FALSE(result.debugSummary().contains(QStringLiteral("secret")));
     }
+    SECTION("account URL without authentication wording")
+    {
+        const auto result = detector.detect({
+            .subject = QStringLiteral("Your order has shipped"),
+            .plainText = QStringLiteral("Manage at https://shop.example.test/account/login"),
+            .html = {},
+        });
+        CHECK_FALSE(result.action.has_value());
+    }
     SECTION("newsletter unsubscribe URL")
     {
         const auto result = detector.detect({

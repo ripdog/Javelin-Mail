@@ -754,8 +754,25 @@ namespace javelin::jmap::cache
                 url.chop(1);
             const auto context =
                 contextAround(plainText, match.capturedStart(), match.capturedLength(), 240);
-            const auto html = context.toHtmlEscaped() +
-                              QStringLiteral("<a href=\"%1\">%1</a>").arg(url.toHtmlEscaped());
+            // A bare URL has no anchor text of its own. Scoring the URL as its own label would let
+            // any ".../login" path count as authentication link text, so the words introducing the
+            // URL on the same line stand in for the label instead.
+            const auto lineStart =
+                plainText.lastIndexOf(QLatin1Char('\n'), match.capturedStart() - 1);
+            const auto labelStart = std::max(lineStart + 1, match.capturedStart() - qsizetype{80});
+            auto label = plainText.mid(labelStart, match.capturedStart() - labelStart).simplified();
+            if (label.isEmpty() && lineStart > 0)
+            {
+                // "Sign in:\nhttps://..." introduces the URL on the preceding line.
+                const auto previousLineStart =
+                    plainText.lastIndexOf(QLatin1Char('\n'), lineStart - 1);
+                const auto previousStart =
+                    std::max(previousLineStart + 1, lineStart - qsizetype{80});
+                label = plainText.mid(previousStart, lineStart - previousStart).simplified();
+            }
+            const auto html =
+                context.toHtmlEscaped() + QStringLiteral("<a href=\"%1\">%2</a>")
+                                              .arg(url.toHtmlEscaped(), label.toHtmlEscaped());
             const auto anchor = nextAnchor(html, 0);
             if (!anchor.has_value())
                 continue;
