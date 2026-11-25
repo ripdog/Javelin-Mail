@@ -19,6 +19,7 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QFile>
 #include <QTemporaryDir>
 
@@ -114,23 +115,25 @@ namespace
                     .sieveAccountId = std::nullopt,
                 },
         };
-        session.accounts.emplace(accountId,
-                                 javelin::jmap::api::Account{
-                                     .id = accountId,
-                                     .name = accountId,
-                                     .isPersonal = true,
-                                     .isReadOnly = false,
-                                     .accountCapabilities =
-                                         {
-                                             .mail = true,
-                                             .submission =
-                                                 javelin::jmap::api::SubmissionCapability{
-                                                     .maxDelayedSend = 86400,
-                                                 },
-                                             .contacts = std::nullopt,
-                                             .calendars = std::nullopt,
-                                         },
-                                 });
+        session.accounts.emplace(
+            accountId,
+            javelin::jmap::api::Account{
+                .id = accountId,
+                .name = accountId,
+                .isPersonal = true,
+                .isReadOnly = false,
+                .accountCapabilities =
+                    {
+                        .mail = true,
+                        .submission =
+                            javelin::jmap::api::SubmissionCapability{
+                                .maxDelayedSend = 86400,
+                                .submissionExtensions = {{"FUTURERELEASE", {"86400", ""}}},
+                            },
+                        .contacts = std::nullopt,
+                        .calendars = std::nullopt,
+                    },
+            });
         return session;
     }
 
@@ -140,23 +143,25 @@ namespace
     {
         auto session = sessionFor(ownerAccountId, apiUrl);
         session.accounts.at(ownerAccountId).accountCapabilities.submission = std::nullopt;
-        session.accounts.emplace(targetAccountId,
-                                 javelin::jmap::api::Account{
-                                     .id = targetAccountId,
-                                     .name = targetAccountId,
-                                     .isPersonal = false,
-                                     .isReadOnly = false,
-                                     .accountCapabilities =
-                                         {
-                                             .mail = true,
-                                             .submission =
-                                                 javelin::jmap::api::SubmissionCapability{
-                                                     .maxDelayedSend = 86400,
-                                                 },
-                                             .contacts = std::nullopt,
-                                             .calendars = std::nullopt,
-                                         },
-                                 });
+        session.accounts.emplace(
+            targetAccountId,
+            javelin::jmap::api::Account{
+                .id = targetAccountId,
+                .name = targetAccountId,
+                .isPersonal = false,
+                .isReadOnly = false,
+                .accountCapabilities =
+                    {
+                        .mail = true,
+                        .submission =
+                            javelin::jmap::api::SubmissionCapability{
+                                .maxDelayedSend = 86400,
+                                .submissionExtensions = {{"FUTURERELEASE", {"86400", ""}}},
+                            },
+                        .contacts = std::nullopt,
+                        .calendars = std::nullopt,
+                    },
+            });
         session.primaryAccounts.submissionAccountId = targetAccountId;
         return session;
     }
@@ -782,7 +787,8 @@ TEST_CASE("scheduled submission uses HOLDUNTIL and validates the server delay li
                           .identityId = "identity-2",
                           .to = {{.name = std::nullopt, .email = "to@example.test"}},
                           .cc = {{.name = std::nullopt, .email = "cc@example.test"}},
-                          .bcc = {{.name = std::nullopt, .email = "bcc@example.test"}},
+                          .bcc = {{.name = std::nullopt, .email = "bcc@example.test"},
+                                  {.name = std::nullopt, .email = "TO@Example.test"}},
                           .subject = "Scheduled send",
                           .plainTextBody = "Body",
                           .htmlBody = "<p>Body</p>",
@@ -803,11 +809,78 @@ TEST_CASE("scheduled submission uses HOLDUNTIL and validates the server delay li
     CHECK(request.contains("\"email\":\"to@example.test\""));
     CHECK(request.contains("\"email\":\"cc@example.test\""));
     CHECK(request.contains("\"email\":\"bcc@example.test\""));
+    // RFC 8621 7: a case variant of an address already in To is the same envelope recipient.
+    CHECK_FALSE(request.contains("TO@Example.test"));
 
     const auto tooLate = service.validateScheduledSend(
         "account-2", std::chrono::system_clock::now() + std::chrono::hours{25});
     REQUIRE(tooLate.has_value());
     CHECK(tooLate->code == javelin::jmap::OperationErrorCode::PreconditionFailed);
+}
+
+TEST_CASE("scheduled sending requires FUTURERELEASE and honours its limits",
+          "[jmap][submission][scheduled]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = QStringLiteral("compose-scheduled-future-release-test"),
+        .databasePath = directory.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    seedAccount(connection, "account-2", "https://account-2.example.test/jmap", "identity-2",
+                "sender@example.test");
+    FakeTransport transport;
+    javelin::jmap::api::HttpJmapMethodTransport methodTransport{transport};
+    ComposeCapabilities capabilities{connection, transport, methodTransport};
+    const auto replaceExtensions =
+        [&connection](javelin::jmap::api::SubmissionExtensions extensions)
+    {
+        auto session = sessionFor("account-2", "https://account-2.example.test/jmap");
+        session.accounts.at("account-2").accountCapabilities.submission->submissionExtensions =
+            std::move(extensions);
+        javelin::jmap::cache::SessionRepository sessions{connection};
+        REQUIRE_FALSE(sessions.replace("account-2", session).has_value());
+    };
+    const auto inOneHour = std::chrono::system_clock::now() + std::chrono::hours{1};
+
+    SECTION("a delay window without FUTURERELEASE cannot schedule")
+    {
+        replaceExtensions({{"SIZE", {"10000000"}}});
+        const auto error = capabilities.service.validateScheduledSend("account-2", inOneHour);
+        REQUIRE(error.has_value());
+        CHECK(error->code == javelin::jmap::OperationErrorCode::PreconditionFailed);
+    }
+
+    SECTION("the FUTURERELEASE interval bounds the delay")
+    {
+        replaceExtensions({{"FUTURERELEASE", {"1800", ""}}});
+        const auto error = capabilities.service.validateScheduledSend("account-2", inOneHour);
+        REQUIRE(error.has_value());
+        CHECK(error->code == javelin::jmap::OperationErrorCode::PreconditionFailed);
+        CHECK_FALSE(capabilities.service
+                        .validateScheduledSend("account-2", std::chrono::system_clock::now() +
+                                                                std::chrono::minutes{20})
+                        .has_value());
+    }
+
+    SECTION("the FUTURERELEASE date-time bounds the release time")
+    {
+        const auto latest = QDateTime::currentDateTimeUtc().addSecs(30 * 60);
+        replaceExtensions(
+            {{"FUTURERELEASE", {"86400", latest.toString(Qt::ISODate).toStdString()}}});
+        const auto error = capabilities.service.validateScheduledSend("account-2", inOneHour);
+        REQUIRE(error.has_value());
+        CHECK(error->code == javelin::jmap::OperationErrorCode::PreconditionFailed);
+    }
+
+    SECTION("an advertised FUTURERELEASE allows scheduling within the window")
+    {
+        replaceExtensions({{"FUTURERELEASE", {"86400", ""}}});
+        CHECK_FALSE(capabilities.service.validateScheduledSend("account-2", inOneHour).has_value());
+    }
 }
 
 TEST_CASE("submission rejection reports the server SetError",

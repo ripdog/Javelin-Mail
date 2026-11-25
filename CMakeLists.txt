@@ -123,6 +123,7 @@ javelin_enable_sanitizers(javelin_app_contracts)
 add_library(javelin_mail_model STATIC
     src/jmap/api/PatchObject.cpp
     src/jmap/api/PatchObject.h
+    src/jmap/api/AccountCapabilityDetails.cpp
     src/storage/account/AccountReadRepository.cpp
     src/jmap/cache/AccountReadRepository.h
     src/storage/contacts/ContactRepository.cpp
@@ -819,6 +820,7 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/api/SessionDiscovery.h
     src/jmap/api/SessionParser.cpp
     src/jmap/api/SessionParser.h
+    src/jmap/api/AccountCapabilityDetails.cpp
     src/jmap/api/Transport.cpp
     src/jmap/api/Transport.h
     src/storage/account/AccountRepository.cpp

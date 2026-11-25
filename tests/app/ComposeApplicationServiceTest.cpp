@@ -167,23 +167,25 @@ namespace
                     .sieveAccountId = std::nullopt,
                 },
         };
-        session.accounts.emplace(accountId,
-                                 javelin::jmap::api::Account{
-                                     .id = accountId,
-                                     .name = accountId,
-                                     .isPersonal = true,
-                                     .isReadOnly = false,
-                                     .accountCapabilities =
-                                         {
-                                             .mail = true,
-                                             .submission =
-                                                 javelin::jmap::api::SubmissionCapability{
-                                                     .maxDelayedSend = 86400,
-                                                 },
-                                             .contacts = std::nullopt,
-                                             .calendars = std::nullopt,
-                                         },
-                                 });
+        session.accounts.emplace(
+            accountId,
+            javelin::jmap::api::Account{
+                .id = accountId,
+                .name = accountId,
+                .isPersonal = true,
+                .isReadOnly = false,
+                .accountCapabilities =
+                    {
+                        .mail = true,
+                        .submission =
+                            javelin::jmap::api::SubmissionCapability{
+                                .maxDelayedSend = 86400,
+                                .submissionExtensions = {{"FUTURERELEASE", {"86400", ""}}},
+                            },
+                        .contacts = std::nullopt,
+                        .calendars = std::nullopt,
+                    },
+            });
         return session;
     }
 

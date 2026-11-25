@@ -11,6 +11,8 @@
 #include <variant>
 #include <vector>
 
+class QSqlQuery;
+
 namespace javelin::jmap::cache
 {
 
@@ -27,9 +29,13 @@ namespace javelin::jmap::cache
         bool isPrimary = false;
         bool hasMailCapability = false;
         bool mayCreateTopLevelMailbox = false;
+        // RFC 8621 §1.3.1 sorts beyond receivedAt and the per-Email mailbox limit.
+        std::vector<std::string> emailQuerySortOptions = {};
+        std::optional<std::uint64_t> maxMailboxesPerEmail = std::nullopt;
         std::string ownerAccountId;
         bool hasSubmissionCapability = false;
-        std::uint64_t maxDelayedSendSeconds = 0;
+        // Longest delay a scheduled send may use, absent when the account cannot schedule sends.
+        std::optional<std::uint64_t> scheduledSendWindowSeconds = std::nullopt;
 
         [[nodiscard]] MailAccountKey key() const
         {
@@ -41,6 +47,12 @@ namespace javelin::jmap::cache
             return {.connectionId = connectionId, .remoteAccountId = remoteAccountId};
         }
     };
+
+    // Reads an accounts row selecting account_id, owner_account_id, connection id, remote account
+    // id, name, is_personal, is_read_only, is_primary, cap_mail,
+    // mail_may_create_top_level_mailbox, cap_submission, submission_max_delayed_send,
+    // submission_extensions_json and mail_capabilities_json, in that order.
+    [[nodiscard]] CachedAccount readCachedAccountRow(const QSqlQuery& query);
 
     class AccountReader
     {

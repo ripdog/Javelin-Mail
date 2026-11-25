@@ -74,7 +74,7 @@ namespace
                 .mayCreateTopLevelMailbox = true,
                 .ownerAccountId = "account-1",
                 .hasSubmissionCapability = true,
-                .maxDelayedSendSeconds = 0,
+                .scheduledSendWindowSeconds = std::nullopt,
             }};
         }
     };
@@ -160,7 +160,7 @@ namespace
                  .mayCreateTopLevelMailbox = true,
                  .ownerAccountId = "account-1",
                  .hasSubmissionCapability = true,
-                 .maxDelayedSendSeconds = 0},
+                 .scheduledSendWindowSeconds = std::nullopt},
                 {.accountId = "account-2",
                  .connectionId = "connection-2",
                  .remoteAccountId = "u2",
@@ -172,7 +172,7 @@ namespace
                  .mayCreateTopLevelMailbox = true,
                  .ownerAccountId = "account-2",
                  .hasSubmissionCapability = true,
-                 .maxDelayedSendSeconds = 0},
+                 .scheduledSendWindowSeconds = std::nullopt},
             };
         }
     };

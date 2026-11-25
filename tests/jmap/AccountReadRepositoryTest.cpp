@@ -94,7 +94,18 @@ TEST_CASE("account read repository returns cached account metadata", "[jmap][cac
                 true, 44236800, QStringLiteral("personal"));
     QSqlQuery mailboxPermission{writer.database()};
     REQUIRE(mailboxPermission.exec(QStringLiteral(
-        "UPDATE accounts SET mail_may_create_top_level_mailbox=1 WHERE account_id='personal'")));
+        "UPDATE accounts SET mail_may_create_top_level_mailbox=1,mail_capabilities_json="
+        "'{\"maxMailboxesPerEmail\":1,\"emailQuerySortOptions\":[\"receivedAt\",\"size\"]}' "
+        "WHERE account_id='personal'")));
+    // The FUTURERELEASE interval bounds the scheduling window below maxDelayedSend, and a delay
+    // window without FUTURERELEASE does not allow scheduling at all.
+    QSqlQuery submissionExtensions{writer.database()};
+    REQUIRE(submissionExtensions.exec(QStringLiteral(
+        "UPDATE accounts SET submission_extensions_json='{\"FUTURERELEASE\":[\"86400\",\"\"]}' "
+        "WHERE account_id='directory'")));
+    REQUIRE(submissionExtensions.exec(QStringLiteral(
+        "UPDATE accounts SET cap_submission=1,submission_max_delayed_send=3600,"
+        "submission_extensions_json='{\"SIZE\":[\"1000000\"]}' WHERE account_id='work'")));
     writer = {};
 
     auto readerResult = javelin::jmap::cache::GuiDatabaseFactory{
@@ -117,14 +128,20 @@ TEST_CASE("account read repository returns cached account metadata", "[jmap][cac
     CHECK(accounts.front().isPrimary);
     CHECK(accounts.front().hasMailCapability);
     CHECK(accounts.front().mayCreateTopLevelMailbox);
+    CHECK(accounts.front().maxMailboxesPerEmail == std::optional<std::uint64_t>{1});
+    CHECK(accounts.front().emailQuerySortOptions == std::vector<std::string>{"receivedAt", "size"});
+    CHECK_FALSE(accounts.back().maxMailboxesPerEmail.has_value());
+    CHECK(accounts.back().emailQuerySortOptions.empty());
     CHECK(accounts.at(1).accountId == "directory");
     CHECK(accounts.at(1).connectionId == "personal");
     CHECK(accounts.at(1).remoteAccountId == "directory");
     CHECK_FALSE(accounts.at(1).hasMailCapability);
     CHECK(accounts.at(1).hasSubmissionCapability);
-    CHECK(accounts.at(1).maxDelayedSendSeconds == 44236800U);
+    CHECK(accounts.at(1).scheduledSendWindowSeconds == std::optional<std::uint64_t>{86400});
     CHECK(accounts.at(1).ownerAccountId == "personal");
     CHECK(accounts.back().accountId == "work");
+    CHECK(accounts.back().hasSubmissionCapability);
+    CHECK_FALSE(accounts.back().scheduledSendWindowSeconds.has_value());
 
     const auto personalResult = repository.findById("personal");
     REQUIRE(
@@ -143,7 +160,7 @@ TEST_CASE("account read repository returns cached account metadata", "[jmap][cac
     REQUIRE(directory.has_value());
     CHECK_FALSE(directory->hasMailCapability);
     CHECK(directory->hasSubmissionCapability);
-    CHECK(directory->maxDelayedSendSeconds == 44236800U);
+    CHECK(directory->scheduledSendWindowSeconds == std::optional<std::uint64_t>{86400});
     CHECK(directory->ownerAccountId == "personal");
 
     const auto missingResult = repository.findById("missing");

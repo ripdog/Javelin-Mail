@@ -1759,8 +1759,9 @@ namespace javelin::jmap::submission
                 .message = QStringLiteral("This account does not support scheduled sending."),
             };
         }
-        const auto maxDelayedSend = account->second.accountCapabilities.submission->maxDelayedSend;
-        if (maxDelayedSend == 0)
+        const auto limits = javelin::jmap::api::scheduledSendLimits(
+            *account->second.accountCapabilities.submission);
+        if (!limits.has_value())
         {
             return javelin::jmap::OperationError{
                 .code = javelin::jmap::OperationErrorCode::PreconditionFailed,
@@ -1776,7 +1777,7 @@ namespace javelin::jmap::submission
             };
         }
         const auto delay = std::chrono::duration_cast<std::chrono::seconds>(sendAt - currentTime);
-        if (static_cast<std::uint64_t>(delay.count()) > maxDelayedSend)
+        if (delay > limits->maxDelay || (limits->latest.has_value() && sendAt > *limits->latest))
         {
             return javelin::jmap::OperationError{
                 .code = javelin::jmap::OperationErrorCode::PreconditionFailed,

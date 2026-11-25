@@ -46,14 +46,18 @@ template <> struct glz::meta<javelin::jmap::api::CoreCapability>
 template <> struct glz::meta<javelin::jmap::api::MailAccountCapability>
 {
     using T = javelin::jmap::api::MailAccountCapability;
-    static constexpr auto value =
-        glz::object("mayCreateTopLevelMailbox", &T::mayCreateTopLevelMailbox);
+    static constexpr auto value = glz::object(
+        "maxMailboxesPerEmail", &T::maxMailboxesPerEmail, "maxMailboxDepth", &T::maxMailboxDepth,
+        "maxSizeMailboxName", &T::maxSizeMailboxName, "maxSizeAttachmentsPerEmail",
+        &T::maxSizeAttachmentsPerEmail, "emailQuerySortOptions", &T::emailQuerySortOptions,
+        "mayCreateTopLevelMailbox", &T::mayCreateTopLevelMailbox);
 };
 
 template <> struct glz::meta<javelin::jmap::api::SubmissionCapability>
 {
     using T = javelin::jmap::api::SubmissionCapability;
-    static constexpr auto value = glz::object("maxDelayedSend", &T::maxDelayedSend);
+    static constexpr auto value = glz::object("maxDelayedSend", &T::maxDelayedSend,
+                                              "submissionExtensions", &T::submissionExtensions);
 };
 
 template <> struct glz::meta<javelin::jmap::api::ContactsCapability>

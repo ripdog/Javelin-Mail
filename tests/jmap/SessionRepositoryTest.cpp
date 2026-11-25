@@ -89,9 +89,18 @@ TEST_CASE("session repository round-trips cached session bootstrap", "[jmap][cac
     javelin::jmap::cache::SessionRepository repository{databaseContext.connection};
     auto session = loadSessionFixture();
     session.accounts.at("u1").accountCapabilities.mailDetails =
-        javelin::jmap::api::MailAccountCapability{.mayCreateTopLevelMailbox = true};
+        javelin::jmap::api::MailAccountCapability{
+            .maxMailboxesPerEmail = 1,
+            .maxMailboxDepth = std::nullopt,
+            .maxSizeMailboxName = 200,
+            .maxSizeAttachmentsPerEmail = std::nullopt,
+            .emailQuerySortOptions = {"receivedAt", "from"},
+            .mayCreateTopLevelMailbox = true,
+    };
     REQUIRE(session.accounts.at("u1").accountCapabilities.submission.has_value());
     session.accounts.at("u1").accountCapabilities.submission->maxDelayedSend = 2592000;
+    session.accounts.at("u1").accountCapabilities.submission->submissionExtensions = {
+        {"FUTURERELEASE", {"2592000", ""}}, {"SIZE", {"50000000"}}};
     session.capabilities.contacts = true;
     session.primaryAccounts.contactsAccountId = "u1";
     session.accounts.at("u1").accountCapabilities.contacts = javelin::jmap::api::ContactsCapability{
@@ -135,8 +144,19 @@ TEST_CASE("session repository round-trips cached session bootstrap", "[jmap][cac
     CHECK(loaded.accounts.at("u1").accountCapabilities.mail);
     REQUIRE(loaded.accounts.at("u1").accountCapabilities.mailDetails.has_value());
     CHECK(loaded.accounts.at("u1").accountCapabilities.mailDetails->mayCreateTopLevelMailbox);
+    CHECK(loaded.accounts.at("u1").accountCapabilities.mailDetails->maxMailboxesPerEmail ==
+          std::optional<std::uint64_t>{1});
+    CHECK_FALSE(
+        loaded.accounts.at("u1").accountCapabilities.mailDetails->maxMailboxDepth.has_value());
+    CHECK(loaded.accounts.at("u1").accountCapabilities.mailDetails->maxSizeMailboxName ==
+          std::optional<std::uint64_t>{200});
+    CHECK(loaded.accounts.at("u1").accountCapabilities.mailDetails->emailQuerySortOptions ==
+          std::vector<std::string>{"receivedAt", "from"});
     REQUIRE(loaded.accounts.at("u1").accountCapabilities.submission.has_value());
     CHECK(loaded.accounts.at("u1").accountCapabilities.submission->maxDelayedSend == 2592000U);
+    CHECK(loaded.accounts.at("u1").accountCapabilities.submission->submissionExtensions ==
+          javelin::jmap::api::SubmissionExtensions{{"FUTURERELEASE", {"2592000", ""}},
+                                                   {"SIZE", {"50000000"}}});
     REQUIRE(loaded.accounts.at("u1").accountCapabilities.contacts.has_value());
     CHECK(loaded.accounts.at("u1").accountCapabilities.contacts->maxAddressBooksPerCard == 8);
     CHECK(loaded.accounts.at("u1").accountCapabilities.contacts->mayCreateAddressBook);

@@ -27,7 +27,7 @@ TEST_CASE("session capability validation succeeds when required capabilities are
 TEST_CASE("session parser exposes top-level mailbox creation rights", "[jmap][session][mailbox]")
 {
     const auto result = javelin::jmap::api::parseSession(
-        R"({"username":"alice@example.com","apiUrl":"https://mail.example.com/jmap/api","downloadUrl":"https://mail.example.com/download/{accountId}/{blobId}/{name}","uploadUrl":"https://mail.example.com/upload/{accountId}","state":"s1","capabilities":{"urn:ietf:params:jmap:core":{"maxSizeRequest":1000000,"maxConcurrentRequests":8,"maxCallsInRequest":16,"maxObjectsInGet":500,"maxObjectsInSet":500},"urn:ietf:params:jmap:mail":{}},"accounts":{"u1":{"name":"Personal","isPersonal":true,"isReadOnly":false,"accountCapabilities":{"urn:ietf:params:jmap:mail":{"mayCreateTopLevelMailbox":true}}}},"primaryAccounts":{"urn:ietf:params:jmap:mail":"u1"}})",
+        R"({"username":"alice@example.com","apiUrl":"https://mail.example.com/jmap/api","downloadUrl":"https://mail.example.com/download/{accountId}/{blobId}/{name}","uploadUrl":"https://mail.example.com/upload/{accountId}","state":"s1","capabilities":{"urn:ietf:params:jmap:core":{"maxSizeRequest":1000000,"maxConcurrentRequests":8,"maxCallsInRequest":16,"maxObjectsInGet":500,"maxObjectsInSet":500},"urn:ietf:params:jmap:mail":{}},"accounts":{"u1":{"name":"Personal","isPersonal":true,"isReadOnly":false,"accountCapabilities":{"urn:ietf:params:jmap:mail":{"mayCreateTopLevelMailbox":true,"maxMailboxesPerEmail":1,"maxMailboxDepth":4,"maxSizeMailboxName":200,"maxSizeAttachmentsPerEmail":50000000,"emailQuerySortOptions":["receivedAt","subject"]}}}},"primaryAccounts":{"urn:ietf:params:jmap:mail":"u1"}})",
         {.mail = true});
 
     REQUIRE(result.ok());
@@ -35,6 +35,14 @@ TEST_CASE("session parser exposes top-level mailbox creation rights", "[jmap][se
     const auto& mail = result.session->accounts.at("u1").accountCapabilities.mailDetails;
     REQUIRE(mail.has_value());
     CHECK(mail->mayCreateTopLevelMailbox);
+    CHECK(mail->maxMailboxesPerEmail == std::optional<std::uint64_t>{1});
+    CHECK(mail->maxMailboxDepth == std::optional<std::uint64_t>{4});
+    CHECK(mail->maxSizeMailboxName == std::optional<std::uint64_t>{200});
+    CHECK(mail->maxSizeAttachmentsPerEmail == std::optional<std::uint64_t>{50000000});
+    CHECK(mail->emailQuerySortOptions == std::vector<std::string>{"receivedAt", "subject"});
+    CHECK(javelin::jmap::api::supportsEmailQuerySort(*mail, "subject"));
+    CHECK(javelin::jmap::api::supportsEmailQuerySort(*mail, "receivedAt"));
+    CHECK_FALSE(javelin::jmap::api::supportsEmailQuerySort(*mail, "from"));
 }
 
 TEST_CASE("session parser exposes delayed send limits", "[jmap][session][submission]")
@@ -48,6 +56,8 @@ TEST_CASE("session parser exposes delayed send limits", "[jmap][session][submiss
     const auto& capability = result.session->accounts.at("u1").accountCapabilities.submission;
     REQUIRE(capability.has_value());
     CHECK(capability->maxDelayedSend == 2592000U);
+    CHECK(capability->submissionExtensions ==
+          javelin::jmap::api::SubmissionExtensions{{"FUTURERELEASE", {}}});
 }
 
 TEST_CASE("session parser ignores unknown server fields", "[jmap]")

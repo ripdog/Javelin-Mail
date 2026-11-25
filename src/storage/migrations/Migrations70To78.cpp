@@ -244,6 +244,20 @@ namespace javelin::jmap::cache::migrations
                             "sieve_scripts"),
                     },
             },
+            MigrationStep{
+                .version = 80,
+                .name = QStringLiteral("account_capability_details"),
+                .statements =
+                    {
+                        // RFC 8621 §1.3.2 submissionExtensions; scheduled sending requires
+                        // FUTURERELEASE. Existing rows gain it at the next Session refresh.
+                        QStringLiteral("ALTER TABLE accounts ADD COLUMN submission_extensions_json "
+                                       "TEXT NOT NULL DEFAULT '{}'"),
+                        // RFC 8621 §1.3.1 Mail limits and emailQuerySortOptions.
+                        QStringLiteral("ALTER TABLE accounts ADD COLUMN mail_capabilities_json "
+                                       "TEXT NOT NULL DEFAULT '{}'"),
+                    },
+            },
         };
     }
 } // namespace javelin::jmap::cache::migrations

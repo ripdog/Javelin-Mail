@@ -219,6 +219,11 @@ namespace javelin::jmap::cache
                         account.accountCapabilities.mailDetails->mayCreateTopLevelMailbox
                     ? 1
                     : 0);
+            query.bindValue(
+                QStringLiteral(":mail_capabilities_json"),
+                QString::fromStdString(javelin::jmap::api::serializeMailCapabilityDetails(
+                    account.accountCapabilities.mailDetails.value_or(
+                        javelin::jmap::api::MailAccountCapability{}))));
             query.bindValue(QStringLiteral(":cap_submission"),
                             account.accountCapabilities.submission.has_value() ? 1 : 0);
             query.bindValue(QStringLiteral(":submission_max_delayed_send"),
@@ -226,6 +231,12 @@ namespace javelin::jmap::cache
                                 ? static_cast<qulonglong>(
                                       account.accountCapabilities.submission->maxDelayedSend)
                                 : qulonglong{0});
+            query.bindValue(
+                QStringLiteral(":submission_extensions_json"),
+                QString::fromStdString(javelin::jmap::api::serializeSubmissionExtensions(
+                    account.accountCapabilities.submission.has_value()
+                        ? account.accountCapabilities.submission->submissionExtensions
+                        : javelin::jmap::api::SubmissionExtensions{})));
             query.bindValue(QStringLiteral(":cap_contacts"),
                             account.accountCapabilities.contacts.has_value() ? 1 : 0);
             std::string contactsJson = "null";
@@ -348,13 +359,16 @@ namespace javelin::jmap::cache
             "account_id, connection_id, remote_account_id, email_address, session_url, is_primary, "
             "name, is_personal, is_read_only, owner_account_id, "
             "cap_mail, mail_may_create_top_level_mailbox, cap_submission, "
-            "submission_max_delayed_send, cap_contacts, "
+            "mail_capabilities_json, submission_max_delayed_send, submission_extensions_json, "
+            "cap_contacts, "
             "contacts_capabilities_json, cap_calendars, calendars_capabilities_json"
             ") VALUES ("
             ":account_id, :connection_id, :remote_account_id, :email_address, :session_url, "
             ":is_primary, :name, :is_personal, :is_read_only, :owner_account_id, :cap_mail, "
             ":mail_may_create_top_level_mailbox, "
-            ":cap_submission, :submission_max_delayed_send, :cap_contacts, "
+            ":cap_submission, :mail_capabilities_json, :submission_max_delayed_send, "
+            ":submission_extensions_json, "
+            ":cap_contacts, "
             ":contacts_capabilities_json, "
             ":cap_calendars, :calendars_capabilities_json"
             ") ON CONFLICT(account_id) DO UPDATE SET "
@@ -371,6 +385,8 @@ namespace javelin::jmap::cache
             "mail_may_create_top_level_mailbox = excluded.mail_may_create_top_level_mailbox, "
             "cap_submission = excluded.cap_submission, "
             "submission_max_delayed_send = excluded.submission_max_delayed_send, "
+            "submission_extensions_json = excluded.submission_extensions_json, "
+            "mail_capabilities_json = excluded.mail_capabilities_json, "
             "cap_contacts = excluded.cap_contacts, "
             "contacts_capabilities_json = excluded.contacts_capabilities_json, "
             "cap_calendars = excluded.cap_calendars, "
@@ -609,7 +625,9 @@ namespace javelin::jmap::cache
             "SELECT COALESCE(remote_account_id,account_id), name, is_personal, is_read_only, "
             "cap_mail, mail_may_create_top_level_mailbox, cap_submission, "
             "submission_max_delayed_send, cap_contacts, contacts_capabilities_json, cap_calendars, "
-            "calendars_capabilities_json FROM accounts WHERE owner_account_id = "
+            "calendars_capabilities_json, submission_extensions_json, mail_capabilities_json FROM "
+            "accounts WHERE "
+            "owner_account_id = "
             ":owner_account_id ORDER BY account_id"));
         accountQuery.bindValue(QStringLiteral(":owner_account_id"),
                                QString::fromStdString(ownerLocalAccountId));
@@ -628,13 +646,11 @@ namespace javelin::jmap::cache
                 .accountCapabilities =
                     {
                         .mail = accountQuery.value(4).toInt() != 0,
-                        .mailDetails =
-                            accountQuery.value(4).toInt() != 0
-                                ? std::optional{javelin::jmap::api::MailAccountCapability{
-                                      .mayCreateTopLevelMailbox =
-                                          accountQuery.value(5).toInt() != 0,
-                                  }}
-                                : std::nullopt,
+                        .mailDetails = accountQuery.value(4).toInt() != 0
+                                           ? javelin::jmap::api::parseMailCapabilityDetails(
+                                                 accountQuery.value(13).toString().toStdString(),
+                                                 accountQuery.value(5).toInt() != 0)
+                                           : std::nullopt,
                         .submission = std::nullopt,
                         .contacts = std::nullopt,
                         .calendars = std::nullopt,
@@ -644,6 +660,10 @@ namespace javelin::jmap::cache
             {
                 account.accountCapabilities.submission = javelin::jmap::api::SubmissionCapability{
                     .maxDelayedSend = accountQuery.value(7).toULongLong(),
+                    .submissionExtensions =
+                        javelin::jmap::api::parseSubmissionExtensions(
+                            accountQuery.value(12).toString().toStdString())
+                            .value_or(javelin::jmap::api::SubmissionExtensions{}),
                 };
             }
             if (accountQuery.value(8).toInt() != 0)
