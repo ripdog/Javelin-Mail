@@ -63,6 +63,19 @@ namespace javelin::jmap::api
         std::optional<std::string> description = std::nullopt;
     };
 
+    // RFC 8620 §3.6.2: a method error leaves the server's externally visible state unchanged,
+    // except serverPartialFail, after which the client must resynchronise the affected data.
+    [[nodiscard]] constexpr bool methodErrorLeftStateUnchanged(const std::string_view type)
+    {
+        return type != "serverPartialFail";
+    }
+
+    // RFC 8620 §3.6.2: serverUnavailable is temporary; the same request may succeed later.
+    [[nodiscard]] constexpr bool methodErrorIsRetryable(const std::string_view type)
+    {
+        return type == "serverUnavailable";
+    }
+
     [[nodiscard]] std::string_view toString(TransportErrorCode code);
     [[nodiscard]] std::string_view toString(AuthErrorCode code);
     [[nodiscard]] std::string_view toString(ProtocolErrorCode code);

@@ -711,7 +711,9 @@ namespace javelin::jmap::identity
         auto called = co_await setAndFetch(m_methodTransport, context, request, dispatched);
         if (const auto* callError = std::get_if<OperationError>(&called))
         {
-            const bool deterministicMethodError = callError->protocolType.has_value();
+            const bool deterministicMethodError =
+                callError->protocolType.has_value() &&
+                api::methodErrorLeftStateUnchanged(*callError->protocolType);
             const auto cacheError =
                 (!dispatched || deterministicMethodError)
                     ? journal.reject(mutation, std::nullopt, callError->protocolType)
@@ -884,7 +886,9 @@ namespace javelin::jmap::identity
         auto called = co_await setAndFetch(m_methodTransport, context, request, dispatched);
         if (const auto* callError = std::get_if<OperationError>(&called))
         {
-            const bool deterministicMethodError = callError->protocolType.has_value();
+            const bool deterministicMethodError =
+                callError->protocolType.has_value() &&
+                api::methodErrorLeftStateUnchanged(*callError->protocolType);
             const auto cacheError =
                 (!dispatched || deterministicMethodError)
                     ? journal.reject(mutation, std::nullopt, callError->protocolType)

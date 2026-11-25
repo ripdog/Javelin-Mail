@@ -2029,7 +2029,7 @@ namespace javelin::jmap::calendar
         const auto read = api::ResponseReader{*envelope}.require(handle);
         if (const auto* readError = std::get_if<api::ResponseReaderError>(&read))
         {
-            if (!readError->methodError.has_value())
+            if (!api::isDefinitiveMethodError(*readError))
             {
                 if (const auto cacheError =
                         journal.transition(mutationId, sync::MutationStatus::Unknown))
@@ -2353,8 +2353,9 @@ namespace javelin::jmap::calendar
         const auto read = api::ResponseReader{*envelope}.require(handle);
         if (const auto* readError = std::get_if<api::ResponseReaderError>(&read))
         {
-            const auto status = readError->methodError.has_value() ? sync::MutationStatus::Rejected
-                                                                   : sync::MutationStatus::Unknown;
+            const auto status = api::isDefinitiveMethodError(*readError)
+                                    ? sync::MutationStatus::Rejected
+                                    : sync::MutationStatus::Unknown;
             if (const auto transitionError = transition(status))
                 co_return *transitionError;
             co_return responseError(*readError);
@@ -2562,8 +2563,9 @@ namespace javelin::jmap::calendar
         const auto read = api::ResponseReader{*envelope}.require(handle);
         if (const auto* readError = std::get_if<api::ResponseReaderError>(&read))
         {
-            const auto status = readError->methodError.has_value() ? sync::MutationStatus::Rejected
-                                                                   : sync::MutationStatus::Unknown;
+            const auto status = api::isDefinitiveMethodError(*readError)
+                                    ? sync::MutationStatus::Rejected
+                                    : sync::MutationStatus::Unknown;
             if (const auto transitionError = transition(status))
                 co_return *transitionError;
             co_return responseError(*readError);
@@ -2794,8 +2796,9 @@ namespace javelin::jmap::calendar
         const auto read = api::ResponseReader{*envelope}.require(handle);
         if (const auto* readError = std::get_if<api::ResponseReaderError>(&read))
         {
-            const auto status = readError->methodError.has_value() ? sync::MutationStatus::Rejected
-                                                                   : sync::MutationStatus::Unknown;
+            const auto status = api::isDefinitiveMethodError(*readError)
+                                    ? sync::MutationStatus::Rejected
+                                    : sync::MutationStatus::Unknown;
             if (const auto transitionError = transition(status))
                 co_return status == sync::MutationStatus::Unknown
                     ? markOutcomeUnknown(*transitionError)
@@ -3009,7 +3012,7 @@ namespace javelin::jmap::calendar
         bool accepted = false;
         if (const auto* readError = std::get_if<api::ResponseReaderError>(&read))
         {
-            if (readError->methodError.has_value())
+            if (api::isDefinitiveMethodError(*readError))
             {
                 if (const auto transitionError = transition(sync::MutationStatus::Rejected))
                     co_return *transitionError;

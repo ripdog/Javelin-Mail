@@ -694,7 +694,10 @@ namespace javelin::jmap
             const auto settleCallError = [&](const OperationError& callError)
                 -> std::optional<javelin::jmap::cache::DatabaseError>
             {
-                const bool deterministic = !dispatched || callError.protocolType.has_value();
+                const bool deterministic =
+                    !dispatched ||
+                    (callError.protocolType.has_value() &&
+                     javelin::jmap::api::methodErrorLeftStateUnchanged(*callError.protocolType));
                 return deterministic
                            ? journal.reject(mutation, std::nullopt, callError.protocolType)
                            : journal.transition(mutation,
@@ -837,7 +840,10 @@ namespace javelin::jmap
             const auto settleCallError = [&](const OperationError& callError)
                 -> std::optional<javelin::jmap::cache::DatabaseError>
             {
-                const bool deterministic = !dispatched || callError.protocolType.has_value();
+                const bool deterministic =
+                    !dispatched ||
+                    (callError.protocolType.has_value() &&
+                     javelin::jmap::api::methodErrorLeftStateUnchanged(*callError.protocolType));
                 return deterministic
                            ? journal.reject(mutation, std::nullopt, callError.protocolType)
                            : journal.transition(mutation,
@@ -998,7 +1004,10 @@ namespace javelin::jmap
             const auto settleCallError = [&](const OperationError& callError)
                 -> std::optional<javelin::jmap::cache::DatabaseError>
             {
-                const bool deterministic = !dispatched || callError.protocolType.has_value();
+                const bool deterministic =
+                    !dispatched ||
+                    (callError.protocolType.has_value() &&
+                     javelin::jmap::api::methodErrorLeftStateUnchanged(*callError.protocolType));
                 return deterministic
                            ? journal.reject(mutation, std::nullopt, callError.protocolType)
                            : journal.transition(mutation,
@@ -2531,7 +2540,15 @@ namespace javelin::jmap
         const auto parsedResult = reader.require(setHandle);
         if (const auto* error = std::get_if<javelin::jmap::api::ResponseReaderError>(&parsedResult))
         {
-            if (error->code == javelin::jmap::api::ResponseReaderErrorCode::MethodError)
+            if (error->methodError.has_value() &&
+                javelin::jmap::api::methodErrorIsRetryable(error->methodError->type))
+            {
+                // The server changed nothing and may accept the same request later.
+                if (const auto transitionError =
+                        transitionSubmittedMutations(javelin::jmap::sync::MutationStatus::Pending))
+                    co_return *transitionError;
+            }
+            else if (javelin::jmap::api::isDefinitiveMethodError(*error))
             {
                 if (const auto rejectionError = rejectSubmittedMutations())
                     co_return *rejectionError;

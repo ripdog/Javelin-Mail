@@ -5,6 +5,7 @@
 #include "jmap/sync/EmailMutationEngine.h"
 #include "jmap/sync/MailDeltaRefreshExecutor.h"
 #include "jmap/sync/MailboxQueryDescriptor.h"
+#include "jmap/sync/MutationJournal.h"
 #include <algorithm>
 
 #include "FixtureReader.h"
@@ -23,6 +24,7 @@
 #include <QTemporaryDir>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <functional>
 #include <memory>
@@ -996,3 +998,77 @@ TEST_CASE("MailQueryMaterializer collapsed page materializes representatives wit
               R"("#ids":{"resultOf":"page-query","name":"Email/query","path":"/ids"})") !=
           std::string::npos);
 }
+
+TEST_CASE("Email/set method errors keep retryable and partially applied mutations",
+          "[jmap][core][mutation][consistency]")
+{
+    ensureApplication();
+    const auto [errorType, expectedStatus] = GENERATE(
+        std::pair{std::string{"serverUnavailable"}, javelin::jmap::sync::MutationStatus::Pending},
+        std::pair{std::string{"serverPartialFail"}, javelin::jmap::sync::MutationStatus::Unknown});
+    QTemporaryDir temporaryDir;
+    REQUIRE(temporaryDir.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = makeConnectionName(),
+        .databasePath = temporaryDir.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto database = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+
+    FakeTransport sessionTransport;
+    sessionTransport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(
+            javelin::tests::loadFixture("jmap/session/websocket_session.json")),
+    });
+    javelin::jmap::SessionRefreshClient sessionRefresh{database, sessionTransport};
+    const javelin::jmap::LiveConnectionSettings settings{
+        .sessionUrl = "https://mail.example.com/.well-known/jmap",
+        .loginEmail = "alice@example.com",
+        .apiKey = "access-token",
+    };
+    REQUIRE(std::holds_alternative<javelin::jmap::SessionRefreshSummary>(
+        QCoro::waitFor(sessionRefresh.refresh(settings, "connection-1", "u1", "u1"))));
+
+    javelin::jmap::domain::Email cached;
+    cached.id = "eml-1";
+    cached.blobId = "blob-1";
+    cached.threadId = "thr-1";
+    cached.mailboxIds = {"mbx-inbox"};
+    cached.size = 1;
+    cached.receivedAt = "2026-04-05T11:22:33Z";
+    javelin::jmap::cache::EmailRepository emails{database};
+    REQUIRE_FALSE(emails.upsertMany("u1", {cached}).has_value());
+
+    FakeTransport mutationTransport;
+    mutationTransport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(serializeResponseEnvelope({
+            .methodResponses = {{.name = "error",
+                                 .arguments = R"({"type":")" + errorType + R"("})",
+                                 .callId = "queued-email-set"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-state-1",
+        })),
+    });
+    javelin::jmap::api::HttpJmapMethodTransport mutationMethodTransport{mutationTransport};
+    javelin::jmap::EmailMutationEngine mutationEngine{database, mutationMethodTransport};
+    REQUIRE(std::holds_alternative<javelin::jmap::QueuedEmailMutation>(
+        mutationEngine.queue("u1", {.emailId = "eml-1", .addKeywords = {"$flagged"}})));
+
+    const auto submitted = QCoro::waitFor(mutationEngine.submitPending(settings, "u1"));
+    CAPTURE(errorType);
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(submitted));
+    javelin::jmap::sync::MutationJournalRepository journal{database};
+    const auto records =
+        journal.listByStatus({.accountId = "u1", .dataType = "Email"}, expectedStatus, 10);
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MutationRecord>>(records));
+    CHECK(std::get<std::vector<javelin::jmap::sync::MutationRecord>>(records).size() == 1);
+    const auto projected = emails.find("u1", "eml-1");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Email>>(projected));
+    REQUIRE(std::get<std::optional<javelin::jmap::domain::Email>>(projected).has_value());
+    CHECK(std::ranges::contains(
+        std::get<std::optional<javelin::jmap::domain::Email>>(projected)->keywords,
+        std::string{"$flagged"}));
+}
+

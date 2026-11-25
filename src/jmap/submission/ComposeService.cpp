@@ -1512,7 +1512,7 @@ namespace javelin::jmap::submission
         if (const auto* error =
                 std::get_if<javelin::jmap::api::ResponseReaderError>(&responseResult))
         {
-            if (error->code == javelin::jmap::api::ResponseReaderErrorCode::MethodError)
+            if (javelin::jmap::api::isDefinitiveMethodError(*error))
             {
                 if (const auto rejectionError = draftJournal.rejectCreation(
                         draftMutation,
@@ -1591,8 +1591,7 @@ namespace javelin::jmap::submission
                     if (const auto* readerError =
                             std::get_if<javelin::jmap::api::ResponseReaderError>(&parsedDestroy))
                     {
-                        if (readerError->code ==
-                            javelin::jmap::api::ResponseReaderErrorCode::MethodError)
+                        if (javelin::jmap::api::isDefinitiveMethodError(*readerError))
                         {
                             if (const auto rejectionError = draftJournal.rejectDestruction(
                                     draftMutation, response.newState,
@@ -2101,7 +2100,7 @@ namespace javelin::jmap::submission
         if (const auto* error =
                 std::get_if<javelin::jmap::api::ResponseReaderError>(&submissionResult))
         {
-            if (error->code == javelin::jmap::api::ResponseReaderErrorCode::MethodError)
+            if (javelin::jmap::api::isDefinitiveMethodError(*error))
             {
                 const auto errorJson =
                     error->methodError.has_value()
@@ -2166,8 +2165,7 @@ namespace javelin::jmap::submission
                     submissionMutationId, javelin::jmap::sync::MutationStatus::Accepted,
                     submissionResponse.newState))
                 co_return javelin::jmap::operationError(*cacheError);
-            const bool emailRejected =
-                error->code == javelin::jmap::api::ResponseReaderErrorCode::MethodError;
+            const bool emailRejected = javelin::jmap::api::isDefinitiveMethodError(*error);
             if (const auto cacheError = transaction.transition(
                     emailMutationId,
                     emailRejected ? javelin::jmap::sync::MutationStatus::Rejected

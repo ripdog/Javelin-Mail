@@ -2767,7 +2767,8 @@ namespace javelin::jmap::contacts
                                  std::move(ownerAccountId), request, *serialized);
         if (const auto* operationError = std::get_if<javelin::jmap::OperationError>(&result))
         {
-            if (operationError->protocolType.has_value())
+            if (operationError->protocolType.has_value() &&
+                javelin::jmap::api::methodErrorLeftStateUnchanged(*operationError->protocolType))
             {
                 if (const auto cacheError =
                         journal.restoreRejected(prepared.records, *operationError->protocolType))

@@ -50,6 +50,13 @@ namespace javelin::jmap::api
         std::optional<MethodError> methodError;
     };
 
+    // A method error that proves the request changed nothing on the server.
+    [[nodiscard]] inline bool isDefinitiveMethodError(const ResponseReaderError& error)
+    {
+        return error.methodError.has_value() &&
+               methodErrorLeftStateUnchanged(error.methodError->type);
+    }
+
     template <typename Response>
     using ResponseReadResult = std::variant<Response, ResponseReaderError>;
 
