@@ -370,3 +370,153 @@ TEST_CASE("mailbox state refresh executor applies mailbox changes", "[jmap][sync
     CHECK(mailboxTree.front().unreadEmails == 8);
     CHECK(mailboxTree.front().unreadThreads == 6);
 }
+
+TEST_CASE("mailbox state refresh fetches a tree larger than maxObjectsInGet in chunks",
+          "[jmap][sync][mailbox-state][limits]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+
+    const auto mailbox = [](const std::string& id, const std::string& name)
+    {
+        return std::string{R"({"id":")"} + id + R"(","name":")" + name +
+               R"(","parentId":null,"role":null,"sortOrder":10,"totalEmails":0,"unreadEmails":0,"totalThreads":0,"unreadThreads":0,"isSubscribed":true,"myRights":{"mayReadItems":true,"mayAddItems":true,"mayRemoveItems":true,"maySetSeen":true,"maySetKeywords":true,"mayCreateChild":true,"mayRename":true,"mayDelete":true,"maySubmit":true}})";
+    };
+    const auto respond = [](std::string name, std::string arguments, std::string callId)
+    {
+        return javelin::jmap::api::HttpResponse{
+            .statusCode = 200,
+            .body = QByteArray::fromStdString(serializeResponseEnvelope({
+                .methodResponses = {javelin::jmap::api::MethodInvocation{
+                    .name = std::move(name),
+                    .arguments = std::move(arguments),
+                    .callId = std::move(callId),
+                }},
+                .createdIds = std::nullopt,
+                .sessionState = "session-state-1",
+            })),
+        };
+    };
+    const auto query = [&](std::uint64_t position, std::string ids)
+    {
+        return respond(
+            "Mailbox/query",
+            R"({"accountId":"account-1","queryState":"q1","canCalculateChanges":false,"position":)" +
+                std::to_string(position) + R"(,"ids":[)" + std::move(ids) + R"(],"total":3})",
+            "mailbox-ids");
+    };
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(
+        respond("error", R"({"type":"requestTooLarge"})", "mailboxes"));
+    // First attempt: a Mailbox is created between the state read and the last chunk.
+    transport.queuedResults.push_back(
+        respond("Mailbox/get", mailboxGetArguments("ms-1", ""), "mailbox-state"));
+    transport.queuedResults.push_back(query(0, R"("mbx-a","mbx-b")"));
+    transport.queuedResults.push_back(query(2, R"("mbx-c")"));
+    transport.queuedResults.push_back(
+        respond("Mailbox/get",
+                mailboxGetArguments("ms-1", mailbox("mbx-a", "A") + "," + mailbox("mbx-b", "B")),
+                "mailbox-chunk"));
+    transport.queuedResults.push_back(respond(
+        "Mailbox/get", mailboxGetArguments("ms-2", mailbox("mbx-c", "C")), "mailbox-chunk"));
+    // Second attempt is stable.
+    transport.queuedResults.push_back(
+        respond("Mailbox/get", mailboxGetArguments("ms-2", ""), "mailbox-state"));
+    transport.queuedResults.push_back(query(0, R"("mbx-a","mbx-b")"));
+    transport.queuedResults.push_back(query(2, R"("mbx-c")"));
+    transport.queuedResults.push_back(
+        respond("Mailbox/get",
+                mailboxGetArguments("ms-2", mailbox("mbx-a", "A") + "," + mailbox("mbx-b", "B")),
+                "mailbox-chunk"));
+    transport.queuedResults.push_back(respond(
+        "Mailbox/get", mailboxGetArguments("ms-2", mailbox("mbx-c", "C")), "mailbox-chunk"));
+
+    auto context = makeRequestContext();
+    context.requestLimits = javelin::jmap::api::CoreRequestLimits{
+        .maxSizeRequest = 10'000'000,
+        .maxConcurrentRequests = 4,
+        .maxCallsInRequest = 16,
+        .maxObjectsInGet = 2,
+        .maxObjectsInSet = 2,
+    };
+    javelin::jmap::api::MethodCaller methodCaller{transport};
+    javelin::jmap::sync::MailboxStateRefreshExecutor executor{databaseContext.connection,
+                                                              methodCaller, context};
+    const auto result = QCoro::waitFor(executor.refresh("account-1"));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxStateRefreshSummary>(result));
+    CHECK(std::get<javelin::jmap::sync::MailboxStateRefreshSummary>(result).mailboxCount == 3);
+    CHECK(transport.queuedResults.empty());
+    for (std::size_t index = 1; index < transport.requests.size(); ++index)
+    {
+        const auto body = transport.requests[index].body.toStdString();
+        CAPTURE(index, body);
+        CHECK(body.find(R"("ids":null)") == std::string::npos);
+        CHECK(body.find(R"("mbx-a","mbx-b","mbx-c")") == std::string::npos);
+    }
+
+    javelin::jmap::cache::SyncStateRepository states{databaseContext.connection};
+    const auto state =
+        states.find({.accountId = "account-1", .objectType = "Mailbox", .queryKey = {}});
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::SyncStateRecord>>(state));
+    REQUIRE(std::get<std::optional<javelin::jmap::cache::SyncStateRecord>>(state).has_value());
+    CHECK(std::get<std::optional<javelin::jmap::cache::SyncStateRecord>>(state)->stateToken ==
+          "ms-2");
+}
+
+TEST_CASE("incremental mailbox refresh bounds Mailbox/changes by maxObjectsInGet",
+          "[jmap][sync][mailbox-state][limits]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    javelin::jmap::cache::SyncStateRepository states{databaseContext.connection};
+    REQUIRE_FALSE(
+        states.upsert({.accountId = "account-1", .objectType = "Mailbox", .queryKey = {}}, "ms-1")
+            .has_value());
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(serializeResponseEnvelope({
+            .methodResponses =
+                {
+                    {.name = "Mailbox/changes",
+                     .arguments =
+                         R"({"accountId":"account-1","oldState":"ms-1","newState":"ms-1","hasMoreChanges":false,"created":[],"updated":[],"destroyed":[]})",
+                     .callId = "mailbox-changes"},
+                    {.name = "Mailbox/get",
+                     .arguments = mailboxGetArguments("ms-1", ""),
+                     .callId = "created-mailboxes"},
+                    {.name = "Mailbox/get",
+                     .arguments = mailboxGetArguments("ms-1", ""),
+                     .callId = "updated-mailboxes"},
+                },
+            .createdIds = std::nullopt,
+            .sessionState = "session-state-1",
+        })),
+    });
+    auto context = makeRequestContext();
+    context.requestLimits = javelin::jmap::api::CoreRequestLimits{
+        .maxSizeRequest = 10'000'000,
+        .maxConcurrentRequests = 4,
+        .maxCallsInRequest = 16,
+        .maxObjectsInGet = 7,
+        .maxObjectsInSet = 7,
+    };
+    javelin::jmap::api::MethodCaller methodCaller{transport};
+    javelin::jmap::sync::MailboxStateRefreshExecutor executor{databaseContext.connection,
+                                                              methodCaller, context};
+    const auto result = QCoro::waitFor(executor.refresh("account-1"));
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxStateRefreshSummary>(result));
+    CHECK(std::get<javelin::jmap::sync::MailboxStateRefreshSummary>(result).usedIncrementalRefresh);
+    REQUIRE(transport.requests.size() == 1);
+    CHECK(transport.requests.front().body.toStdString().find(R"("maxChanges":7)") !=
+          std::string::npos);
+}

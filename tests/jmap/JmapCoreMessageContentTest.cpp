@@ -2828,7 +2828,7 @@ TEST_CASE(
     transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
         .statusCode = 200,
         .body = QByteArrayLiteral(
-            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[{"id":"mbx-projects","name":"Projects","parentId":null,"role":null,"sortOrder":0,"totalEmails":0,"unreadEmails":0,"totalThreads":0,"unreadThreads":0,"isSubscribed":true,"myRights":{"mayReadItems":true,"mayAddItems":true,"mayRemoveItems":true,"maySetSeen":true,"maySetKeywords":true,"mayCreateChild":true,"mayRename":true,"mayDelete":true,"maySubmit":true}}],"notFound":[]},"mailbox-create-reconcile"]],"createdIds":{},"sessionState":"session-state-2"})"),
+            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[{"id":"mbx-projects","name":"Projects","parentId":null,"role":null,"sortOrder":0,"totalEmails":0,"unreadEmails":0,"totalThreads":0,"unreadThreads":0,"isSubscribed":true,"myRights":{"mayReadItems":true,"mayAddItems":true,"mayRemoveItems":true,"maySetSeen":true,"maySetKeywords":true,"mayCreateChild":true,"mayRename":true,"mayDelete":true,"maySubmit":true}}],"notFound":[]},"mailboxes"]],"createdIds":{},"sessionState":"session-state-2"})"),
     });
     const auto recovered = QCoro::waitFor(
         mailboxMutations.reconcileCreate({.sessionUrl = "https://mail.example.com/.well-known/jmap",
@@ -2883,7 +2883,7 @@ TEST_CASE("MailboxMutationEngine reconciles only the requested mailbox creation 
     transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
         .statusCode = 200,
         .body = QByteArrayLiteral(
-            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[{"id":"mbx-projects","name":"Projects","parentId":null,"role":null,"sortOrder":0,"totalEmails":0,"unreadEmails":0,"totalThreads":0,"unreadThreads":0,"isSubscribed":true,"myRights":{"mayReadItems":true,"mayAddItems":true,"mayRemoveItems":true,"maySetSeen":true,"maySetKeywords":true,"mayCreateChild":true,"mayRename":true,"mayDelete":true,"maySubmit":true}}],"notFound":[]},"mailbox-create-reconcile"]],"createdIds":{},"sessionState":"session-state-2"})"),
+            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[{"id":"mbx-projects","name":"Projects","parentId":null,"role":null,"sortOrder":0,"totalEmails":0,"unreadEmails":0,"totalThreads":0,"unreadThreads":0,"isSubscribed":true,"myRights":{"mayReadItems":true,"mayAddItems":true,"mayRemoveItems":true,"maySetSeen":true,"maySetKeywords":true,"mayCreateChild":true,"mayRename":true,"mayDelete":true,"maySubmit":true}}],"notFound":[]},"mailboxes"]],"createdIds":{},"sessionState":"session-state-2"})"),
     });
     const auto recovered = QCoro::waitFor(
         mailboxMutations.reconcileCreate({.sessionUrl = "https://mail.example.com/.well-known/jmap",
@@ -2928,7 +2928,7 @@ TEST_CASE("MailboxMutationEngine safely retries an ambiguous mailbox creation pr
     transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
         .statusCode = 200,
         .body = QByteArrayLiteral(
-            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[],"notFound":[]},"mailbox-create-reconcile"]],"createdIds":{},"sessionState":"session-state-2"})"),
+            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[],"notFound":[]},"mailboxes"]],"createdIds":{},"sessionState":"session-state-2"})"),
     });
     transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
         .statusCode = 200,

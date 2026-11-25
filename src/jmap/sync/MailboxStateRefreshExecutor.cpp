@@ -5,6 +5,7 @@
 #include "jmap/cache/MailboxRepository.h"
 #include "jmap/cache/SyncStateRepository.h"
 #include "jmap/sync/ConsistencyDomain.h"
+#include "jmap/sync/MailboxFetch.h"
 #include "jmap/sync/MailboxMutationJournal.h"
 #include "jmap/sync/SyncPlanner.h"
 
@@ -77,71 +78,20 @@ namespace javelin::jmap::sync
             return fetched;
         }
 
-        [[nodiscard]] QCoro::Task<
-            std::variant<javelin::jmap::api::MailboxGetResponse, OperationError>>
-        fetchMailboxes(javelin::jmap::api::MethodCaller& methodCaller,
-                       javelin::jmap::api::ApiRequestContext apiRequestContext,
-                       const std::string_view accountId,
-                       std::optional<std::vector<std::string>> ids)
-        {
-            const auto mailboxRequest = javelin::jmap::api::mailboxGet({
-                .accountId = std::string{accountId},
-                .ids = std::move(ids),
-                .idsReference = std::nullopt,
-                .properties = std::nullopt,
-            });
-            if (!mailboxRequest.has_value())
-            {
-                co_return OperationError{
-                    .message = QStringLiteral("Failed to encode the Mailbox/get request."),
-                };
-            }
-
-            javelin::jmap::api::RequestBuilder builder;
-            builder.useCore().useMail();
-            const auto mailboxHandle = builder.call(*mailboxRequest, "mailboxes");
-
-            const auto envelopeResult = co_await methodCaller.call(apiRequestContext, builder);
-            if (const auto* error =
-                    std::get_if<javelin::jmap::api::TransportError>(&envelopeResult))
-            {
-                co_return operationError(*error);
-            }
-            if (const auto* error = std::get_if<javelin::jmap::api::AuthError>(&envelopeResult))
-            {
-                co_return operationError(*error);
-            }
-            if (const auto* error = std::get_if<javelin::jmap::api::ProtocolError>(&envelopeResult))
-            {
-                co_return operationError(*error);
-            }
-
-            const auto& envelope = std::get<javelin::jmap::api::ResponseEnvelope>(envelopeResult);
-            const javelin::jmap::api::ResponseReader reader{envelope};
-            const auto mailboxResult = reader.require(mailboxHandle);
-            if (const auto* error =
-                    std::get_if<javelin::jmap::api::ResponseReaderError>(&mailboxResult))
-            {
-                co_return operationError(*error);
-            }
-
-            auto response = std::get<javelin::jmap::api::MailboxGetResponse>(mailboxResult);
-            if (const auto accountError =
-                    validateResponseAccountId(accountId, response.accountId, u"Mailbox/get"))
-                co_return *accountError;
-            co_return response;
-        }
-
         [[nodiscard]] QCoro::Task<std::variant<IncrementalMailboxFetch, OperationError>>
         fetchMailboxChangesAndMailboxes(javelin::jmap::api::MethodCaller& methodCaller,
                                         javelin::jmap::api::ApiRequestContext apiRequestContext,
                                         const std::string_view accountId,
                                         const std::string_view sinceState)
         {
+            // maxChanges bounds the back-referenced Mailbox/get calls by maxObjectsInGet; a
+            // response with more changes falls back to the chunked full fetch.
             const auto changesRequest = javelin::jmap::api::mailboxChanges({
                 .accountId = std::string{accountId},
                 .sinceState = std::string{sinceState},
-                .maxChanges = std::nullopt,
+                .maxChanges = apiRequestContext.requestLimits.has_value()
+                                  ? std::optional{apiRequestContext.requestLimits->maxObjectsInGet}
+                                  : std::nullopt,
             });
             if (!changesRequest.has_value())
             {
@@ -326,8 +276,8 @@ namespace javelin::jmap::sync
             }
         }
 
-        const auto fetchedResult = co_await fetchMailboxes(m_methodCaller, m_apiRequestContext,
-                                                           remoteAccountId, std::nullopt);
+        const auto fetchedResult =
+            co_await fetchAllMailboxes(m_methodCaller, m_apiRequestContext, remoteAccountId);
         if (const auto* error = std::get_if<OperationError>(&fetchedResult))
         {
             co_return *error;

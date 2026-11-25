@@ -207,6 +207,24 @@ namespace javelin::jmap::api
         std::optional<std::uint64_t> limit;
     };
 
+    // Mailbox/query without a filter or sort (RFC 8621 §2.3), used to enumerate the Mailbox ids of
+    // an account that has more Mailboxes than one `ids: null` Mailbox/get may return.
+    struct MailboxQueryRequest
+    {
+        std::string accountId;
+        std::uint64_t position = 0;
+        std::optional<std::uint64_t> limit;
+    };
+
+    struct MailboxQueryResponse
+    {
+        std::string accountId;
+        std::string queryState;
+        std::uint64_t position = 0;
+        std::vector<std::string> ids;
+        std::optional<std::uint64_t> total;
+    };
+
     struct EmailQueryChangesRequest
     {
         std::string accountId;
@@ -529,6 +547,8 @@ namespace javelin::jmap::api
     [[nodiscard]] ParsedEnvelope<EmailGetResponse> parseEmailGetResponse(std::string_view json);
     [[nodiscard]] ParsedEnvelope<ThreadGetResponse> parseThreadGetResponse(std::string_view json);
     [[nodiscard]] ParsedEnvelope<EmailQueryResponse> parseEmailQueryResponse(std::string_view json);
+    [[nodiscard]] ParsedEnvelope<MailboxQueryResponse>
+    parseMailboxQueryResponse(std::string_view json);
     [[nodiscard]] ParsedEnvelope<EmailQueryChangesResponse>
     parseEmailQueryChangesResponse(std::string_view json);
     [[nodiscard]] ParsedEnvelope<EmailContentGetResponse>
@@ -555,6 +575,8 @@ namespace javelin::jmap::api
     mailboxGet(const GetRequest& request);
     [[nodiscard]] std::optional<MethodRequest<MailboxSetResponse>>
     mailboxSet(const MailboxSetRequest& request);
+    [[nodiscard]] std::optional<MethodRequest<MailboxQueryResponse>>
+    mailboxQuery(const MailboxQueryRequest& request);
     [[nodiscard]] std::optional<MethodRequest<EmailGetResponse>>
     emailGet(const GetRequest& request,
              std::optional<EmailGetBodyOptions> bodyOptions = std::nullopt);
@@ -618,6 +640,16 @@ namespace javelin::jmap::api
         [[nodiscard]] static ParsedEnvelope<MailboxGetResponse> parse(std::string_view json)
         {
             return parseMailboxGetResponse(json);
+        }
+    };
+
+    template <> struct MethodResponseTraits<MailboxQueryResponse>
+    {
+        static constexpr std::string_view methodName = "Mailbox/query";
+
+        [[nodiscard]] static ParsedEnvelope<MailboxQueryResponse> parse(std::string_view json)
+        {
+            return parseMailboxQueryResponse(json);
         }
     };
 

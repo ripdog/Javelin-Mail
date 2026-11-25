@@ -205,6 +205,14 @@ namespace
         bool calculateTotal = false;
     };
 
+    struct RawMailboxQueryRequest
+    {
+        std::string accountId;
+        std::uint64_t position = 0;
+        std::optional<std::uint64_t> limit;
+        bool calculateTotal = true;
+    };
+
     struct RawEmailQueryChangesRequest
     {
         std::string accountId;
@@ -666,6 +674,15 @@ template <> struct glz::meta<RawEmailQueryRequest>
         "accountId", &T::accountId, "filter", &T::filter, "sort", &T::sort, "position",
         &T::position, "anchor", &T::anchor, "anchorOffset", &T::anchorOffset, "limit", &T::limit,
         "collapseThreads", &T::collapseThreads, "calculateTotal", &T::calculateTotal);
+};
+
+template <> struct glz::meta<RawMailboxQueryRequest>
+{
+    using T = RawMailboxQueryRequest;
+
+    static constexpr auto value =
+        glz::object("accountId", &T::accountId, "position", &T::position, "limit", &T::limit,
+                    "calculateTotal", &T::calculateTotal);
 };
 
 template <> struct glz::meta<RawEmailQueryChangesRequest>
@@ -1808,6 +1825,24 @@ namespace javelin::jmap::api
         };
     }
 
+    ParsedEnvelope<MailboxQueryResponse> parseMailboxQueryResponse(std::string_view json)
+    {
+        const auto parsed = parseMethod<RawEmailQueryResponse>(json);
+        if (!parsed.ok())
+            return {.value = std::nullopt, .error = parsed.error};
+        return {
+            .value =
+                MailboxQueryResponse{
+                    .accountId = std::move(parsed.value->accountId),
+                    .queryState = std::move(parsed.value->queryState),
+                    .position = parsed.value->position,
+                    .ids = std::move(parsed.value->ids),
+                    .total = parsed.value->total,
+                },
+            .error = std::nullopt,
+        };
+    }
+
     ParsedEnvelope<EmailQueryChangesResponse> parseEmailQueryChangesResponse(std::string_view json)
     {
         const auto parsed = parseMethod<RawEmailQueryChangesResponse>(json);
@@ -2191,6 +2226,22 @@ namespace javelin::jmap::api
             return std::nullopt;
         return MethodRequest<MailboxSetResponse>{
             .name = "Mailbox/set",
+            .arguments = *arguments,
+        };
+    }
+
+    std::optional<MethodRequest<MailboxQueryResponse>>
+    mailboxQuery(const MailboxQueryRequest& request)
+    {
+        const auto arguments = serializeMethod(RawMailboxQueryRequest{
+            .accountId = request.accountId,
+            .position = request.position,
+            .limit = request.limit,
+        });
+        if (!arguments.has_value())
+            return std::nullopt;
+        return MethodRequest<MailboxQueryResponse>{
+            .name = "Mailbox/query",
             .arguments = *arguments,
         };
     }

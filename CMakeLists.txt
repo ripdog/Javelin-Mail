@@ -944,6 +944,8 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/sync/MailboxRefreshExecutor.h
     src/jmap/sync/MailboxStateRefreshExecutor.cpp
     src/jmap/sync/MailboxStateRefreshExecutor.h
+    src/jmap/sync/MailboxFetch.cpp
+    src/jmap/sync/MailboxFetch.h
     src/jmap/sync/MailboxQueryDescriptor.cpp
     src/jmap/sync/MailboxQueryDescriptor.h
     src/jmap/sync/MutationJournal.cpp
@@ -1235,6 +1237,8 @@ add_library(javelin_jmap STATIC
     src/jmap/sync/MailboxRefreshExecutor.h
     src/jmap/sync/MailboxStateRefreshExecutor.cpp
     src/jmap/sync/MailboxStateRefreshExecutor.h
+    src/jmap/sync/MailboxFetch.cpp
+    src/jmap/sync/MailboxFetch.h
     src/jmap/sync/MailboxQueryDescriptor.cpp
     src/jmap/sync/MailboxQueryDescriptor.h
     src/jmap/sync/MutationJournal.cpp

@@ -31,11 +31,13 @@
 #include "jmap/cache/SessionRepository.h"
 #include "jmap/cache/SyncStateRepository.h"
 #include "jmap/cache/ThreadRepository.h"
+#include "jmap/query/EmailListSort.h"
 #include "jmap/sync/ConsistencyDomain.h"
 #include "jmap/sync/EmailMutationJournal.h"
 #include "jmap/sync/EmailMutationQueue.h"
 #include "jmap/sync/MailCacheRevision.h"
 #include "jmap/sync/MailCommitEffects.h"
+#include "jmap/sync/MailboxFetch.h"
 #include "jmap/sync/MailboxMutationJournal.h"
 #include "jmap/sync/MailboxQueryDescriptor.h"
 #include "jmap/sync/MailboxRefreshExecutor.h"
@@ -1146,37 +1148,10 @@ namespace javelin::jmap
                                            std::string remoteAccountId,
                                            const javelin::jmap::api::Session& session)
         {
-            const auto request = javelin::jmap::api::mailboxGet({
-                .accountId = remoteAccountId,
-                .ids = std::nullopt,
-                .idsReference = std::nullopt,
-                .properties = std::nullopt,
-            });
-            if (!request.has_value())
-            {
-                co_return OperationError{
-                    .code = OperationErrorCode::InvalidRequest,
-                    .message = QStringLiteral("Failed to encode Mailbox/get."),
-                };
-            }
-            javelin::jmap::api::RequestBuilder builder;
-            builder.useCore().useMail();
-            const auto handle = builder.call(*request, "mailbox-create-reconcile");
             javelin::jmap::api::MethodCaller caller{transport};
-            auto result =
-                co_await caller.call(buildApiRequestContext(settings, accountId, session), builder);
-            if (const auto* error = std::get_if<javelin::jmap::api::TransportError>(&result))
-                co_return operationError(*error);
-            if (const auto* error = std::get_if<javelin::jmap::api::AuthError>(&result))
-                co_return operationError(*error);
-            if (const auto* error = std::get_if<javelin::jmap::api::ProtocolError>(&result))
-                co_return operationError(*error);
-            const javelin::jmap::api::ResponseReader reader{
-                std::get<javelin::jmap::api::ResponseEnvelope>(result)};
-            auto parsed = reader.require(handle);
-            if (const auto* error = std::get_if<javelin::jmap::api::ResponseReaderError>(&parsed))
-                co_return operationError(*error);
-            co_return std::get<javelin::jmap::api::MailboxGetResponse>(std::move(parsed));
+            co_return co_await javelin::jmap::sync::fetchAllMailboxes(
+                caller, buildApiRequestContext(settings, accountId, session),
+                std::move(remoteAccountId));
         }
 
     } // namespace
@@ -1518,11 +1493,18 @@ namespace javelin::jmap
         const auto& mailboxEnvelope =
             std::get<javelin::jmap::api::ResponseEnvelope>(mailboxEnvelopeResult);
         const javelin::jmap::api::ResponseReader mailboxReader{mailboxEnvelope};
-        const auto mailboxResult = mailboxReader.require(mailboxHandle);
+        auto mailboxResult = mailboxReader.require(mailboxHandle);
         if (const auto* error =
                 std::get_if<javelin::jmap::api::ResponseReaderError>(&mailboxResult))
         {
-            co_return operationError(*error);
+            if (!javelin::jmap::sync::isRequestTooLarge(*error))
+                co_return operationError(*error);
+            // More Mailboxes than one Mailbox/get may return: fetch them in bounded chunks.
+            auto chunked = co_await javelin::jmap::sync::fetchMailboxesInChunks(
+                methodCaller, apiRequestContext, remoteAccountId);
+            if (auto* chunkError = std::get_if<OperationError>(&chunked))
+                co_return std::move(*chunkError);
+            mailboxResult = std::get<javelin::jmap::api::MailboxGetResponse>(std::move(chunked));
         }
         const auto& parsedMailboxes =
             std::get<javelin::jmap::api::MailboxGetResponse>(mailboxResult);
