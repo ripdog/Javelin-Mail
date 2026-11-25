@@ -1588,6 +1588,33 @@ TEST_CASE("EmailMutationEngine submits queued mailbox mutations through Email/se
                                                           });
     REQUIRE(std::holds_alternative<javelin::jmap::QueuedEmailMutation>(queuedResult));
 
+    // An unsubscribe of Archive is still unresolved when the Email/set snapshot arrives.
+    javelin::jmap::cache::MailboxRepository mailboxRepository{databaseContext.connection};
+    javelin::jmap::domain::Mailbox cachedArchive;
+    cachedArchive.id = "mbx-archive";
+    cachedArchive.name = "Archive";
+    cachedArchive.role = "archive";
+    cachedArchive.isSubscribed = true;
+    REQUIRE_FALSE(mailboxRepository.replaceAll(localAccountId, {cachedArchive}).has_value());
+    javelin::jmap::sync::MailboxMutationJournal mailboxJournal{databaseContext.connection,
+                                                               mailboxRepository};
+    const javelin::jmap::sync::MailboxSubscriptionMutationRecord unsubscribe{
+        .mutationId = "unsubscribe-archive",
+        .operationGroupId = std::nullopt,
+        .accountId = localAccountId,
+        .mailboxId = "mbx-archive",
+        .status = javelin::jmap::sync::MutationStatus::Pending,
+        .beforeSubscribed = true,
+        .afterSubscribed = false,
+        .baseState = std::nullopt,
+        .acceptedState = std::nullopt,
+        .errorJson = std::nullopt,
+    };
+    REQUIRE_FALSE(mailboxJournal.queue(unsubscribe).has_value());
+    REQUIRE_FALSE(
+        mailboxJournal.transition(unsubscribe, javelin::jmap::sync::MutationStatus::Unknown)
+            .has_value());
+
     const auto submitResult = QCoro::waitFor(capabilities.emailMutations.submitPending(
         {
             .sessionUrl = "https://mail.example.com/.well-known/jmap",
@@ -1648,6 +1675,11 @@ TEST_CASE("EmailMutationEngine submits queued mailbox mutations through Email/se
     REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::EmailMutationRecord>>(
         pendingResult));
     CHECK(std::get<std::vector<javelin::jmap::sync::EmailMutationRecord>>(pendingResult).empty());
+
+    const auto archive = mailboxRepository.find(localAccountId, "mbx-archive");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Mailbox>>(archive));
+    REQUIRE(std::get<std::optional<javelin::jmap::domain::Mailbox>>(archive).has_value());
+    CHECK_FALSE(std::get<std::optional<javelin::jmap::domain::Mailbox>>(archive)->isSubscribed);
 }
 
 TEST_CASE(

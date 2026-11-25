@@ -2749,6 +2749,12 @@ namespace javelin::jmap
             if (const auto error = mailboxes.replaceAll(transaction.cacheTransaction(), accountId,
                                                         parsedMailboxes->list))
                 co_return javelin::jmap::operationError(*error);
+            // Active Mailbox mutations stay projected over the fetched snapshot.
+            javelin::jmap::sync::MailboxMutationJournal mailboxMutations{
+                *m_impl->databaseConnection, mailboxes};
+            if (const auto error =
+                    mailboxMutations.rebase(transaction.cacheTransaction(), accountId))
+                co_return javelin::jmap::operationError(*error);
             javelin::jmap::cache::SyncStateRepository states{*m_impl->databaseConnection};
             if (const auto error =
                     states.upsert(transaction.cacheTransaction(),
