@@ -649,6 +649,12 @@ namespace javelin::jmap::auth
 
         const auto sessionResponse =
             co_await get(m_networkAccessManager, *sessionUrl, {}, RedirectTrust::Resource);
+        // The Session resource is found by following redirects (RFC 8620 §2.2). Record where it
+        // was found, so the authenticated fetch sends its bearer token only to that origin.
+        if (sessionResponse.finalUrl.isValid() &&
+            sessionResponse.finalUrl.scheme() == QLatin1String("https") &&
+            (sessionResponse.statusCode == 200 || sessionResponse.statusCode == 401))
+            result.sessionUrl = sessionResponse.finalUrl.toString();
         if (sessionResponse.statusCode == 200)
         {
             const auto parsed = api::parseSession(sessionResponse.body.toStdString());
