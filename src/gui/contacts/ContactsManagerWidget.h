@@ -169,6 +169,8 @@ namespace javelin::gui::contacts
         bool m_editingGroup = false;
         std::string m_editingAccountId;
         std::optional<std::string> m_editingContactId;
+        // The document the editor was loaded from; saves send only the change from it.
+        std::string m_editorBaseDocument;
         QComboBox* m_accountCombo = nullptr;
         QComboBox* m_addressBookCombo = nullptr;
         QComboBox* m_sortCombo = nullptr;

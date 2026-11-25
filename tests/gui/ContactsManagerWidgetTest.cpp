@@ -942,6 +942,9 @@ TEST_CASE("Saving a contact exits the editor after both edits and creates", "[gu
     REQUIRE(commands.lastSaveContactCommand.has_value());
     CHECK(commands.lastSaveContactCommand->contactId == std::optional<std::string>{"card-1"});
     CHECK(commands.lastSaveContactCommand->contact.fullName == "Alice edited");
+    // The save diffs from the document the editor opened on, not from the cache at submit time.
+    CHECK(commands.lastSaveContactCommand->baseDocument.find("card-1") != std::string::npos);
+    CHECK(commands.lastSaveContactCommand->baseDocument.find("Alice edited") == std::string::npos);
     CHECK(details->currentIndex() == 1);
     REQUIRE(groups->currentItem() != nullptr);
     CHECK(groups->currentItem()->text() == QStringLiteral("Friends"));
@@ -1118,4 +1121,54 @@ TEST_CASE("Contacts address book subscriptions drive the group list across serve
     CHECK(update->accountId == "a2");
     CHECK(update->addressBook.id == "work-book");
     CHECK(update->addressBook.isSubscribed);
+    CHECK(update->base.id == "work-book");
+    CHECK_FALSE(update->base.isSubscribed);
+}
+
+TEST_CASE("Saving a contact keeps a card kind the editor does not model", "[gui][contacts][editor]")
+{
+    QTemporaryDir directory;
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = QStringLiteral("contacts-manager-device-kind-test"),
+        .databasePath = directory.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    javelin::jmap::cache::SessionRepository sessions{connection};
+    if (const auto error = sessions.replace("a1", session()))
+        FAIL(error->message.toStdString());
+    auto printer = contact("Printer", "printer@x.test");
+    printer.kind = "device";
+    printer.document =
+        R"({"id":"card-1","uid":"uid-card-1","kind":"device","addressBookIds":{"book-1":true},"name":{"full":"Printer"},"emails":{"email-1":{"address":"printer@x.test"}}})";
+    javelin::jmap::cache::ContactRepository repository{connection};
+    REQUIRE_FALSE(repository.replaceAll("a1", {book("book-1", "Personal")}, {printer}, "b1", "c1")
+                      .has_value());
+
+    RefreshPort refresh;
+    CommandPort commands;
+    commands.saveContactResult = javelin::jmap::contacts::ContactMutationSummary{
+        .accountId = "a1",
+        .newState = "c2",
+        .createdId = std::nullopt,
+        .createdIds = {},
+        .receipt = {},
+    };
+    javelin::gui::settings::GuiSettings settings{javelin::protocol::SettingsSnapshot{}};
+    javelin::gui::contacts::ContactsManagerWidget widget{settings, repository, refresh, commands};
+    auto* contacts = widget.findChild<QListWidget*>(QStringLiteral("contactsContactList"));
+    auto* name = widget.findChild<QLineEdit*>(QStringLiteral("contactsNameEdit"));
+    auto* save = widget.findChild<QPushButton*>(QStringLiteral("contactsSaveButton"));
+    REQUIRE(contacts != nullptr);
+    REQUIRE(name != nullptr);
+    REQUIRE(save != nullptr);
+    REQUIRE(contacts->count() == 1);
+
+    contacts->setCurrentRow(0);
+    widget.beginEditContact();
+    name->setText(QStringLiteral("Office printer"));
+    save->click();
+    QCoreApplication::processEvents();
+    REQUIRE(commands.lastSaveContactCommand.has_value());
+    CHECK(commands.lastSaveContactCommand->contact.kind == "device");
 }

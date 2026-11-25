@@ -73,6 +73,10 @@ namespace javelin::app
         std::string accountId;
         std::optional<std::string> contactId;
         javelin::jmap::contacts::ContactEditorData contact;
+        // The cached document the editor was opened from. An update sends only the change from
+        // this base to the edited document, so properties changed elsewhere while the editor was
+        // open are not patched back. Creation ignores it.
+        std::string baseDocument;
     };
 
     struct SetContactsStarredCommand

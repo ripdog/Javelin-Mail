@@ -134,24 +134,20 @@ namespace javelin::app
         {
             return invalidContactCommand("The contact being updated is no longer cached.");
         }
+        else if (command.baseDocument.empty())
+        {
+            return invalidContactCommand("Updating a contact requires the document it edits.");
+        }
         else
         {
-            const auto before =
-                javelin::jmap::contacts::prepareContactDocument(*currentDocument, false);
-            const auto after = javelin::jmap::contacts::prepareContactDocument(
-                std::get<std::string>(document), false);
-            if (!std::holds_alternative<std::string>(before) ||
-                !std::holds_alternative<std::string>(after))
-                return invalidContactCommand(
-                    "The contact update cannot be represented as a JMAP patch.");
-            auto patch = javelin::jmap::api::makePatchObject(std::get<std::string>(before),
-                                                             std::get<std::string>(after));
-            if (!std::holds_alternative<std::string>(patch))
+            // Diff against the editor's base rather than the current cache: the patch must carry
+            // only the user's edits, and the journal rebases it over refreshed state.
+            auto patch = exactContactPatch(command.baseDocument, std::get<std::string>(document));
+            if (!patch.has_value())
                 return invalidContactCommand(
                     "The contact update cannot be represented as a JMAP patch.");
             request.update.emplace(std::move(*command.contactId),
-                                   javelin::jmap::api::ContactDocument{
-                                       .json = std::get<std::string>(std::move(patch))});
+                                   javelin::jmap::api::ContactDocument{.json = std::move(*patch)});
         }
         return request;
     }

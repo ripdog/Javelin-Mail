@@ -27,6 +27,8 @@ namespace javelin::jmap::contacts
         std::optional<std::string> label;
         std::optional<std::uint32_t> preference;
         std::unordered_map<std::string, bool> contexts;
+
+        friend bool operator==(const ContactEditorField&, const ContactEditorField&) = default;
     };
 
     struct ContactSummary
