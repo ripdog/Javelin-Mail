@@ -633,17 +633,7 @@ namespace javelin::jmap::calendar
 
         LocalDateTime localEnd(const CalendarEvent& event)
         {
-            const auto start =
-                QDateTime::fromString(QString::fromStdString(event.start.value), Qt::ISODate);
-            static const QRegularExpression durationPattern{QStringLiteral(
-                R"(^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$)")};
-            const auto match = durationPattern.match(QString::fromStdString(event.duration.value));
-            if (!start.isValid() || !match.hasMatch())
-                return event.start;
-            const auto seconds =
-                match.captured(1).toLongLong() * 86400 + match.captured(2).toLongLong() * 3600 +
-                match.captured(3).toLongLong() * 60 + qRound64(match.captured(4).toDouble());
-            return {.value = start.addSecs(seconds).toString(Qt::ISODate).toStdString()};
+            return localEndOf(event.start, event.duration, event.timeZone).value_or(event.start);
         }
 
         [[nodiscard]] bool timingInputsChanged(const CalendarEvent& previous,

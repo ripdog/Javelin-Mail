@@ -363,6 +363,33 @@ namespace javelin::jmap::calendar
         return parts->negative ? -seconds : seconds;
     }
 
+    std::optional<LocalDateTime> localEndOf(const LocalDateTime& start, const Duration& duration,
+                                            const std::optional<TimeZoneId>& timeZone)
+    {
+        const auto parts = durationParts(duration);
+        const auto startValue = QString::fromStdString(start.value);
+        if (!parts || parts->negative || startValue.size() < 19 ||
+            startValue.at(10) != QLatin1Char('T'))
+            return std::nullopt;
+        const auto date = QDate::fromString(startValue.left(10), Qt::ISODate);
+        const auto time = QTime::fromString(startValue.mid(11), Qt::ISODate);
+        if (!date.isValid() || !time.isValid())
+            return std::nullopt;
+
+        auto zone = QTimeZone{QTimeZone::UTC};
+        if (timeZone)
+        {
+            const QTimeZone eventZone{QByteArray::fromStdString(timeZone->value)};
+            if (eventZone.isValid())
+                zone = eventZone;
+        }
+        const auto end =
+            QDateTime{date.addDays(parts->calendarDays), time, zone}.addSecs(parts->elapsedSeconds);
+        const QString value =
+            end.date().toString(Qt::ISODate) + QLatin1Char('T') + end.time().toString(Qt::ISODate);
+        return LocalDateTime{.value = value.toStdString()};
+    }
+
     QDateTime alertTrigger(const Alert& alert, const QDateTime& startsAt, const QDateTime& endsAt,
                            const QTimeZone& timeZone)
     {

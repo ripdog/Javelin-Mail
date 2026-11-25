@@ -51,6 +51,12 @@ namespace javelin::jmap::calendar
     [[nodiscard]] CalendarEvent excludeOccurrence(const CalendarEvent& baseEvent,
                                                   const LocalDateTime& recurrenceId);
     [[nodiscard]] std::optional<qint64> durationSeconds(const Duration& duration);
+    /// Local end of an event: RFC 8984 §1.4.6 nominal weeks and days advance the wall-clock date,
+    /// and the exact hours, minutes and seconds are elapsed time in the event's time zone.
+    [[nodiscard]] std::optional<LocalDateTime>
+    localEndOf(const LocalDateTime& start, const Duration& duration,
+               const std::optional<TimeZoneId>& timeZone);
+
     [[nodiscard]] QDateTime alertTrigger(const Alert& alert, const QDateTime& startsAt,
                                          const QDateTime& endsAt, const QTimeZone& timeZone);
     [[nodiscard]] CalendarEvent acknowledgeAlert(CalendarEvent event, Alert alert,

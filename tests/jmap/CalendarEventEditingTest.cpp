@@ -114,6 +114,30 @@ TEST_CASE("events whose scheduling is owned elsewhere permit only per-user edits
     CHECK(javelin::jmap::calendar::eventRemovableWithRights(event, writeAll, "alice@example.test"));
 }
 
+TEST_CASE("event local ends advance nominal weeks and days by wall-clock date")
+{
+    using javelin::jmap::calendar::localEndOf;
+    const javelin::jmap::calendar::TimeZoneId berlin{.value = "Europe/Berlin"};
+
+    const auto week = localEndOf({.value = "2026-03-02T09:00:00"}, {.value = "P1W"}, berlin);
+    REQUIRE(week.has_value());
+    CHECK(week->value == "2026-03-09T09:00:00");
+
+    // Berlin enters summer time at 02:00 on 29 March 2026: one nominal day keeps the wall-clock
+    // time, while 24 exact hours end one hour later on the wall clock.
+    const auto day = localEndOf({.value = "2026-03-28T09:00:00"}, {.value = "P1D"}, berlin);
+    REQUIRE(day.has_value());
+    CHECK(day->value == "2026-03-29T09:00:00");
+    const auto hours = localEndOf({.value = "2026-03-28T09:00:00"}, {.value = "PT24H"}, berlin);
+    REQUIRE(hours.has_value());
+    CHECK(hours->value == "2026-03-29T10:00:00");
+
+    const auto floating = localEndOf({.value = "2026-03-02T23:30:00"}, {.value = "PT1H"}, {});
+    REQUIRE(floating.has_value());
+    CHECK(floating->value == "2026-03-03T00:30:00");
+    CHECK_FALSE(localEndOf({.value = "2026-03-02T09:00:00"}, {.value = "-PT1H"}, berlin));
+}
+
 TEST_CASE("attendee edits preserve matching scheduling records and owners")
 {
     const std::vector existing{attendee("owner", "owner@example.test", true),
