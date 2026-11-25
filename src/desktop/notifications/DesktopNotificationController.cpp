@@ -143,13 +143,9 @@ namespace javelin::app
                                               : m_kdeIntegration.presentationFor(eventId,
                                                                                  fallbackSoundName);
 
-                bool soundDelivered = true;
-                if (presentation.sound)
-                    soundDelivered = m_kdeIntegration.playSound(presentation.soundName);
-
                 if (!presentation.popup)
                 {
-                    if (presentation.sound && !soundDelivered)
+                    if (presentation.sound && !m_kdeIntegration.playSound(presentation.soundName))
                         qWarning() << "Desktop notification sound could not be played";
                     return DesktopNotificationDelivery{.notificationId = std::nullopt};
                 }
@@ -166,7 +162,9 @@ namespace javelin::app
                     summary, message, actions, serverHints, timeoutMs)};
                 if (!reply.isValid())
                     return reply.error().message();
-                if (!soundDelivered)
+                // The sound accompanies a delivered popup only. A failed Notify is retried with
+                // backoff, and playing first would repeat the sound on every attempt.
+                if (presentation.sound && !m_kdeIntegration.playSound(presentation.soundName))
                     qWarning()
                         << "Desktop notification popup was delivered without its configured sound";
                 return DesktopNotificationDelivery{.notificationId = reply.value()};
