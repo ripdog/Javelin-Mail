@@ -48,6 +48,13 @@ namespace javelin::jmap::api
         if (lookup.error() == QDnsLookup::NoError && !lookup.serviceRecords().empty())
         {
             auto records = lookup.serviceRecords();
+            // RFC 2782: a lone record whose target is "." means the service is decidedly not
+            // available at this domain, so no well-known fallback is attempted either.
+            if (records.size() == 1 && (records.front().target() == QStringLiteral(".") ||
+                                        records.front().target().isEmpty()))
+            {
+                co_return std::nullopt;
+            }
             const auto minimumPriority =
                 std::ranges::min(records, {}, &QDnsServiceRecord::priority).priority();
             records.erase(std::remove_if(records.begin(), records.end(),

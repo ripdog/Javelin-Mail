@@ -225,3 +225,39 @@ TEST_CASE("session parser returns a json parse failure for invalid json", "[jmap
     CHECK(javelin::jmap::api::toString(result.error->code) ==
           std::string_view("json_parse_failed"));
 }
+
+TEST_CASE("session parser rejects a Session without its required URLs or state", "[jmap]")
+{
+    const std::string valid =
+        R"({"username":"alice@example.com","apiUrl":"https://mail.example.com/jmap/api","downloadUrl":"https://mail.example.com/download/{accountId}/{blobId}/{name}?type={type}","uploadUrl":"https://mail.example.com/upload/{accountId}","state":"s1","capabilities":{"urn:ietf:params:jmap:core":{"maxSizeRequest":1000000,"maxConcurrentRequests":8,"maxCallsInRequest":16,"maxObjectsInGet":500,"maxObjectsInSet":500},"urn:ietf:params:jmap:mail":{}},"accounts":{"u1":{"name":"Personal","isPersonal":true,"isReadOnly":false,"accountCapabilities":{"urn:ietf:params:jmap:mail":{}}}},"primaryAccounts":{"urn:ietf:params:jmap:mail":"u1"}})";
+    REQUIRE(javelin::jmap::api::parseSession(valid).ok());
+
+    const auto withReplacement = [&valid](const std::string_view from, const std::string_view to)
+    {
+        auto json = valid;
+        const auto position = json.find(from);
+        REQUIRE(position != std::string::npos);
+        json.replace(position, from.size(), to);
+        return json;
+    };
+    const std::vector<std::string> invalid{
+        withReplacement(R"("apiUrl":"https://mail.example.com/jmap/api",)", ""),
+        withReplacement(R"("apiUrl":"https://mail.example.com/jmap/api")", R"("apiUrl":"")"),
+        withReplacement(
+            R"("downloadUrl":"https://mail.example.com/download/{accountId}/{blobId}/{name}?type={type}",)",
+            ""),
+        withReplacement(R"("uploadUrl":"https://mail.example.com/upload/{accountId}",)", ""),
+        withReplacement(R"("state":"s1",)", ""),
+        withReplacement("{blobId}", "blob"),
+        withReplacement("/upload/{accountId}", "/upload/u1"),
+    };
+    for (const auto& json : invalid)
+    {
+        INFO(json);
+        const auto result = javelin::jmap::api::parseSession(json);
+        REQUIRE_FALSE(result.ok());
+        REQUIRE(result.error.has_value());
+        CHECK(result.error->code ==
+              javelin::jmap::api::SessionParseErrorCode::RequiredFieldInvalid);
+    }
+}

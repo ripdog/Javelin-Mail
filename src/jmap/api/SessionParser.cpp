@@ -343,6 +343,35 @@ namespace javelin::jmap::api
         return session.has_value();
     }
 
+    namespace
+    {
+        // RFC 8620 section 2: apiUrl, downloadUrl, uploadUrl, and state are required. Missing keys
+        // otherwise read as empty strings and surface later as requests to an empty URL. The URL
+        // templates must carry the variables every download and upload needs to address a blob.
+        [[nodiscard]] std::optional<std::string>
+        invalidRequiredField(const detail::RawSession& session)
+        {
+            const auto missing = [](const std::string_view field)
+            { return "Session is missing required property " + std::string{field}; };
+            if (session.apiUrl.empty())
+                return missing("apiUrl");
+            if (session.downloadUrl.empty())
+                return missing("downloadUrl");
+            if (session.uploadUrl.empty())
+                return missing("uploadUrl");
+            if (session.state.empty())
+                return missing("state");
+            for (const std::string_view variable : {"{accountId}", "{blobId}"})
+            {
+                if (!session.downloadUrl.contains(variable))
+                    return "Session downloadUrl lacks the " + std::string{variable} + " variable";
+            }
+            if (!session.uploadUrl.contains("{accountId}"))
+                return std::string{"Session uploadUrl lacks the {accountId} variable"};
+            return std::nullopt;
+        }
+    } // namespace
+
     SessionParseResult parseSession(std::string_view json, const RequiredCapabilities& required)
     {
         std::string buffer{json};
@@ -357,6 +386,19 @@ namespace javelin::jmap::api
                     SessionParseError{
                         .code = SessionParseErrorCode::JsonParseFailed,
                         .message = glz::format_error(readError, buffer),
+                        .capabilityErrors = {},
+                    },
+            };
+        }
+
+        if (auto invalid = invalidRequiredField(rawSession))
+        {
+            return SessionParseResult{
+                .session = std::nullopt,
+                .error =
+                    SessionParseError{
+                        .code = SessionParseErrorCode::RequiredFieldInvalid,
+                        .message = std::move(*invalid),
                         .capabilityErrors = {},
                     },
             };
@@ -390,6 +432,8 @@ namespace javelin::jmap::api
         {
         case SessionParseErrorCode::JsonParseFailed:
             return "json_parse_failed";
+        case SessionParseErrorCode::RequiredFieldInvalid:
+            return "required_field_invalid";
         case SessionParseErrorCode::CapabilityValidationFailed:
             return "capability_validation_failed";
         }
