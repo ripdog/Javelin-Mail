@@ -289,6 +289,19 @@ TEST_CASE("contact group documents and membership patches preserve RFC paths",
     CHECK(std::get<std::string>(addMany).find(R"("members/one":true)") != std::string::npos);
     CHECK(std::get<std::string>(addMany).find(R"("members/two~1with~0path":true)") !=
           std::string::npos);
+
+    // A group created elsewhere may have no members map; a members/<uid> path would be invalid.
+    const std::string withoutMembers =
+        R"({"uid":"uid-group-1","kind":"group","addressBookIds":{"book-1":true},"name":{"full":"Friends"}})";
+    const std::vector<std::string> first{"uid-card-1"};
+    const auto initial =
+        javelin::jmap::contacts::contactGroupMembershipPatch(withoutMembers, first, true);
+    REQUIRE(std::holds_alternative<std::string>(initial));
+    CHECK(std::get<std::string>(initial) == R"({"members":{"uid-card-1":true}})");
+    const auto withMembers =
+        javelin::jmap::contacts::contactGroupMembershipPatch(json, first, true);
+    REQUIRE(std::holds_alternative<std::string>(withMembers));
+    CHECK(std::get<std::string>(withMembers) == R"({"members/uid-card-1":true})");
 }
 
 TEST_CASE("contact action rights require every membership to be writable",

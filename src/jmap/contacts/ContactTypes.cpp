@@ -824,6 +824,32 @@ namespace javelin::jmap::contacts
         return result;
     }
 
+    std::variant<std::string, std::string_view>
+    contactGroupMembershipPatch(const std::string_view groupDocument,
+                                const std::span<const std::string> memberUids, const bool included)
+    {
+        std::string buffer{groupDocument};
+        glz::generic group;
+        if (glz::read_json(group, buffer) || !group.is_object())
+            return std::string_view{"The contact group document is invalid."};
+        if (group.contains("members") && group.at("members").is_object())
+            return contactGroupMembershipPatch(memberUids, included);
+        if (memberUids.empty() || std::ranges::any_of(memberUids, &std::string::empty))
+            return std::string_view{"A contact group member requires a uid."};
+        glz::generic patch;
+        auto& members = patch["members"];
+        members.data = glz::generic::object_t{};
+        if (included)
+        {
+            for (const auto& memberUid : memberUids)
+                members[memberUid] = true;
+        }
+        std::string result;
+        if (glz::write_json(patch, result))
+            return std::string_view{"Unable to serialize the contact group membership change."};
+        return result;
+    }
+
     ContactActionRights
     contactActionRights(const bool accountReadOnly,
                         const std::span<const javelin::jmap::api::AddressBook> addressBooks,

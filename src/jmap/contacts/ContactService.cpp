@@ -2750,8 +2750,8 @@ namespace javelin::jmap::contacts
                 .update = {},
                 .destroy = {},
             };
-        const auto patch = contactGroupMembershipPatch(std::span<const std::string>{changedMembers},
-                                                       command.included);
+        const auto patch = contactGroupMembershipPatch(
+            group->document, std::span<const std::string>{changedMembers}, command.included);
         if (const auto* message = std::get_if<std::string_view>(&patch))
             return error(
                 QString::fromUtf8(message->data(), static_cast<qsizetype>(message->size())),
