@@ -71,6 +71,36 @@ TEST_CASE("address book commands prepare set requests outside the GUI", "[app][c
     CHECK(removeRequest.onDestroyRemoveContents);
 }
 
+TEST_CASE("address book updates send only the changed properties", "[app][contacts]")
+{
+    auto base = editableAddressBook();
+    base.description = "Old";
+    auto cleared = base;
+    cleared.description = std::nullopt;
+    auto update = javelin::app::prepareAddressBookMutation(javelin::app::UpdateAddressBookCommand{
+        .accountId = "contacts-account",
+        .addressBook = cleared,
+        .base = base,
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::api::AddressBookSetRequest>(update));
+    const auto& clearPatch =
+        std::get<javelin::jmap::api::AddressBookSetRequest>(update).update.at("book-1").json;
+    CHECK(clearPatch == R"({"description":null})");
+
+    auto unsubscribed = base;
+    unsubscribed.isSubscribed = false;
+    auto subscription =
+        javelin::app::prepareAddressBookMutation(javelin::app::UpdateAddressBookCommand{
+            .accountId = "contacts-account",
+            .addressBook = unsubscribed,
+            .base = base,
+        });
+    REQUIRE(std::holds_alternative<javelin::jmap::api::AddressBookSetRequest>(subscription));
+    CHECK(std::get<javelin::jmap::api::AddressBookSetRequest>(subscription)
+              .update.at("book-1")
+              .json == R"({"isSubscribed":false})");
+}
+
 TEST_CASE("new contacts receive a uid during command preparation", "[app][contacts]")
 {
     auto contact = editableContact({});

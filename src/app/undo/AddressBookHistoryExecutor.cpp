@@ -170,8 +170,12 @@ namespace javelin::app::undo
             request.onDestroyRemoveContents = !history->affectedCards.empty();
         }
         else if (current != nullptr)
-            request.update.emplace(current->id,
-                                   javelin::jmap::api::addressBookUpdateDocument(*desired));
+        {
+            auto patch = javelin::jmap::api::addressBookUpdateDocument(*current, *desired);
+            if (!patch.has_value())
+                co_return conflict(QStringLiteral("The address-book change cannot be patched."));
+            request.update.emplace(current->id, std::move(*patch));
+        }
         else
             request.create.emplace("history-address-book",
                                    javelin::jmap::api::addressBookCreateDocument(*desired));

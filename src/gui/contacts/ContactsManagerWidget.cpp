@@ -3238,6 +3238,7 @@ namespace javelin::gui::contacts
             javelin::app::UpdateAddressBookCommand{
                 .accountId = std::move(accountId),
                 .addressBook = dialog.value(),
+                .base = std::move(book),
             },
             i18n("Updating address book…"));
     }
@@ -3278,11 +3279,13 @@ namespace javelin::gui::contacts
     {
         if (!canSetAddressBookSubscription(accountId, book, subscribed))
             return;
-        book.isSubscribed = subscribed;
+        auto subscription = book;
+        subscription.isSubscribed = subscribed;
         applyAddressBookMutation(
             javelin::app::UpdateAddressBookCommand{
                 .accountId = std::move(accountId),
-                .addressBook = std::move(book),
+                .addressBook = std::move(subscription),
+                .base = std::move(book),
             },
             i18n("Updating subscription…"));
     }

@@ -20,6 +20,9 @@ namespace javelin::app
     {
         std::string accountId;
         javelin::jmap::api::AddressBook addressBook;
+        // The address book as the user saw it before the change; the update sends only the
+        // difference, so cleared fields become explicit nulls and untouched fields are not sent.
+        javelin::jmap::api::AddressBook base;
     };
 
     struct DeleteAddressBookCommand

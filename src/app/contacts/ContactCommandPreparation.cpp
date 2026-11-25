@@ -48,12 +48,16 @@ namespace javelin::app
                 }
                 else if constexpr (std::is_same_v<Command, UpdateAddressBookCommand>)
                 {
-                    if (concreteCommand.addressBook.id.empty())
+                    if (concreteCommand.addressBook.id.empty() ||
+                        concreteCommand.base.id != concreteCommand.addressBook.id)
                         return invalidContactCommand(
-                            "Updating an address book requires an address book id.");
-                    request.update.emplace(
-                        concreteCommand.addressBook.id,
-                        javelin::jmap::api::addressBookUpdateDocument(concreteCommand.addressBook));
+                            "Updating an address book requires its id and the edited original.");
+                    auto patch = javelin::jmap::api::addressBookUpdateDocument(
+                        concreteCommand.base, concreteCommand.addressBook);
+                    if (!patch.has_value())
+                        return invalidContactCommand(
+                            "The address book update cannot be represented as a JMAP patch.");
+                    request.update.emplace(concreteCommand.addressBook.id, std::move(*patch));
                 }
                 else if constexpr (std::is_same_v<Command, DeleteAddressBookCommand>)
                 {
