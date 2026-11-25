@@ -45,7 +45,7 @@ TEST_CASE("secondary Identity changes survive subscription filtering", "[app][sy
 {
     const javelin::jmap::sync::StateChangeSubscription subscription{
         .accountId = "owner-account",
-        .lastState = {},
+        .resumeToken = {},
         .types = {"Email", "Mailbox", "Identity"},
         .groupwareAccountIds = {"owner-account", "identity-account"},
     };

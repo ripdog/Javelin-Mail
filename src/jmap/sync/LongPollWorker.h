@@ -34,7 +34,7 @@ namespace javelin::jmap::sync
 
     struct StateChangeRunSummary
     {
-        std::string lastState;
+        std::optional<PushResumeToken> resumeToken;
         std::size_t successfulSubscriptions = 0;
         std::size_t transientFailures = 0;
         bool cancelled = false;

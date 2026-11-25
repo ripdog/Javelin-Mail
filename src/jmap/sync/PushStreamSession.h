@@ -24,8 +24,13 @@ namespace javelin::jmap::sync
         std::string message;
     };
 
-    using PushStreamOutcome =
-        std::variant<PushStreamIgnored, PushStreamPing, PushStreamProtocolFailure>;
+    struct PushStreamRequestRejected
+    {
+        std::string message;
+    };
+
+    using PushStreamOutcome = std::variant<PushStreamIgnored, PushStreamPing,
+                                           PushStreamProtocolFailure, PushStreamRequestRejected>;
 
     class PushStreamSession
     {
@@ -35,6 +40,8 @@ namespace javelin::jmap::sync
         [[nodiscard]] const StateChangeSubscription& subscription() const;
         [[nodiscard]] const StateChangeStreamSummary& summary() const;
         [[nodiscard]] QCoro::Task<PushStreamOutcome> accept(PushMessage message);
+        // Records a resume token seen in a block that dispatched no event.
+        void recordResumeToken(PushResumeToken token);
 
       private:
         StateChangeSubscription m_subscription;

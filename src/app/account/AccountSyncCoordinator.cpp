@@ -345,12 +345,16 @@ namespace javelin::app
         return true;
     }
 
+    void AccountSyncCoordinator::onResumeToken(const javelin::jmap::sync::PushResumeToken& token)
+    {
+        m_pushResumeToken = token;
+    }
+
     QCoro::Task<void>
     AccountSyncCoordinator::onStateChange(javelin::jmap::sync::StateChangeEvent event)
     {
         if (m_runContext == nullptr)
             co_return;
-        m_lastEventId = event.newState;
         auto routed = routeStateChanges(std::move(event.changedStates),
                                         m_runContext->configuration.remoteAccountId);
         for (auto& [type, state] : routed.mailStates)
@@ -520,7 +524,7 @@ namespace javelin::app
         });
         javelin::jmap::sync::StateChangeSubscription subscription{
             .accountId = runContext->configuration.remoteAccountId,
-            .lastState = m_lastEventId,
+            .resumeToken = m_pushResumeToken,
             .types = std::move(types),
             .groupwareAccountIds = runContext->configuration.groupwareAccountIds,
         };
@@ -1197,7 +1201,7 @@ namespace javelin::app
              m_runContext->configuration.websocket->url == nextConfiguration->websocket->url);
         if (!sameStream)
         {
-            m_lastEventId.clear();
+            m_pushResumeToken.reset();
         }
 
         stop();

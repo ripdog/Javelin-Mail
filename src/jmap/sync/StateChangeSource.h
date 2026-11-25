@@ -16,10 +16,35 @@
 namespace javelin::jmap::sync
 {
 
+    enum class PushMechanism
+    {
+        EventSource,
+        WebSocket,
+    };
+
+    // A push resume token is meaningful only to the mechanism that issued it: an EventSource event
+    // id is sent back as Last-Event-ID (RFC 8620 §7.3), a WebSocket pushState as the pushState of
+    // WebSocketPushEnable (RFC 8887 §4.3.5.2).
+    struct PushResumeToken
+    {
+        PushMechanism mechanism = PushMechanism::EventSource;
+        std::string value;
+
+        friend bool operator==(const PushResumeToken&, const PushResumeToken&) = default;
+    };
+
+    [[nodiscard]] inline std::optional<std::string>
+    resumeTokenFor(const std::optional<PushResumeToken>& token, const PushMechanism mechanism)
+    {
+        if (!token.has_value() || token->mechanism != mechanism || token->value.empty())
+            return std::nullopt;
+        return token->value;
+    }
+
     struct StateChangeSubscription
     {
         std::string accountId;
-        std::string lastState;
+        std::optional<PushResumeToken> resumeToken;
         std::vector<std::string> types;
         std::vector<std::string> groupwareAccountIds;
     };
@@ -60,7 +85,7 @@ namespace javelin::jmap::sync
 
     struct StateChangeEvent
     {
-        std::string newState;
+        std::optional<PushResumeToken> resumeToken;
         std::vector<std::string> changedTypes;
         AccountTypeStateMap changedStates;
         bool notifyConsumer = true;
@@ -77,7 +102,7 @@ namespace javelin::jmap::sync
 
     struct StateChangeStreamSummary
     {
-        std::string lastState;
+        std::optional<PushResumeToken> resumeToken;
         std::size_t updateCount = 0;
     };
 
@@ -116,6 +141,12 @@ namespace javelin::jmap::sync
         {
             static_cast<void>(event);
             co_return;
+        }
+        // Called whenever the stream advances its resume token, including for events that are
+        // not dispatched, so a reconnect after a failed stream resumes from the latest token.
+        virtual void onResumeToken(const PushResumeToken& token)
+        {
+            static_cast<void>(token);
         }
     };
 

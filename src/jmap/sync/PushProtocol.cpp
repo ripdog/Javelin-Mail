@@ -44,7 +44,19 @@ namespace javelin::jmap::sync
     {
         std::optional<std::string> type;
     };
+
+    struct RawRequestError
+    {
+        std::optional<std::string> type;
+        std::optional<std::string> detail;
+    };
 } // namespace javelin::jmap::sync
+
+template <> struct glz::meta<javelin::jmap::sync::RawRequestError>
+{
+    using T = javelin::jmap::sync::RawRequestError;
+    static constexpr auto value = glz::object("type", &T::type, "detail", &T::detail);
+};
 
 template <> struct glz::meta<javelin::jmap::sync::RawEventSourceStateChange>
 {
@@ -86,11 +98,11 @@ namespace javelin::jmap::sync
     {
         [[nodiscard]] StateChangeEvent
         makeStateChangeEvent(const StateChangeSubscription& subscription,
-                             const std::string_view fallbackState, AccountTypeStateMap changed,
-                             const std::optional<std::string>& pushedState)
+                             AccountTypeStateMap changed,
+                             std::optional<PushResumeToken> resumeToken)
         {
             StateChangeEvent event{
-                .newState = pushedState.value_or(std::string{fallbackState}),
+                .resumeToken = std::move(resumeToken),
                 .changedTypes = {},
                 .changedStates = subscribedStateChanges(subscription, changed),
                 .notifyConsumer = true,
@@ -200,7 +212,6 @@ namespace javelin::jmap::sync
     }
 
     PushMessage parseEventSourcePushMessage(const StateChangeSubscription& subscription,
-                                            const std::string_view fallbackState,
                                             const std::string_view eventName,
                                             const std::string_view eventId,
                                             const std::string_view eventData)
@@ -229,10 +240,14 @@ namespace javelin::jmap::sync
             return *error;
         auto stateChange = std::get<RawEventSourceStateChange>(parsed);
 
+        const auto resumeToken =
+            eventId.empty() ? std::nullopt
+                            : std::optional{PushResumeToken{.mechanism = PushMechanism::EventSource,
+                                                            .value = std::string{eventId}}};
         if (stateChange.type == std::optional<std::string>{"connect"})
         {
             return StateChangeEvent{
-                .newState = eventId.empty() ? std::string{fallbackState} : std::string{eventId},
+                .resumeToken = resumeToken,
                 .changedTypes = {},
                 .changedStates = {},
                 .notifyConsumer = false,
@@ -241,22 +256,34 @@ namespace javelin::jmap::sync
         if (stateChange.objectType != std::optional<std::string>{"StateChange"})
             return PushProtocolError{.message = "Expected a JMAP StateChange event payload."};
 
-        auto event = makeStateChangeEvent(
-            subscription, fallbackState, std::move(stateChange.changed),
-            eventId.empty() ? std::nullopt : std::optional{std::string{eventId}});
+        auto event =
+            makeStateChangeEvent(subscription, std::move(stateChange.changed), resumeToken);
         return event.changedStates.empty() ? PushMessage{PushMessageIgnored{}}
                                            : PushMessage{std::move(event)};
     }
 
     PushMessage parseWebSocketPushMessage(const StateChangeSubscription& subscription,
-                                          const std::string_view fallbackState,
                                           const std::string_view message)
     {
         const auto typeRead = parseJson<RawPushType>(message);
         if (const auto* error = std::get_if<PushProtocolError>(&typeRead))
             return *error;
-        if (std::get<RawPushType>(typeRead).type == std::optional<std::string>{"CalendarAlert"})
+        const auto& messageType = std::get<RawPushType>(typeRead).type;
+        if (messageType == std::optional<std::string>{"CalendarAlert"})
             return calendarAlertMessage(subscription, message);
+        if (messageType == std::optional<std::string>{"RequestError"})
+        {
+            const auto problem = parseJson<RawRequestError>(message);
+            if (std::holds_alternative<PushProtocolError>(problem))
+                return PushRequestRejected{.message = "JMAP WebSocket request error"};
+            const auto& requestError = std::get<RawRequestError>(problem);
+            return PushRequestRejected{
+                .message =
+                    "JMAP WebSocket request error " +
+                    requestError.type.value_or(std::string{"(no type)"}) +
+                    (requestError.detail.has_value() ? ": " + *requestError.detail : std::string{}),
+            };
+        }
 
         const auto parsed = parseJson<RawWebSocketStateChange>(message);
         if (const auto* error = std::get_if<PushProtocolError>(&parsed))
@@ -265,8 +292,12 @@ namespace javelin::jmap::sync
         if (stateChange.type != std::optional<std::string>{"StateChange"})
             return PushMessageIgnored{};
 
-        auto event = makeStateChangeEvent(subscription, fallbackState,
-                                          std::move(stateChange.changed), stateChange.pushState);
+        auto event = makeStateChangeEvent(
+            subscription, std::move(stateChange.changed),
+            stateChange.pushState.has_value()
+                ? std::optional{PushResumeToken{.mechanism = PushMechanism::WebSocket,
+                                                .value = std::move(*stateChange.pushState)}}
+                : std::nullopt);
         return event.changedStates.empty() ? PushMessage{PushMessageIgnored{}}
                                            : PushMessage{std::move(event)};
     }

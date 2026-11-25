@@ -86,6 +86,7 @@ namespace javelin::app
         onStateChange(javelin::jmap::sync::StateChangeEvent event) override;
         [[nodiscard]] QCoro::Task<void>
         onCalendarAlert(javelin::jmap::sync::CalendarAlertEvent event) override;
+        void onResumeToken(const javelin::jmap::sync::PushResumeToken& token) override;
 
       Q_SIGNALS:
         void statusChanged(javelin::app::AccountSyncCoordinator::Status status);
@@ -249,7 +250,7 @@ namespace javelin::app
         std::string m_accountId;
         std::vector<std::string> m_mailboxIds;
         std::shared_ptr<RunContext> m_runContext;
-        std::string m_lastEventId;
+        std::optional<javelin::jmap::sync::PushResumeToken> m_pushResumeToken;
         std::vector<std::string> m_notificationMailboxIds;
         std::unordered_map<std::string, std::string> m_pendingStateChanges;
         javelin::jmap::sync::AccountTypeStateMap m_pendingCalendarStateChanges;

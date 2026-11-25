@@ -764,7 +764,7 @@ TEST_CASE("continuous mail pushes cannot postpone the first debounce deadline",
     for (int index = 0; index < 10; ++index)
     {
         QCoro::waitFor(fixture.coordinator.onStateChange({
-            .newState = "push-burst-" + std::to_string(index),
+            .resumeToken = std::nullopt,
             .changedTypes = {"Email"},
             .changedStates = {{"account-1", {{"Email", "email-burst-state"}}}},
         }));
@@ -1021,7 +1021,7 @@ TEST_CASE("lost account Email history reconciles every tracked mailbox query",
     const auto presentationsBeforeGap = fixture.transport.presentationRequests;
     fixture.transport.recoverableEmailGapsRemaining = 1;
     QCoro::waitFor(fixture.coordinator.onStateChange({
-        .newState = "push-state-gap",
+        .resumeToken = std::nullopt,
         .changedTypes = {"Email"},
         .changedStates = {{"account-1", {{"Email", "email-state-gap"}}}},
     }));

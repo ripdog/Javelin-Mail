@@ -11,6 +11,15 @@
 
 namespace
 {
+    [[nodiscard]] javelin::jmap::sync::PushResumeToken eventSourceToken(std::string value)
+    {
+        return {.mechanism = javelin::jmap::sync::PushMechanism::EventSource,
+                .value = std::move(value)};
+    }
+} // namespace
+
+namespace
+{
 
     void ensureApplication()
     {
@@ -43,7 +52,7 @@ namespace
             REQUIRE_FALSE(queuedResults.empty());
 
             javelin::jmap::sync::StateChangeStreamSummary summary{
-                .lastState = subscription.lastState,
+                .resumeToken = subscription.resumeToken,
                 .updateCount = 0,
             };
             while (!queuedResults.empty() && !cancellation.isCancelled())
@@ -56,7 +65,11 @@ namespace
                 }
 
                 auto event = std::get<javelin::jmap::sync::StateChangeEvent>(std::move(result));
-                summary.lastState = event.newState;
+                if (event.resumeToken.has_value())
+                {
+                    summary.resumeToken = event.resumeToken;
+                    consumer.onResumeToken(*event.resumeToken);
+                }
                 if (event.notifyConsumer)
                 {
                     ++summary.updateCount;
@@ -125,7 +138,7 @@ namespace
     {
         return javelin::jmap::sync::StateChangeSubscription{
             .accountId = "account-1",
-            .lastState = "state-1",
+            .resumeToken = eventSourceToken("state-1"),
             .types = {"Email", "Mailbox"},
             .groupwareAccountIds = {},
         };
@@ -156,12 +169,12 @@ TEST_CASE("state-change worker resumes from the latest state and stops on cancel
     FakeStateChangeSource source;
     source.queuedResults = {
         javelin::jmap::sync::StateChangeEvent{
-            .newState = "state-2",
+            .resumeToken = eventSourceToken("state-2"),
             .changedTypes = {"Mailbox", "Email"},
             .changedStates = {{"account-1", {{"Mailbox", "m2"}, {"Email", "e2"}}}},
         },
         javelin::jmap::sync::StateChangeEvent{
-            .newState = "state-3",
+            .resumeToken = eventSourceToken("state-3"),
             .changedTypes = {"Email"},
             .changedStates = {},
         },
@@ -176,14 +189,14 @@ TEST_CASE("state-change worker resumes from the latest state and stops on cancel
     const javelin::jmap::sync::StateChangeWorker worker{source, consumer, sleeper};
     const auto summary = QCoro::waitFor(worker.run(makeSubscription(), cancellation));
 
-    CHECK(summary.lastState == "state-3");
+    CHECK(summary.resumeToken == eventSourceToken("state-3"));
     CHECK(summary.successfulSubscriptions == 2);
     CHECK(summary.transientFailures == 0);
     CHECK(summary.cancelled);
     REQUIRE(consumer.updates.size() == 2);
     CHECK(consumer.updates.front().changedStates.at("account-1").at("Email") == "e2");
     REQUIRE(source.subscriptions.size() == 1);
-    CHECK(source.subscriptions.front().lastState == "state-1");
+    CHECK(source.subscriptions.front().resumeToken == eventSourceToken("state-1"));
 }
 
 TEST_CASE("state-change worker advances state without notifying for connect events", "[jmap][sync]")
@@ -193,13 +206,13 @@ TEST_CASE("state-change worker advances state without notifying for connect even
     FakeStateChangeSource source;
     source.queuedResults = {
         javelin::jmap::sync::StateChangeEvent{
-            .newState = "state-2",
+            .resumeToken = eventSourceToken("state-2"),
             .changedTypes = {},
             .changedStates = {},
             .notifyConsumer = false,
         },
         javelin::jmap::sync::StateChangeEvent{
-            .newState = "state-3",
+            .resumeToken = eventSourceToken("state-3"),
             .changedTypes = {"Email"},
             .changedStates = {},
         },
@@ -214,12 +227,12 @@ TEST_CASE("state-change worker advances state without notifying for connect even
     const javelin::jmap::sync::StateChangeWorker worker{source, consumer, sleeper};
     const auto summary = QCoro::waitFor(worker.run(makeSubscription(), cancellation));
 
-    CHECK(summary.lastState == "state-3");
+    CHECK(summary.resumeToken == eventSourceToken("state-3"));
     CHECK(summary.successfulSubscriptions == 1);
     REQUIRE(consumer.updates.size() == 1);
-    CHECK(consumer.updates.front().newState == "state-3");
+    CHECK(consumer.updates.front().resumeToken == eventSourceToken("state-3"));
     REQUIRE(source.subscriptions.size() == 1);
-    CHECK(source.subscriptions.front().lastState == "state-1");
+    CHECK(source.subscriptions.front().resumeToken == eventSourceToken("state-1"));
 }
 
 TEST_CASE("state-change worker backs off and retries after transient transport failures",
@@ -240,7 +253,7 @@ TEST_CASE("state-change worker backs off and retries after transient transport f
             .httpStatus = 503,
         },
         javelin::jmap::sync::StateChangeEvent{
-            .newState = "state-2",
+            .resumeToken = eventSourceToken("state-2"),
             .changedTypes = {"Email"},
             .changedStates = {},
         },
@@ -273,7 +286,7 @@ TEST_CASE("state-change worker backs off and retries after transient transport f
 
     CHECK(summary.successfulSubscriptions == 1);
     CHECK(summary.transientFailures == 2);
-    CHECK(summary.lastState == "state-2");
+    CHECK(summary.resumeToken == eventSourceToken("state-2"));
     CHECK(sleeper.delays == std::vector<std::chrono::milliseconds>{
                                 std::chrono::milliseconds{500}, std::chrono::milliseconds{1000}});
     CHECK(reportedErrors == std::vector{javelin::jmap::OperationErrorCode::NetworkUnavailable,
@@ -294,7 +307,7 @@ TEST_CASE("state-change worker resets the failure attempt after a healthy stream
             .httpStatus = std::nullopt,
         },
         javelin::jmap::sync::StateChangeStreamSummary{
-            .lastState = "state-1",
+            .resumeToken = eventSourceToken("state-1"),
             .updateCount = 0,
         },
         javelin::jmap::api::TransportError{
@@ -402,7 +415,7 @@ TEST_CASE("state-change worker reports connection status transitions", "[jmap][s
             .httpStatus = std::nullopt,
         },
         javelin::jmap::sync::StateChangeEvent{
-            .newState = "state-2",
+            .resumeToken = eventSourceToken("state-2"),
             .changedTypes = {"Email"},
             .changedStates = {},
         },
@@ -430,4 +443,44 @@ TEST_CASE("state-change worker reports connection status transitions", "[jmap][s
                           javelin::jmap::sync::StateChangeConnectionStatus::Disconnected,
                           javelin::jmap::sync::StateChangeConnectionStatus::Connecting,
                           javelin::jmap::sync::StateChangeConnectionStatus::Disconnected});
+}
+
+TEST_CASE("state-change worker resumes from a token delivered before a transport error",
+          "[jmap][sync][recovery]")
+{
+    ensureApplication();
+
+    FakeStateChangeSource source;
+    source.queuedResults = {
+        javelin::jmap::sync::StateChangeEvent{
+            .resumeToken = eventSourceToken("state-2"),
+            .changedTypes = {"Email"},
+            .changedStates = {},
+        },
+        javelin::jmap::api::TransportError{
+            .code = javelin::jmap::api::TransportErrorCode::NetworkFailure,
+            .message = "stream dropped",
+            .httpStatus = std::nullopt,
+        },
+        javelin::jmap::sync::StateChangeEvent{
+            .resumeToken = eventSourceToken("state-3"),
+            .changedTypes = {"Email"},
+            .changedStates = {},
+        },
+    };
+
+    javelin::jmap::sync::StateChangeCancellation cancellation;
+    FakeStateChangeConsumer consumer;
+    consumer.cancellation = &cancellation;
+    consumer.cancelAfterUpdates = 2;
+    FakeStateChangeSleeper sleeper;
+
+    const javelin::jmap::sync::StateChangeWorker worker{source, consumer, sleeper};
+    const auto summary = QCoro::waitFor(worker.run(makeSubscription(), cancellation));
+
+    REQUIRE(source.subscriptions.size() == 2);
+    CHECK(source.subscriptions.front().resumeToken == eventSourceToken("state-1"));
+    CHECK(source.subscriptions.back().resumeToken == eventSourceToken("state-2"));
+    CHECK(summary.resumeToken == eventSourceToken("state-3"));
+    CHECK(summary.transientFailures == 1);
 }
