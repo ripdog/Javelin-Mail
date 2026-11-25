@@ -151,6 +151,18 @@ TEST_CASE("work scheduler progress updates do not overwrite a requested pause",
     REQUIRE_FALSE(scheduler.pause("job-1").has_value());
     REQUIRE_FALSE(scheduler.update("job-1", javelin::app::WorkStatus::Complete, {}).has_value());
     CHECK(record().status == javelin::app::WorkStatus::Complete);
+    // The outcome retires the pause request, so a restart can requeue the finished job.
+    CHECK_FALSE(record().pauseRequested);
+    REQUIRE_FALSE(scheduler
+                      .ensure({.jobId = "job-1",
+                               .parentJobId = std::nullopt,
+                               .accountId = std::nullopt,
+                               .kind = javelin::app::WorkKind::FullMailSync,
+                               .priority = javelin::app::WorkPriority::Bulk,
+                               .title = QStringLiteral("Download mail"),
+                               .restartCompleted = true})
+                      .has_value());
+    CHECK(record().status == javelin::app::WorkStatus::Queued);
 }
 
 TEST_CASE("work scheduler preserves tag deletion jobs across restart",

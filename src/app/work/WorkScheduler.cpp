@@ -198,17 +198,23 @@ namespace javelin::app
         QSqlQuery query{m_connection.database()};
         // A pause requested while the worker was between checks must survive the worker's next
         // progress write; only an outcome (complete or failed) or an explicit pause replaces it.
+        // An outcome also retires the pause request, otherwise a later restart could never
+        // requeue the finished job.
         query.prepare(QStringLiteral(
             "UPDATE background_jobs SET status=CASE WHEN pause_requested=1 AND :requested_status "
             "IN "
             "('queued','running','waiting_for_space','waiting_for_network','waiting_for_auth') "
-            "THEN 'paused' ELSE :status END,detail=:detail,completed_units=:units,"
+            "THEN 'paused' ELSE :status END,pause_requested=CASE WHEN :outcome_status IN "
+            "('complete','failed') THEN 0 ELSE pause_requested "
+            "END,detail=:detail,completed_units=:units,"
             "total_units=:total_units,completed_bytes=:bytes,total_bytes=:total_bytes,"
             "checkpoint_json=:checkpoint,error_text=:error,updated_at=CURRENT_TIMESTAMP WHERE "
             "job_id=:id"));
         query.bindValue(QStringLiteral(":status"),
                         QString::fromStdString(std::string{toString(status)}));
         query.bindValue(QStringLiteral(":requested_status"),
+                        QString::fromStdString(std::string{toString(status)}));
+        query.bindValue(QStringLiteral(":outcome_status"),
                         QString::fromStdString(std::string{toString(status)}));
         // The column is NOT NULL; a default WorkProgress carries a null detail.
         query.bindValue(QStringLiteral(":detail"),
