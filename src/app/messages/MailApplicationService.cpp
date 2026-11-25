@@ -2877,9 +2877,16 @@ namespace javelin::app
             emails.push_back(*email);
         }
 
+        javelin::jmap::cache::AccountRepository accounts{m_databaseConnection};
+        const auto accountResult = accounts.findById(intent.accountId);
+        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&accountResult))
+            return javelin::jmap::OperationError{.message = error->message};
+        const auto& account =
+            std::get<std::optional<javelin::jmap::cache::CachedAccount>>(accountResult);
         auto planResult = planMailboxSelectionMutation(
             intent, emailIds, emails,
-            std::get<std::vector<javelin::jmap::cache::MailboxTreeItem>>(mailboxesResult));
+            std::get<std::vector<javelin::jmap::cache::MailboxTreeItem>>(mailboxesResult),
+            account.has_value() ? account->maxMailboxesPerEmail : std::nullopt);
         if (const auto* error = std::get_if<QString>(&planResult))
         {
             return javelin::jmap::OperationError{.message = *error};

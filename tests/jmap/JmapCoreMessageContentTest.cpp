@@ -3271,3 +3271,81 @@ TEST_CASE("EmailMutationEngine preserves ambiguous outcomes for reconciliation",
     CHECK(std::get<std::optional<javelin::jmap::domain::Email>>(effectiveEmail)->mailboxIds ==
           std::vector<std::string>{"mbx-archive"});
 }
+
+TEST_CASE("MailboxMutationEngine enforces the account's mailbox name and depth limits",
+          "[jmap][core][mailbox][create][capability]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    auto session = mailboxCreateSession();
+    session.accounts.at("u1").accountCapabilities.mailDetails->maxSizeMailboxName = 8;
+    session.accounts.at("u1").accountCapabilities.mailDetails->maxMailboxDepth = 2;
+    javelin::jmap::cache::SessionRepository sessions{databaseContext.connection};
+    REQUIRE_FALSE(sessions.replace("u1", session).has_value());
+    seedMailbox(databaseContext.connection);
+    const auto parsed = javelin::jmap::domain::parseMailbox(
+        javelin::tests::loadFixture("jmap/entities/mailbox.json"));
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.value.has_value());
+    auto parent = *parsed.value;
+    parent.id = "mbx-parent";
+    parent.name = "Parent";
+    parent.role = std::nullopt;
+    parent.myRights.mayCreateChild = true;
+    auto child = parent;
+    child.id = "mbx-child";
+    child.name = "Child";
+    child.parentId = "mbx-parent";
+    javelin::jmap::cache::MailboxRepository mailboxes{databaseContext.connection};
+    REQUIRE_FALSE(mailboxes.upsertMany("u1", {parent, child}).has_value());
+
+    FakeTransport transport;
+    javelin::jmap::MailboxMutationEngine mailboxMutations{databaseContext.connection,
+                                                          transport.methodTransport};
+    const javelin::jmap::LiveConnectionSettings settings{
+        .sessionUrl = "https://mail.example.com/.well-known/jmap",
+        .loginEmail = "alice@example.com",
+        .apiKey = "access-token"};
+
+    SECTION("a name longer than maxSizeMailboxName octets")
+    {
+        // "Größe-ab" is eight characters but ten UTF-8 octets.
+        const auto result = QCoro::waitFor(
+            mailboxMutations.createInParent(settings, "u1",
+                                            "Gr\xC3\xB6\xC3\x9F"
+                                            "e-ab",
+                                            std::optional<std::string>{"mbx-parent"}));
+        REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+        CHECK(std::get<javelin::jmap::OperationError>(result).code ==
+              javelin::jmap::OperationErrorCode::InvalidUserInput);
+        CHECK(transport.requests.empty());
+    }
+
+    SECTION("a child deeper than maxMailboxDepth")
+    {
+        const auto result = QCoro::waitFor(mailboxMutations.createInParent(
+            settings, "u1", "Deep", std::optional<std::string>{"mbx-child"}));
+        REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+        CHECK(std::get<javelin::jmap::OperationError>(result).code ==
+              javelin::jmap::OperationErrorCode::InvalidUserInput);
+        CHECK(transport.requests.empty());
+    }
+
+    SECTION("a child at maxMailboxDepth is sent to the server")
+    {
+        transport.responseFactory = [](const javelin::jmap::api::HttpRequest& request)
+        {
+            const auto creationId = mailboxCreationId(request);
+            return javelin::jmap::api::TransportResult{javelin::jmap::api::HttpResponse{
+                .statusCode = 200,
+                .body =
+                    mailboxCreateSuccessEnvelope(creationId, "mailbox-state-1", "mailbox-state-2"),
+            }};
+        };
+        const auto result = QCoro::waitFor(mailboxMutations.createInParent(
+            settings, "u1", "Sibling", std::optional<std::string>{"mbx-parent"}));
+        CHECK(transport.requests.size() == 1);
+        Q_UNUSED(result);
+    }
+}

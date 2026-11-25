@@ -3329,10 +3329,21 @@ namespace javelin::jmap
             };
         }
 
+        const auto& mailCapability = *account->second.accountCapabilities.mailDetails;
+        // RFC 8621 §1.3.1 maxSizeMailboxName counts UTF-8 octets.
+        if (mailCapability.maxSizeMailboxName.has_value() &&
+            name.size() > *mailCapability.maxSizeMailboxName)
+        {
+            co_return OperationError{
+                .code = OperationErrorCode::InvalidUserInput,
+                .message = QStringLiteral("The mailbox name is longer than this server allows."),
+            };
+        }
+
         javelin::jmap::cache::MailboxRepository repository{*m_impl->databaseConnection};
         if (!parentId.has_value())
         {
-            if (!account->second.accountCapabilities.mailDetails->mayCreateTopLevelMailbox)
+            if (!mailCapability.mayCreateTopLevelMailbox)
             {
                 co_return OperationError{
                     .code = OperationErrorCode::PermissionDenied,
@@ -3363,6 +3374,34 @@ namespace javelin::jmap
                         QStringLiteral("You do not have permission to create a child mailbox "
                                        "under this mailbox."),
                 };
+            }
+            // RFC 8621 §1.3.1 maxMailboxDepth is one more than the most ancestors a Mailbox may
+            // have; the new Mailbox has the parent and each of its ancestors.
+            if (mailCapability.maxMailboxDepth.has_value())
+            {
+                std::uint64_t ancestors = 1;
+                auto ancestorId = resolvedParent->parentId;
+                while (ancestorId.has_value() && ancestors < *mailCapability.maxMailboxDepth)
+                {
+                    const auto ancestor = repository.find(accountId, *ancestorId);
+                    if (const auto* error =
+                            std::get_if<javelin::jmap::cache::DatabaseError>(&ancestor))
+                        co_return operationError(*error);
+                    const auto& resolvedAncestor =
+                        std::get<std::optional<javelin::jmap::domain::Mailbox>>(ancestor);
+                    if (!resolvedAncestor.has_value())
+                        break;
+                    ++ancestors;
+                    ancestorId = resolvedAncestor->parentId;
+                }
+                if (ancestors + 1 > *mailCapability.maxMailboxDepth)
+                {
+                    co_return OperationError{
+                        .code = OperationErrorCode::InvalidUserInput,
+                        .message = QStringLiteral(
+                            "This server does not allow mailboxes nested this deeply."),
+                    };
+                }
             }
         }
 

@@ -59,7 +59,8 @@ namespace javelin::app
     MailboxSelectionMutationPlanResult planMailboxSelectionMutation(
         const MailboxSelectionMutationIntent& intent, const std::vector<std::string>& emailIds,
         const std::vector<javelin::jmap::domain::Email>& emails,
-        const std::vector<javelin::jmap::cache::MailboxTreeItem>& mailboxes)
+        const std::vector<javelin::jmap::cache::MailboxTreeItem>& mailboxes,
+        const std::optional<std::uint64_t> maxMailboxesPerEmail)
     {
         std::unordered_map<std::string_view, const Mailbox*> mailboxesById;
         mailboxesById.reserve(mailboxes.size());
@@ -243,6 +244,16 @@ namespace javelin::app
             if (needsDestination && !destination->myRights.mayAddItems)
             {
                 return cannotAddTo(*destination);
+            }
+            // RFC 8621 §1.3.1: Email/set rejects an Email in more mailboxes with tooManyMailboxes.
+            const auto resultingMailboxCount =
+                email.mailboxIds.size() + (needsDestination ? 1U : 0U) - removeMailboxIds.size();
+            if (needsDestination && maxMailboxesPerEmail.has_value() &&
+                resultingMailboxCount > *maxMailboxesPerEmail)
+            {
+                return i18np("This server allows a message in only one mailbox.",
+                             "This server allows a message in at most %1 mailboxes.",
+                             static_cast<qulonglong>(*maxMailboxesPerEmail));
             }
             for (const auto& mailboxId : removeMailboxIds)
             {
