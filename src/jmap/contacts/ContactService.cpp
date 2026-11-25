@@ -3,6 +3,8 @@
 #include "jmap/contacts/ContactProtocolClient.h"
 #include "jmap/contacts/ContactSyncEngine.h"
 
+#include "jmap/OperationError.h"
+#include "jmap/api/BlobUpload.h"
 #include "jmap/api/Error.h"
 #include "jmap/api/JmapMethodTransport.h"
 #include "jmap/api/MethodCaller.h"
@@ -38,26 +40,11 @@
 
 namespace javelin::jmap::contacts::detail
 {
-    struct UploadResponse
-    {
-        std::string accountId;
-        std::string blobId;
-        std::string type;
-        std::uint64_t size = 0;
-    };
-
     struct CreatedObject
     {
         std::string id;
     };
 } // namespace javelin::jmap::contacts::detail
-
-template <> struct glz::meta<javelin::jmap::contacts::detail::UploadResponse>
-{
-    using T = javelin::jmap::contacts::detail::UploadResponse;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "blobId", &T::blobId,
-                                              "type", &T::type, "size", &T::size);
-};
 
 template <> struct glz::meta<javelin::jmap::contacts::detail::CreatedObject>
 {
@@ -2902,39 +2889,22 @@ namespace javelin::jmap::contacts
             co_return *loadError;
         }
         const auto& session = std::get<javelin::jmap::api::Session>(sessionResult);
-        QString uploadUrl = QString::fromStdString(session.uploadUrl);
-        uploadUrl.replace(QStringLiteral("{accountId}"), QString::fromStdString(accountId));
-        const auto result = co_await m_resourceTransport.send({
-            .method = javelin::jmap::api::HttpMethod::Post,
-            .url = QUrl{uploadUrl},
-            .headers = {{.name = "Authorization",
-                         .value =
-                             QByteArray{"Bearer "} + QByteArray::fromStdString(settings.apiKey)},
-                        {.name = "Content-Type", .value = QByteArray::fromStdString(mediaType)}},
-            .body = std::move(payload),
-            .authentication =
-                javelin::jmap::api::BearerAuthentication{
-                    .accountId = ownerAccountId,
-                    .accessToken = settings.apiKey,
-                },
-            .cancellation = {},
-            .dispatched = {},
-        });
-        if (const auto* transportError = std::get_if<javelin::jmap::api::TransportError>(&result))
-        {
-            co_return error(QString::fromStdString(transportError->message));
-        }
-        const auto& http = std::get<javelin::jmap::api::HttpResponse>(result);
-        auto json = http.body.toStdString();
-        detail::UploadResponse responseValue;
-        if (glz::read<glz::opts{.error_on_unknown_keys = false}>(responseValue, json))
-        {
-            co_return error(QStringLiteral("Invalid JMAP upload response."));
-        }
-        co_return UploadedContactMedia{.accountId = std::move(responseValue.accountId),
-                                       .blobId = std::move(responseValue.blobId),
-                                       .mediaType = std::move(responseValue.type),
-                                       .size = responseValue.size};
+        auto context = javelin::jmap::api::blobUploadContext(session, accountId);
+        if (const auto* contextError = std::get_if<javelin::jmap::api::ProtocolError>(&context))
+            co_return javelin::jmap::operationError(*contextError);
+        auto upload = co_await javelin::jmap::api::uploadBlobFromMemory(
+            m_resourceTransport,
+            std::get<javelin::jmap::api::BlobUploadContext>(std::move(context)), ownerAccountId,
+            accountId, settings.apiKey, std::move(payload), std::move(mediaType));
+        if (const auto* transportError = std::get_if<javelin::jmap::api::TransportError>(&upload))
+            co_return javelin::jmap::operationError(*transportError);
+        if (const auto* protocolError = std::get_if<javelin::jmap::api::ProtocolError>(&upload))
+            co_return javelin::jmap::operationError(*protocolError);
+        auto& uploaded = std::get<javelin::jmap::api::BlobUploadResponse>(upload);
+        co_return UploadedContactMedia{.accountId = std::move(uploaded.accountId),
+                                       .blobId = std::move(uploaded.blobId),
+                                       .mediaType = std::move(uploaded.type),
+                                       .size = uploaded.size};
     }
 
     QCoro::Task<ContactDownloadResult>

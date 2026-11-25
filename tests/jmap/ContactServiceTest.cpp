@@ -1676,6 +1676,79 @@ TEST_CASE("contact service downloads contact media through the session template"
     CHECK(transport.requests.front().headers.front().value == QByteArray{"Bearer secret"});
 }
 
+TEST_CASE("contact media uploads validate the request and the server response",
+          "[jmap][contacts][service][media]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = QStringLiteral("contact-service-media-upload-test"),
+        .databasePath = directory.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    javelin::jmap::cache::SessionRepository sessions{connection};
+    auto uploadSession = session();
+    uploadSession.accounts.emplace("shared/a2", uploadSession.accounts.at("a1"));
+    uploadSession.accounts.at("shared/a2").id = "shared/a2";
+    uploadSession.capabilities.coreDetails->maxSizeUpload = 8;
+    REQUIRE_FALSE(sessions.replace("a1", uploadSession).has_value());
+    javelin::jmap::cache::ContactRepository contacts{connection};
+    FakeTransport transport;
+    javelin::jmap::api::HttpJmapMethodTransport methodTransport{transport};
+    javelin::jmap::contacts::ContactService service{connection, contacts, transport,
+                                                    methodTransport};
+    const javelin::jmap::LiveConnectionSettings settings{
+        .sessionUrl = "https://example.test/.well-known/jmap",
+        .loginEmail = "alice@example.test",
+        .apiKey = "secret"};
+
+    SECTION("the account id is percent-encoded into the upload URL")
+    {
+        transport.results = {javelin::jmap::api::HttpResponse{
+            .statusCode = 201,
+            .body = QByteArray{
+                R"({"accountId":"shared/a2","blobId":"b1","type":"image/png","size":3})"}}};
+        const auto result = QCoro::waitFor(
+            service.uploadMedia(settings, "a1", "shared/a2", QByteArray{"png"}, "image/png"));
+        REQUIRE(std::holds_alternative<javelin::jmap::contacts::UploadedContactMedia>(result));
+        CHECK(std::get<javelin::jmap::contacts::UploadedContactMedia>(result).blobId == "b1");
+        REQUIRE(transport.requests.size() == 1);
+        CHECK(transport.requests.front().url.toEncoded() ==
+              QByteArray{"https://example.test/upload/shared%2Fa2"});
+        CHECK(transport.requests.front().body == QByteArray{"png"});
+    }
+
+    SECTION("a response without a blob id is rejected")
+    {
+        transport.results = {javelin::jmap::api::HttpResponse{
+            .statusCode = 200,
+            .body = QByteArray{R"({"accountId":"a1","type":"image/png","size":3})"}}};
+        const auto result = QCoro::waitFor(
+            service.uploadMedia(settings, "a1", "a1", QByteArray{"png"}, "image/png"));
+        CHECK(std::holds_alternative<javelin::jmap::OperationError>(result));
+    }
+
+    SECTION("an HTTP failure is reported rather than decoded")
+    {
+        transport.results = {javelin::jmap::api::HttpResponse{
+            .statusCode = 413,
+            .body = QByteArray{R"({"accountId":"a1","blobId":"b1","type":"image/png"})"}}};
+        const auto result = QCoro::waitFor(
+            service.uploadMedia(settings, "a1", "a1", QByteArray{"png"}, "image/png"));
+        REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+        CHECK(std::get<javelin::jmap::OperationError>(result).httpStatus == 413);
+    }
+
+    SECTION("a payload larger than maxSizeUpload is not sent")
+    {
+        const auto result = QCoro::waitFor(
+            service.uploadMedia(settings, "a1", "a1", QByteArray{"too large photo"}, "image/png"));
+        CHECK(std::holds_alternative<javelin::jmap::OperationError>(result));
+        CHECK(transport.requests.empty());
+    }
+}
+
 TEST_CASE("ContactCard sets larger than maxObjectsInSet are sent in chained batches",
           "[jmap][contacts][service][limits]")
 {
