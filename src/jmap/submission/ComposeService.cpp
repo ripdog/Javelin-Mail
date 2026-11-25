@@ -2128,33 +2128,56 @@ namespace javelin::jmap::submission
 
         const auto& submissionResponse =
             std::get<javelin::jmap::api::EmailSubmissionSetResponse>(submissionResult);
-        if (!submissionResponse.notCreated.empty() || submissionResponse.created.empty())
+        if (const auto rejected = submissionResponse.notCreated.find("send");
+            rejected != submissionResponse.notCreated.end())
         {
-            const javelin::jmap::api::SetError* setError = nullptr;
-            if (const auto error = submissionResponse.notCreated.find("send");
-                error != submissionResponse.notCreated.end())
-                setError = &error->second;
-            else if (!submissionResponse.notCreated.empty())
-                setError = &submissionResponse.notCreated.begin()->second;
-
-            const auto errorType = setError != nullptr && !setError->type.empty()
-                                       ? std::optional<std::string_view>{setError->type}
+            const auto& setError = rejected->second;
+            const auto errorType = !setError.type.empty()
+                                       ? std::optional<std::string_view>{setError.type}
                                        : std::nullopt;
             if (const auto rejectionError = rejectGroup(errorType))
                 co_return *rejectionError;
 
             QString message = QStringLiteral("The server rejected the send request.");
-            if (setError != nullptr && setError->description.has_value() &&
-                !setError->description->empty())
+            if (setError.description.has_value() && !setError.description->empty())
                 message = QStringLiteral("The server rejected the send request: %1")
-                              .arg(QString::fromStdString(*setError->description));
-            else if (setError != nullptr && !setError->type.empty())
+                              .arg(QString::fromStdString(*setError.description));
+            else if (!setError.type.empty())
                 message = QStringLiteral("The server rejected the send request (%1).")
-                              .arg(QString::fromStdString(setError->type));
+                              .arg(QString::fromStdString(setError.type));
+            if (setError.invalidRecipients.has_value() && !setError.invalidRecipients->empty())
+            {
+                QStringList recipients;
+                for (const auto& recipient : *setError.invalidRecipients)
+                    recipients.append(QString::fromStdString(recipient));
+                message += QStringLiteral(" Invalid recipients: %1.")
+                               .arg(recipients.join(QStringLiteral(", ")));
+            }
+            if (setError.maxRecipients.has_value())
+                message += QStringLiteral(" The server accepts at most %1 recipients.")
+                               .arg(static_cast<qulonglong>(*setError.maxRecipients));
+            if (setError.maxSize.has_value())
+                message += QStringLiteral(" The server accepts messages of at most %1 bytes.")
+                               .arg(static_cast<qulonglong>(*setError.maxSize));
 
             co_return javelin::jmap::OperationError{
                 .code = javelin::jmap::OperationErrorCode::Conflict,
                 .message = std::move(message),
+            };
+        }
+        if (!submissionResponse.created.contains("send"))
+        {
+            // RFC 8620 §5.3 reports every create in created or notCreated. A response that does
+            // neither leaves the send outcome unknown; restoring the draft could duplicate it.
+            qWarning().noquote() << "EmailSubmission/set reported the send in neither created nor "
+                                    "notCreated; the outcome is unknown";
+            if (const auto transitionError =
+                    transitionGroup(javelin::jmap::sync::MutationStatus::Unknown))
+                co_return *transitionError;
+            co_return javelin::jmap::OperationError{
+                .code = javelin::jmap::OperationErrorCode::ProtocolViolation,
+                .message =
+                    QStringLiteral("The server did not report whether the message was sent."),
             };
         }
 
@@ -2192,7 +2215,7 @@ namespace javelin::jmap::submission
             }};
             if (const auto cacheError = transaction.advance(submissionDomain))
                 co_return javelin::jmap::operationError(*cacheError);
-            const auto createdSubmission = submissionResponse.created.begin()->second;
+            const auto createdSubmission = submissionResponse.created.at("send");
             javelin::jmap::cache::SubmissionRepository submissions{m_connection};
             if (const auto cacheError = submissions.upsert(transaction.cacheTransaction(),
                                                            {
@@ -2228,7 +2251,7 @@ namespace javelin::jmap::submission
         const auto& implicitEmailResponse =
             std::get<javelin::jmap::api::EmailSetResponse>(implicitEmailResult);
 
-        const auto createdSubmission = submissionResponse.created.begin()->second;
+        const auto createdSubmission = submissionResponse.created.at("send");
         const bool emailAccepted =
             std::ranges::find(implicitEmailResponse.updated, draftSummary.draftEmailId) !=
             implicitEmailResponse.updated.end();

@@ -428,13 +428,24 @@ namespace
             onSuccessUpdateEmail;
     };
 
+    struct RawEmailSubmissionSetError
+    {
+        std::string type;
+        std::optional<std::string> description;
+        std::vector<std::string> properties;
+        std::optional<std::string> existingId;
+        std::optional<std::vector<std::string>> invalidRecipients;
+        std::optional<std::uint64_t> maxRecipients;
+        std::optional<std::uint64_t> maxSize;
+    };
+
     struct RawEmailSubmissionSetResponse
     {
         std::string accountId;
         std::optional<std::string> oldState;
         std::string newState;
         std::optional<std::unordered_map<std::string, RawEmailSubmissionCreated>> created;
-        std::optional<std::unordered_map<std::string, RawIdentitySetError>> notCreated;
+        std::optional<std::unordered_map<std::string, RawEmailSubmissionSetError>> notCreated;
     };
 
     struct RawChangesResponse
@@ -884,6 +895,16 @@ template <> struct glz::meta<RawEmailSubmissionSetRequest>
 
     static constexpr auto value = glz::object("accountId", &T::accountId, "create", &T::create,
                                               "onSuccessUpdateEmail", &T::onSuccessUpdateEmail);
+};
+
+template <> struct glz::meta<RawEmailSubmissionSetError>
+{
+    using T = RawEmailSubmissionSetError;
+
+    static constexpr auto value =
+        glz::object("type", &T::type, "description", &T::description, "properties", &T::properties,
+                    "existingId", &T::existingId, "invalidRecipients", &T::invalidRecipients,
+                    "maxRecipients", &T::maxRecipients, "maxSize", &T::maxSize);
 };
 
 template <> struct glz::meta<RawEmailSubmissionSetResponse>
@@ -2058,7 +2079,7 @@ namespace javelin::jmap::api
 
         std::unordered_map<std::string, SetError> notCreated;
         const auto& rawNotCreated = parsed.value->notCreated.value_or(
-            std::unordered_map<std::string, RawIdentitySetError>{});
+            std::unordered_map<std::string, RawEmailSubmissionSetError>{});
         notCreated.reserve(rawNotCreated.size());
         for (const auto& [creationId, error] : rawNotCreated)
         {
@@ -2067,6 +2088,9 @@ namespace javelin::jmap::api
                                                .description = error.description,
                                                .properties = error.properties,
                                                .existingId = error.existingId,
+                                               .invalidRecipients = error.invalidRecipients,
+                                               .maxRecipients = error.maxRecipients,
+                                               .maxSize = error.maxSize,
                                            });
         }
 

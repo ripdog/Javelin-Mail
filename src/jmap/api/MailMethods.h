@@ -63,6 +63,11 @@ namespace javelin::jmap::api
         std::optional<std::string> description;
         std::vector<std::string> properties;
         std::optional<std::string> existingId;
+        // RFC 8621 §7.5 EmailSubmission/set details: `invalidRecipients` accompanies
+        // invalidRecipients, `maxRecipients` tooManyRecipients, and `maxSize` tooLarge.
+        std::optional<std::vector<std::string>> invalidRecipients = std::nullopt;
+        std::optional<std::uint64_t> maxRecipients = std::nullopt;
+        std::optional<std::uint64_t> maxSize = std::nullopt;
     };
 
     using IdentitySetError = SetError;

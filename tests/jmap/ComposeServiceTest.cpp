@@ -1213,3 +1213,108 @@ TEST_CASE("compose save rejects a replaced attachment source",
           javelin::jmap::OperationErrorCode::Conflict);
     CHECK(transport.requests.empty());
 }
+
+namespace
+{
+    [[nodiscard]] std::variant<javelin::jmap::submission::SendSummary,
+                               javelin::jmap::OperationError>
+    sendWithSubmissionResponse(javelin::jmap::cache::DatabaseConnection& connection,
+                               QByteArray submissionResponse)
+    {
+        seedAccount(connection, "account-2", "https://account-2.example.test/jmap", "identity-2",
+                    "sender@example.test");
+        FakeTransport transport;
+        transport.results = {
+            draftCreatedResponse(),
+            javelin::jmap::api::HttpResponse{.statusCode = 200,
+                                             .body = std::move(submissionResponse)},
+        };
+        javelin::jmap::api::HttpJmapMethodTransport methodTransport{transport};
+        ComposeCapabilities capabilities{connection, transport, methodTransport};
+        return QCoro::waitFor(capabilities.service.send(
+            {
+                .sessionUrl = "https://account-2.example.test/.well-known/jmap",
+                .loginEmail = "shared-login@example.test",
+                .apiKey = "account-2-secret",
+            },
+            javelin::jmap::submission::DraftSnapshot{
+                .composeSessionId = "compose-submission-outcome",
+                .accountId = "account-2",
+                .draftEmailId = std::nullopt,
+                .supersededDrafts = {},
+                .mode = javelin::jmap::submission::ComposeMode::NewMessage,
+                .editorMode = javelin::jmap::submission::BodyEditorMode::RichText,
+                .identityId = "identity-2",
+                .to = {{.name = std::nullopt, .email = "recipient@example.test"}},
+                .cc = {},
+                .bcc = {},
+                .subject = "Submission outcome",
+                .plainTextBody = "Body",
+                .htmlBody = "<p>Body</p>",
+                .threading = {},
+                .attachments = {},
+            }));
+    }
+
+    [[nodiscard]] std::size_t
+    submissionMutationCount(javelin::jmap::cache::DatabaseConnection& connection,
+                            const javelin::jmap::sync::MutationStatus status)
+    {
+        javelin::jmap::sync::MutationJournalRepository journal{connection};
+        const auto records = journal.listByStatus(
+            {.accountId = "account-2", .dataType = "EmailSubmission"}, status, 10);
+        REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MutationRecord>>(records));
+        return std::get<std::vector<javelin::jmap::sync::MutationRecord>>(records).size();
+    }
+} // namespace
+
+TEST_CASE("submission rejection names the server's invalid recipients and limits",
+          "[jmap][submission][error]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = QStringLiteral("compose-invalid-recipients-test"),
+        .databasePath = directory.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+
+    const auto result = sendWithSubmissionResponse(
+        connection,
+        QByteArrayLiteral(
+            R"({"methodResponses":[["EmailSubmission/set",{"accountId":"account-2","oldState":"s1","newState":"s1","created":{},"notCreated":{"send":{"type":"invalidRecipients","invalidRecipients":["bad@@x"],"maxRecipients":50}}},"send-message"]],"sessionState":"session-3"})"));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+    const auto& error = std::get<javelin::jmap::OperationError>(result);
+    CHECK(error.message.contains(QStringLiteral("invalidRecipients")));
+    CHECK(error.message.contains(QStringLiteral("bad@@x")));
+    CHECK(error.message.contains(QStringLiteral("50")));
+    CHECK(submissionMutationCount(connection, javelin::jmap::sync::MutationStatus::Rejected) == 1);
+}
+
+TEST_CASE("a submission reported in neither created nor notCreated is unknown",
+          "[jmap][submission][consistency]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = QStringLiteral("compose-unreported-submission-test"),
+        .databasePath = directory.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+
+    const auto result = sendWithSubmissionResponse(
+        connection,
+        QByteArrayLiteral(
+            R"({"methodResponses":[["EmailSubmission/set",{"accountId":"account-2","oldState":"s1","newState":"s2"},"send-message"]],"sessionState":"session-3"})"));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+    CHECK(std::get<javelin::jmap::OperationError>(result).code ==
+          javelin::jmap::OperationErrorCode::ProtocolViolation);
+    CHECK(submissionMutationCount(connection, javelin::jmap::sync::MutationStatus::Unknown) == 1);
+    CHECK(submissionMutationCount(connection, javelin::jmap::sync::MutationStatus::Rejected) == 0);
+}
