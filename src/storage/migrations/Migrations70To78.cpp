@@ -258,6 +258,43 @@ namespace javelin::jmap::cache::migrations
                                        "TEXT NOT NULL DEFAULT '{}'"),
                     },
             },
+            MigrationStep{
+                .version = 81,
+                .name = QStringLiteral("sieve_script_nullable_name"),
+                .statements =
+                    {
+                        // RFC 9661 §2.1: a SieveScript name is String|null.
+                        QStringLiteral(
+                            "CREATE TABLE sieve_scripts_nullable ("
+                            "account_id TEXT NOT NULL REFERENCES accounts(account_id) ON "
+                            "DELETE CASCADE,script_id TEXT NOT NULL,name TEXT,"
+                            "blob_id TEXT NOT NULL,is_active INTEGER NOT NULL DEFAULT 0 "
+                            "CHECK(is_active IN (0,1)),"
+                            "PRIMARY KEY(account_id,script_id)) STRICT"),
+                        QStringLiteral("INSERT INTO sieve_scripts_nullable(account_id,script_id,"
+                                       "name,blob_id,is_active) SELECT account_id,script_id,name,"
+                                       "blob_id,is_active FROM sieve_scripts"),
+                        QStringLiteral("DROP TABLE sieve_scripts"),
+                        QStringLiteral(
+                            "ALTER TABLE sieve_scripts_nullable RENAME TO sieve_scripts"),
+                        QStringLiteral("CREATE INDEX idx_sieve_scripts_name ON sieve_scripts "
+                                       "(account_id,name COLLATE NOCASE)"),
+                        QStringLiteral(
+                            "CREATE TABLE sieve_confirmed_scripts_nullable ("
+                            "account_id TEXT NOT NULL REFERENCES accounts(account_id) ON "
+                            "DELETE CASCADE,script_id TEXT NOT NULL,name TEXT,"
+                            "blob_id TEXT NOT NULL,is_active INTEGER NOT NULL DEFAULT 0 "
+                            "CHECK(is_active IN (0,1)),"
+                            "PRIMARY KEY(account_id,script_id)) STRICT"),
+                        QStringLiteral(
+                            "INSERT INTO sieve_confirmed_scripts_nullable(account_id,script_id,"
+                            "name,blob_id,is_active) SELECT account_id,script_id,name,blob_id,"
+                            "is_active FROM sieve_confirmed_scripts"),
+                        QStringLiteral("DROP TABLE sieve_confirmed_scripts"),
+                        QStringLiteral("ALTER TABLE sieve_confirmed_scripts_nullable RENAME TO "
+                                       "sieve_confirmed_scripts"),
+                    },
+            },
         };
     }
 } // namespace javelin::jmap::cache::migrations

@@ -9,7 +9,7 @@ namespace
     struct RawSieveScript
     {
         std::string id;
-        std::string name;
+        std::optional<std::string> name;
         std::string blobId;
         bool isActive = false;
     };

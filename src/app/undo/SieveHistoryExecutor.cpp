@@ -164,7 +164,7 @@ namespace javelin::app::undo
             if (current != nullptr)
                 target = *current;
             else
-                target.name = desiredName.value_or(std::string{});
+                target.name = desiredName;
             auto saved = co_await m_mailService.saveSieveScript(
                 history->accountId, std::move(target), QByteArray::fromStdString(*desiredContent),
                 undo ? CommandOrigin::Undo : CommandOrigin::Redo);

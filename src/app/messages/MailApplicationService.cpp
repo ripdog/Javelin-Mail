@@ -7,6 +7,7 @@
 #include "app/MailQueryApplicationService.h"
 #include "app/MessageContentApplicationService.h"
 #include "app/SieveApplicationService.h"
+#include "app/SieveScriptPresentation.h"
 
 #include "app/ApplicationErrorCoordinator.h"
 #include "app/EmailMutationBatchSubmitter.h"
@@ -5148,7 +5149,6 @@ namespace javelin::app
         return m_calendarMaterializationRepairRequiredOwners.contains(std::string{ownerAccountId});
     }
 
-    QCoro::Task<void>
     void
     CalendarApplicationService::scheduleVisibleCalendarMaterialization(std::string ownerAccountId,
                                                                        const bool repairRequired)
@@ -5160,6 +5160,7 @@ namespace javelin::app
             [] {});
     }
 
+    QCoro::Task<void>
     CalendarApplicationService::restoreVisibleCalendarMaterialization(std::string ownerAccountId,
                                                                       const bool repairRequired)
     {
@@ -6044,7 +6045,7 @@ namespace javelin::app
                 .accountId = ownerAccountId,
                 .currentScriptId = script.id.empty() ? std::nullopt : std::optional{script.id},
                 .previousScriptId = std::nullopt,
-                .beforeName = script.id.empty() ? std::nullopt : std::optional{script.name},
+                .beforeName = script.id.empty() ? std::nullopt : script.name,
                 .beforeContent = std::move(beforeContent),
                 .afterName = script.name,
                 .afterContent = content.toStdString(),
@@ -6053,8 +6054,8 @@ namespace javelin::app
             };
             auto preparedResult = m_undoManager.prepareNormal(
                 script.id.empty()
-                    ? i18n("Create Sieve Script “%1”", QString::fromStdString(script.name))
-                    : i18n("Edit Sieve Script “%1”", QString::fromStdString(script.name)),
+                    ? i18n("Create Sieve Script “%1”", javelin::app::sieveScriptDisplayName(script))
+                    : i18n("Edit Sieve Script “%1”", javelin::app::sieveScriptDisplayName(script)),
                 javelin::app::undo::HistoryDomain::Mail, std::move(history), operationGroupId,
                 std::nullopt, origin);
             if (const auto* error =
@@ -6126,7 +6127,7 @@ namespace javelin::app
                 .activeScriptIdAfter = std::nullopt,
             };
             auto preparedResult = m_undoManager.prepareNormal(
-                i18n("Delete Sieve Script “%1”", QString::fromStdString(script.name)),
+                i18n("Delete Sieve Script “%1”", javelin::app::sieveScriptDisplayName(script)),
                 javelin::app::undo::HistoryDomain::Mail, std::move(history), operationGroupId,
                 std::nullopt, origin);
             if (const auto* error =
@@ -6201,8 +6202,10 @@ namespace javelin::app
                 .activeScriptIdAfter = activeAfter,
             };
             auto preparedResult = m_undoManager.prepareNormal(
-                active ? i18n("Activate Sieve Script “%1”", QString::fromStdString(script.name))
-                       : i18n("Deactivate Sieve Script “%1”", QString::fromStdString(script.name)),
+                active ? i18n("Activate Sieve Script “%1”",
+                              javelin::app::sieveScriptDisplayName(script))
+                       : i18n("Deactivate Sieve Script “%1”",
+                              javelin::app::sieveScriptDisplayName(script)),
                 javelin::app::undo::HistoryDomain::Mail, std::move(history), operationGroupId,
                 std::nullopt, origin);
             if (const auto* error =

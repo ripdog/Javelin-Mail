@@ -1,6 +1,7 @@
 #include "gui/sieve/SieveEditorDialog.h"
 
 #include "app/SieveApplicationPorts.h"
+#include "app/SieveScriptPresentation.h"
 
 #include <QCoroTask>
 
@@ -111,7 +112,7 @@ namespace javelin::gui::sieve
                     m_scriptList->clear();
                     for (const auto& script : m_scripts)
                     {
-                        auto title = QString::fromStdString(script.name);
+                        auto title = javelin::app::sieveScriptDisplayName(script);
                         if (script.isActive)
                             title += i18nc("@item suffix marking active Sieve script", " (active)");
                         m_scriptList->addItem(title);
@@ -154,7 +155,8 @@ namespace javelin::gui::sieve
         {
             const QString scriptName =
                 m_currentRow >= 0 && m_currentRow < static_cast<int>(m_scripts.size())
-                    ? QString::fromStdString(m_scripts[static_cast<std::size_t>(m_currentRow)].name)
+                    ? javelin::app::sieveScriptDisplayName(
+                          m_scripts[static_cast<std::size_t>(m_currentRow)])
                     : i18n("Untitled script");
             const auto answer = QMessageBox::question(
                 this, i18n("Discard Changes?"),
@@ -215,7 +217,8 @@ namespace javelin::gui::sieve
         {
             const QString scriptName =
                 m_currentRow >= 0 && m_currentRow < static_cast<int>(m_scripts.size())
-                    ? QString::fromStdString(m_scripts[static_cast<std::size_t>(m_currentRow)].name)
+                    ? javelin::app::sieveScriptDisplayName(
+                          m_scripts[static_cast<std::size_t>(m_currentRow)])
                     : i18n("Untitled script");
             if (QMessageBox::question(
                     this, i18n("Discard Changes?"),
@@ -245,7 +248,7 @@ namespace javelin::gui::sieve
         if (QMessageBox::question(
                 this, i18n("Delete Sieve Script?"),
                 i18n("Delete this Sieve script? This cannot be undone.\n\nScript: “%1”",
-                     QString::fromStdString(script.name))) != QMessageBox::Yes)
+                     javelin::app::sieveScriptDisplayName(script))) != QMessageBox::Yes)
             return;
         if (script.id.empty())
         {
@@ -357,8 +360,8 @@ namespace javelin::gui::sieve
                 }
                 m_scripts[static_cast<std::size_t>(m_currentRow)] =
                     std::get<javelin::jmap::sieve::SieveScript>(std::move(result));
-                auto title =
-                    QString::fromStdString(m_scripts[static_cast<std::size_t>(m_currentRow)].name);
+                auto title = javelin::app::sieveScriptDisplayName(
+                    m_scripts[static_cast<std::size_t>(m_currentRow)]);
                 if (m_scripts[static_cast<std::size_t>(m_currentRow)].isActive)
                     title += i18nc("@item suffix marking active Sieve script", " (active)");
                 m_scriptList->item(m_currentRow)->setText(title);

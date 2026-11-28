@@ -62,7 +62,7 @@ namespace javelin::jmap::sieve::detail
 
     struct ScriptCreate
     {
-        std::string name;
+        std::optional<std::string> name;
         std::string blobId;
     };
 
@@ -290,7 +290,9 @@ namespace javelin::jmap::sieve
             { return QString::fromUtf8(QUrl::toPercentEncoding(QString::fromStdString(value))); };
             url.replace(QStringLiteral("{accountId}"), encoded(accountId));
             url.replace(QStringLiteral("{blobId}"), encoded(script.blobId));
-            url.replace(QStringLiteral("{name}"), encoded(script.name + ".siv"));
+            // An unnamed script still needs a filename; its id is stable and unique.
+            url.replace(QStringLiteral("{name}"),
+                        encoded(script.name.value_or(script.id) + ".siv"));
             url.replace(QStringLiteral("{type}"), QStringLiteral("application%2Fsieve"));
             return url;
         }
@@ -773,7 +775,8 @@ namespace javelin::jmap::sieve
                 co_return error(OperationErrorCode::ProtocolViolation,
                                 QStringLiteral("The server omitted the new script id."));
             }
-            if (createdScript.name.empty())
+            // A partial created object omits server-unchanged properties.
+            if (!createdScript.name.has_value())
                 createdScript.name = script.name;
             if (createdScript.blobId.empty())
                 createdScript.blobId = blobId;
@@ -817,7 +820,7 @@ namespace javelin::jmap::sieve
                     std::ranges::find(acceptedScripts, serverScriptId, &SieveScript::id);
                 if (found != acceptedScripts.end())
                 {
-                    if (!updated->second->name.empty())
+                    if (updated->second->name.has_value())
                         found->name = updated->second->name;
                     if (!updated->second->blobId.empty())
                         found->blobId = updated->second->blobId;

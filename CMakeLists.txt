@@ -428,6 +428,7 @@ set(JAVELIN_FORMAT_FILES
     src/app/messages/MessageListSessionFactoryService.cpp
     src/app/MessageListSessionFactoryService.h
     src/app/SieveApplicationPorts.h
+    src/app/SieveScriptPresentation.h
     src/app/sieve/SieveCommandService.cpp
     src/app/SieveCommandService.h
     src/app/IdentityApplicationPorts.h
@@ -821,9 +822,9 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/api/SessionParser.cpp
     src/jmap/api/SessionParser.h
     src/jmap/api/AccountCapabilityDetails.cpp
-    src/jmap/api/Transport.cpp
     src/jmap/api/ConcurrencyLimitedTransport.cpp
     src/jmap/api/ConcurrencyLimitedTransport.h
+    src/jmap/api/Transport.cpp
     src/jmap/api/Transport.h
     src/storage/account/AccountRepository.cpp
     src/jmap/cache/AccountRepository.h
@@ -1136,9 +1137,9 @@ add_library(javelin_jmap STATIC
     src/jmap/contacts/ContactSyncEngine.h
     src/jmap/contacts/ContactIdentityLookup.cpp
     src/jmap/contacts/ContactIdentityLookup.h
-    src/jmap/api/Transport.cpp
     src/jmap/api/ConcurrencyLimitedTransport.cpp
     src/jmap/api/ConcurrencyLimitedTransport.h
+    src/jmap/api/Transport.cpp
     src/jmap/api/Transport.h
     src/storage/account/AccountRepository.cpp
     src/jmap/cache/AccountRepository.h
@@ -1912,6 +1913,7 @@ add_library(javelin_daemon_core STATIC
     src/app/MailboxTreeCacheRead.h
     src/app/MessageListSessionFactory.h
     src/app/SieveApplicationPorts.h
+    src/app/SieveScriptPresentation.h
     src/app/sieve/SieveCommandService.cpp
     src/app/SieveCommandService.h
     src/app/IdentityApplicationPorts.h

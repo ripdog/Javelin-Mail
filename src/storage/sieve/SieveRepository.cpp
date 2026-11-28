@@ -2,6 +2,9 @@
 
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QVariant>
+
+#include <optional>
 
 namespace javelin::jmap::cache
 {
@@ -49,7 +52,10 @@ namespace javelin::jmap::cache
                 insert.bindValue(QStringLiteral(":account"),
                                  QString::fromStdString(std::string{accountId}));
                 insert.bindValue(QStringLiteral(":id"), QString::fromStdString(script.id));
-                insert.bindValue(QStringLiteral(":name"), QString::fromStdString(script.name));
+                insert.bindValue(QStringLiteral(":name"),
+                                 script.name.has_value()
+                                     ? QVariant{QString::fromStdString(*script.name)}
+                                     : QVariant{QMetaType::fromType<QString>()});
                 insert.bindValue(QStringLiteral(":blob"), QString::fromStdString(script.blobId));
                 insert.bindValue(QStringLiteral(":active"), script.isActive ? 1 : 0);
                 if (!insert.exec())
@@ -75,7 +81,9 @@ namespace javelin::jmap::cache
             while (query.next())
                 scripts.push_back({
                     .id = query.value(0).toString().toStdString(),
-                    .name = query.value(1).toString().toStdString(),
+                    .name = query.value(1).isNull()
+                                ? std::nullopt
+                                : std::optional{query.value(1).toString().toStdString()},
                     .blobId = query.value(2).toString().toStdString(),
                     .isActive = query.value(3).toInt() != 0,
                 });

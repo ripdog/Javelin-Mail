@@ -614,6 +614,49 @@ TEST_CASE("Sieve refresh rebases an ambiguous mutation over concurrent server ch
     CHECK(std::get<std::vector<javelin::jmap::sync::MutationRecord>>(remaining).empty());
 }
 
+TEST_CASE("a Sieve script without a name is listed and cached as unnamed", "[jmap][sieve][service]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto connection = testDatabase(directory, QStringLiteral("sieve-unnamed-script-test"));
+    FakeResourceTransport resources;
+    resources.results = {
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()},
+    };
+    FakeMethodTransport methods;
+    methods.results.push_back(javelin::jmap::api::ResponseEnvelope{
+        .methodResponses =
+            {{.name = "SieveScript/get",
+              .arguments =
+                  R"({"accountId":"sieve-account","state":"s1","list":[{"id":"script-1","name":null,"blobId":"b1","isActive":true},{"id":"script-2","name":"main","blobId":"b2","isActive":false}],"notFound":[]})",
+              .callId = "sieve-list"}},
+        .createdIds = std::nullopt,
+        .sessionState = "s1"});
+    javelin::jmap::sieve::SieveService service{connection, resources, methods};
+
+    const auto listed = QCoro::waitFor(service.list(settings(), "owner"));
+
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(listed));
+    const auto& scripts = std::get<std::vector<javelin::jmap::sieve::SieveScript>>(listed);
+    REQUIRE(scripts.size() == 2);
+    const auto unnamed =
+        std::ranges::find(scripts, "script-1", &javelin::jmap::sieve::SieveScript::id);
+    REQUIRE(unnamed != scripts.end());
+    CHECK_FALSE(unnamed->name.has_value());
+    CHECK(unnamed->isActive);
+
+    javelin::jmap::cache::SieveRepository repository{connection};
+    const auto cached = repository.list("sieve-account");
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(cached));
+    const auto& cachedScripts = std::get<std::vector<javelin::jmap::sieve::SieveScript>>(cached);
+    const auto cachedUnnamed =
+        std::ranges::find(cachedScripts, "script-1", &javelin::jmap::sieve::SieveScript::id);
+    REQUIRE(cachedUnnamed != cachedScripts.end());
+    CHECK_FALSE(cachedUnnamed->name.has_value());
+    CHECK(std::ranges::find(cachedScripts, "script-2", &javelin::jmap::sieve::SieveScript::id)
+              ->name == std::optional<std::string>{"main"});
+}
+
 TEST_CASE("an ambiguous Sieve creation is correlated by its unique name",
           "[jmap][sieve][service][consistency]")
 {

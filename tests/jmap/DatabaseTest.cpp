@@ -279,7 +279,7 @@ TEST_CASE("schema 75 repairs legacy mail cache revision delete triggers",
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 80);
+    CHECK(migrated.schemaVersion() == 81);
 
     for (const auto* triggerName :
          {"mail_cache_revision_email_delete", "mail_cache_revision_mailbox_window_delete",
@@ -477,7 +477,7 @@ TEST_CASE("participant identity state migration preserves calendar tokens and wi
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 80);
+    CHECK(migrated.schemaVersion() == 81);
 
     QSqlQuery preserved{migrated.database()};
     REQUIRE(preserved.exec(QStringLiteral(
@@ -549,7 +549,7 @@ TEST_CASE("pending calendar invitation migration isolates snapshots from event c
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 80);
+    CHECK(migrated.schemaVersion() == 81);
 
     QSqlQuery pending{migrated.database()};
     REQUIRE(pending.exec(
@@ -684,7 +684,7 @@ TEST_CASE("calendar window event state migration leaves legacy materialization u
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 80);
+    CHECK(migrated.schemaVersion() == 81);
 
     QSqlQuery columns{migrated.database()};
     REQUIRE(columns.exec(QStringLiteral("PRAGMA table_info(calendar_query_windows)")));
@@ -748,7 +748,7 @@ TEST_CASE("durable calendar alert push migration cascades queued alerts with the
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 80);
+    CHECK(migrated.schemaVersion() == 81);
 
     QSqlQuery queue{migrated.database()};
     REQUIRE(queue.exec(QStringLiteral(
@@ -835,7 +835,7 @@ TEST_CASE("calendar reminder horizon migration cascades retention with its owner
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 80);
+    CHECK(migrated.schemaVersion() == 81);
 
     QSqlQuery migratedTiming{migrated.database()};
     REQUIRE(migratedTiming.exec(QStringLiteral(
@@ -909,7 +909,7 @@ TEST_CASE("legacy mail notification state is discarded without touching cached m
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 80);
+    CHECK(migrated.schemaVersion() == 81);
 
     QSqlQuery email{migrated.database()};
     REQUIRE(email.exec(QStringLiteral(
@@ -984,7 +984,7 @@ TEST_CASE(
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 80);
+    CHECK(migrated.schemaVersion() == 81);
 
     QSqlQuery active{migrated.database()};
     REQUIRE(active.exec(QStringLiteral(
@@ -1078,7 +1078,7 @@ TEST_CASE("mutation journal retention migrates and follows durable owners",
     if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
         FAIL(error->message.toStdString());
     auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
-    CHECK(migrated.schemaVersion() == 80);
+    CHECK(migrated.schemaVersion() == 81);
 
     QSqlQuery retained{migrated.database()};
     REQUIRE(retained.exec(
@@ -1695,4 +1695,75 @@ TEST_CASE("window origin migration distrusts existing windows of offline mailbox
     };
     CHECK(origin("offline-key") == javelin::jmap::cache::QueryWindowOrigin::OfflineMirror);
     CHECK(origin("online-key") == javelin::jmap::cache::QueryWindowOrigin::ServerQuery);
+}
+
+TEST_CASE("nullable Sieve script name migration preserves cached scripts",
+          "[jmap][cache][database][sieve]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+
+    QTemporaryDir temporaryDir;
+    REQUIRE(temporaryDir.isValid());
+    const QString databasePath =
+        temporaryDir.filePath(QStringLiteral("legacy-sieve-name-cache.sqlite3"));
+    const QString fixtureConnectionName = makeConnectionName();
+    {
+        QSqlDatabase fixture =
+            QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), fixtureConnectionName);
+        fixture.setDatabaseName(databasePath);
+        REQUIRE(fixture.open());
+
+        const auto currentRunner = javelin::jmap::cache::createDefaultMigrationRunner();
+        const auto nullableName = std::ranges::find_if(currentRunner.steps(), [](const auto& step)
+                                                       { return step.version == 81; });
+        REQUIRE(nullableName != currentRunner.steps().end());
+        std::vector<javelin::jmap::cache::MigrationStep> legacySteps{currentRunner.steps().begin(),
+                                                                     nullableName};
+        const javelin::jmap::cache::MigrationRunner legacyRunner{std::move(legacySteps)};
+        REQUIRE_FALSE(legacyRunner.migrate(fixture).has_value());
+
+        QSqlQuery seed{fixture};
+        REQUIRE(seed.exec(QStringLiteral(
+            "INSERT INTO accounts(account_id,email_address,session_url,is_primary) "
+            "VALUES('account-1','alice@example.test','https://example.test/jmap',1)")));
+        for (const auto* table : {"sieve_scripts", "sieve_confirmed_scripts"})
+            REQUIRE(seed.exec(QStringLiteral("INSERT INTO %1(account_id,script_id,name,blob_id,"
+                                             "is_active) VALUES('account-1','script-1','Filters',"
+                                             "'blob-1',1)")
+                                  .arg(QLatin1StringView{table})));
+        seed.finish();
+        fixture.close();
+    }
+    QSqlDatabase::removeDatabase(fixtureConnectionName);
+
+    auto migratedResult = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = makeConnectionName(),
+        .databasePath = databasePath,
+    });
+    if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
+        FAIL(error->message.toStdString());
+    auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
+
+    for (const auto* table : {"sieve_scripts", "sieve_confirmed_scripts"})
+    {
+        QSqlQuery preserved{migrated.database()};
+        REQUIRE(preserved.exec(QStringLiteral("SELECT script_id,name,blob_id,is_active FROM %1")
+                                   .arg(QLatin1StringView{table})));
+        REQUIRE(preserved.next());
+        CHECK(preserved.value(0).toString() == QStringLiteral("script-1"));
+        CHECK(preserved.value(1).toString() == QStringLiteral("Filters"));
+        CHECK(preserved.value(2).toString() == QStringLiteral("blob-1"));
+        CHECK(preserved.value(3).toInt() == 1);
+        CHECK_FALSE(preserved.next());
+
+        QSqlQuery unnamed{migrated.database()};
+        REQUIRE(unnamed.exec(QStringLiteral("INSERT INTO %1(account_id,script_id,name,blob_id) "
+                                            "VALUES('account-1','script-2',NULL,'blob-2')")
+                                 .arg(QLatin1StringView{table})));
+    }
+    QSqlQuery index{migrated.database()};
+    REQUIRE(index.exec(QStringLiteral(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sieve_scripts_name'")));
+    CHECK(index.next());
 }
