@@ -5149,6 +5149,17 @@ namespace javelin::app
     }
 
     QCoro::Task<void>
+    void
+    CalendarApplicationService::scheduleVisibleCalendarMaterialization(std::string ownerAccountId,
+                                                                       const bool repairRequired)
+    {
+        // The mutation is already accepted and committed, so its reply must not wait for the
+        // visible range to revalidate; the range refresh publishes its own cache commit.
+        QCoro::connect(
+            restoreVisibleCalendarMaterialization(std::move(ownerAccountId), repairRequired), this,
+            [] {});
+    }
+
     CalendarApplicationService::restoreVisibleCalendarMaterialization(std::string ownerAccountId,
                                                                       const bool repairRequired)
     {
@@ -5312,7 +5323,7 @@ namespace javelin::app
                     std::get_if<javelin::jmap::cache::DatabaseError>(&committed))
                 co_return javelin::jmap::operationError(*historyError);
         }
-        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
+        scheduleVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Create calendar event"), std::move(result));
     }
@@ -5826,7 +5837,7 @@ namespace javelin::app
                     std::get_if<javelin::jmap::cache::DatabaseError>(&committed))
                 co_return javelin::jmap::operationError(*historyError);
         }
-        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
+        scheduleVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Update calendar event"), std::move(result));
     }
@@ -5857,7 +5868,7 @@ namespace javelin::app
             toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(command), projectionCommitted);
         const bool repairRequired = noteCalendarEventMutation(ownerAccountId, result);
-        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
+        scheduleVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Respond to calendar invitation"), std::move(result));
     }
@@ -5941,7 +5952,7 @@ namespace javelin::app
                     std::get_if<javelin::jmap::cache::DatabaseError>(&committed))
                 co_return javelin::jmap::operationError(*historyError);
         }
-        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
+        scheduleVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Delete calendar event"), std::move(result));
     }
