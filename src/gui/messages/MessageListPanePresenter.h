@@ -21,6 +21,7 @@ namespace javelin::gui::messages
     enum class MessageListEmptyStateKind
     {
         EmptyMailbox,
+        NoScheduledSends,
         NoFilterMatches,
         NoLocalSearchResults,
         NoSearchResults,

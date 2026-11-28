@@ -215,7 +215,8 @@ namespace javelin::gui::shell
                                                          : i18nc("@action", "&Junk"));
         const bool messageListContext =
             m_activeTab != nullptr &&
-            (tabKind(*m_activeTab) == TabKind::Mailbox || tabKind(*m_activeTab) == TabKind::Search);
+            (tabKind(*m_activeTab) == TabKind::Mailbox ||
+             tabKind(*m_activeTab) == TabKind::Search || tabKind(*m_activeTab) == TabKind::Outbox);
         m_actions.tags.setEnabled(accountId.has_value() && messageListContext);
         m_actions.deleteFromMailbox.setEnabled(actions.deleteFromMailbox);
         m_actions.permanentDelete.setEnabled(actions.permanentDelete);

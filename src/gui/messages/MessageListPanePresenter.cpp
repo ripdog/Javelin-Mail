@@ -35,6 +35,9 @@ namespace javelin::gui::messages
         case MessageListEmptyStateKind::EmptyMailbox:
             text = i18n("This mailbox is empty.");
             break;
+        case MessageListEmptyStateKind::NoScheduledSends:
+            text = i18n("No messages are scheduled to send.");
+            break;
         case MessageListEmptyStateKind::NoFilterMatches:
             text = i18n("No messages match the current filters.");
             actionText = i18nc("@action:button", "Clear Filters");

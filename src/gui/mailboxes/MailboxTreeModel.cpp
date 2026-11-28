@@ -223,6 +223,35 @@ namespace javelin::gui::mailboxes
             return {};
         }
 
+        if (role == OutboxRole)
+            return node->kind == Node::Kind::Outbox;
+
+        if (node->kind == Node::Kind::Outbox)
+        {
+            if (index.column() != 0)
+                return {};
+            switch (role)
+            {
+            case Qt::DisplayRole:
+            case MailboxNameRole:
+                return QString::fromStdString(node->displayName);
+            case Qt::ToolTipRole:
+                return i18n("Messages waiting for a scheduled send");
+            case Qt::DecorationRole:
+                return QIcon::fromTheme(
+                    QStringLiteral("mail-folder-outbox"),
+                    mailboxPresentationIcon(
+                        std::string{"sent"},
+                        QApplication::palette().color(QPalette::Active, QPalette::Text)));
+            case AccountIdRole:
+                return QString::fromStdString(node->accountId);
+            case MailboxIdRole:
+                return QString{};
+            default:
+                return {};
+            }
+        }
+
         if (role == Qt::DisplayRole)
         {
             if (index.column() != 0)
@@ -875,6 +904,16 @@ namespace javelin::gui::mailboxes
                     accountNode->children.push_back(
                         makeNode(makeNode, *row.node, accountNode.get()));
                 }
+            }
+
+            if (m_options.showOutbox && account.hasSubmissionCapability)
+            {
+                auto outbox = std::make_unique<Node>();
+                outbox->kind = Node::Kind::Outbox;
+                outbox->accountId = account.accountId;
+                outbox->displayName = i18nc("@item virtual mailbox", "Outbox").toStdString();
+                outbox->parent = accountNode.get();
+                accountNode->children.push_back(std::move(outbox));
             }
 
             if (m_options.showAccount)

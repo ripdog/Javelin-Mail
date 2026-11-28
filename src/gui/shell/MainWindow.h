@@ -123,6 +123,7 @@ namespace javelin::gui::shell
     class ThemeController;
     struct PersistedMailboxTab;
     struct PersistedSearchTab;
+    struct PersistedOutboxTab;
     struct PersistedComposeTab;
     struct PersistedContactsTab;
 } // namespace javelin::gui::shell
@@ -264,6 +265,7 @@ namespace javelin::gui::shell
         void openOrActivateMailboxTab(std::string accountId, std::string mailboxId, QString title,
                                       std::optional<std::string> role, bool refreshRemote);
         void openOrActivateSearchTab(std::string accountId, QString query, bool refreshRemote);
+        void openOrActivateOutboxTab(std::string accountId, bool refreshRemote);
         void openOrActivateSearchTab(std::string accountId,
                                      javelin::jmap::search::EmailSearchCriteria criteria,
                                      bool refreshRemote);
@@ -320,6 +322,7 @@ namespace javelin::gui::shell
         [[nodiscard]] QCoro::Task<> restorePersistentStateAsync();
         void restoreMailboxTab(const PersistedMailboxTab& tab);
         void restoreSearchTab(PersistedSearchTab tab);
+        void restoreOutboxTab(const PersistedOutboxTab& tab);
         void restoreComposeTab(const PersistedComposeTab& tab,
                                javelin::jmap::submission::DraftSnapshot snapshot);
         void restoreContactsTab(const PersistedContactsTab& tab);

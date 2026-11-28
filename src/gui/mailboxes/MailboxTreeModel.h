@@ -51,6 +51,8 @@ namespace javelin::gui::mailboxes
             QStringList checkedMailboxIds;
             bool preferenceColumns = false;
             bool includeHidden = false;
+            // Lists each submission-capable account's scheduled sends as a virtual Outbox row.
+            bool showOutbox = false;
             std::function<QString(QStringView)> accountDisplayName;
         };
 
@@ -64,6 +66,8 @@ namespace javelin::gui::mailboxes
             MailboxNameRole = Qt::UserRole + 6,
             MailboxHiddenRole = Qt::UserRole + 7,
             MailboxPendingCreateRole = Qt::UserRole + 8,
+            // True on the virtual Outbox row, which has no mailbox id.
+            OutboxRole = Qt::UserRole + 9,
         };
 
         enum class ConnectionStatus
@@ -133,6 +137,7 @@ namespace javelin::gui::mailboxes
                 Account,
                 Mailbox,
                 Separator,
+                Outbox,
             };
 
             Kind kind = Kind::Mailbox;

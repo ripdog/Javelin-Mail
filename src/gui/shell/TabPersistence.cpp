@@ -1,5 +1,6 @@
 #include "gui/shell/TabPersistence.h"
 
+#include "app/OutboxSession.h"
 #include "gui/calendar/MonthCalendarWidget.h"
 #include "gui/compose/ComposeTabWidget.h"
 #include "gui/contacts/ContactsManagerWidget.h"
@@ -47,6 +48,17 @@ namespace javelin::gui::shell
                         .sessionId = content.session->sessionId(),
                         .windows = content.session->windowRequests(),
                     });
+                }
+                else if constexpr (std::is_same_v<Content, OutboxTabState>)
+                {
+                    return PersistedOutboxTab{
+                        .common =
+                            {
+                                .title = content.session->title(),
+                                .selection = persistSelection(content.selection),
+                            },
+                        .accountId = content.session->accountId(),
+                    };
                 }
                 else if constexpr (std::is_same_v<Content, ComposeTabState>)
                 {

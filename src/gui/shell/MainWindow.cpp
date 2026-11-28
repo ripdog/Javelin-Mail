@@ -10,6 +10,7 @@
 #include "app/MessageListSession.h"
 #include "app/MessageListSessionFactory.h"
 #include "app/MessageNavigationPort.h"
+#include "app/OutboxSession.h"
 #include "app/PerformanceMetrics.h"
 #include "app/SearchSession.h"
 #include "app/UndoApplicationPorts.h"
@@ -181,6 +182,13 @@ namespace javelin::gui::shell
             // Empty mailbox id means an account-level node is selected.
             return mailboxId.isEmpty() ? std::optional<std::string>{std::nullopt}
                                        : std::optional<std::string>{mailboxId.toStdString()};
+        }
+
+        [[nodiscard]] bool currentIsOutbox(const QTreeView& mailboxView)
+        {
+            return mailboxView.currentIndex()
+                .data(javelin::gui::mailboxes::MailboxTreeModel::OutboxRole)
+                .toBool();
         }
 
         [[nodiscard]] std::optional<std::string> currentMailboxRole(const QTreeView& mailboxView)
@@ -1575,6 +1583,7 @@ namespace javelin::gui::shell
              .showAccount = true,
              .checkable = false,
              .checkedMailboxIds = {},
+             .showOutbox = true,
              .accountDisplayName = [this](const QStringView accountId)
              { return m_settings.accountForCachedId(accountId).displayName; }},
             this);
@@ -2563,6 +2572,8 @@ namespace javelin::gui::shell
                     restoreMailboxTab(tab);
                 else if constexpr (std::is_same_v<Persisted, PersistedSearchTab>)
                     restoreSearchTab(std::move(tab));
+                else if constexpr (std::is_same_v<Persisted, PersistedOutboxTab>)
+                    restoreOutboxTab(tab);
                 else if constexpr (std::is_same_v<Persisted, PersistedContactsTab>)
                     restoreContactsTab(tab);
                 else if constexpr (std::is_same_v<Persisted, PersistedCalendarTab>)
@@ -2593,6 +2604,7 @@ namespace javelin::gui::shell
         {
         case TabKind::Mailbox:
         case TabKind::Search:
+        case TabKind::Outbox:
             return ToolbarContext::Mail;
         case TabKind::Compose:
             return ToolbarContext::Compose;
@@ -2849,6 +2861,21 @@ namespace javelin::gui::shell
         activateTab(index, refreshRemote);
     }
 
+    void MainWindow::openOrActivateOutboxTab(std::string accountId, const bool refreshRemote)
+    {
+        if (m_mailWorkspaceController->restoring())
+        {
+            m_mailWorkspaceController->whenRestored(
+                [this, accountId = std::move(accountId), refreshRemote]() mutable
+                { openOrActivateOutboxTab(std::move(accountId), refreshRemote); });
+            return;
+        }
+        const auto index = m_mailWorkspaceController->openOutbox(std::move(accountId),
+                                                                 i18nc("@title:tab", "Outbox"));
+        updateTabBar();
+        activateTab(index, refreshRemote);
+    }
+
     void MainWindow::activateTab(const int index, const bool refreshRemote)
     {
         javelin::app::PerformanceSpan metrics{
@@ -3029,6 +3056,7 @@ namespace javelin::gui::shell
                     using Persisted = std::decay_t<decltype(tab)>;
                     if constexpr (std::is_same_v<Persisted, PersistedMailboxTab> ||
                                   std::is_same_v<Persisted, PersistedSearchTab> ||
+                                  std::is_same_v<Persisted, PersistedOutboxTab> ||
                                   std::is_same_v<Persisted, PersistedComposeTab>)
                         return tab.accountId;
                     else
@@ -3150,8 +3178,10 @@ namespace javelin::gui::shell
         metrics.finish(QStringLiteral("loaded"), QStringLiteral("cache_ms=%1 apply_ms=%2")
                                                      .arg(cacheMilliseconds)
                                                      .arg(applyMilliseconds));
+        // An Outbox refresh always asks the server, like a Mailbox refresh from the server.
         if (m_mailWorkspaceController->stateStale(*tab) ||
-            (refreshRemote && tabKind(*tab) == TabKind::Mailbox))
+            (refreshRemote &&
+             (tabKind(*tab) == TabKind::Mailbox || tabKind(*tab) == TabKind::Outbox)))
         {
             const auto mode = refreshRemote && tabKind(*tab) == TabKind::Mailbox
                                   ? javelin::app::MessageListRefreshMode::RefreshFromServer
@@ -3196,6 +3226,12 @@ namespace javelin::gui::shell
         QElapsedTimer timer;
         timer.start();
         const auto accountId = currentAccountId(*m_mailboxView);
+        if (accountId.has_value() && currentIsOutbox(*m_mailboxView))
+        {
+            openOrActivateOutboxTab(*accountId, refreshRemote);
+            metrics.finish(QStringLiteral("outbox"));
+            return;
+        }
         const auto mailboxId = currentMailboxId(*m_mailboxView);
         if (!accountId.has_value() || !mailboxId.has_value())
         {
@@ -3231,6 +3267,11 @@ namespace javelin::gui::shell
             return;
         }
         const auto accountId = currentAccountId(*m_mailboxView);
+        if (accountId.has_value() && currentIsOutbox(*m_mailboxView))
+        {
+            openOrActivateOutboxTab(*accountId, refreshRemote);
+            return;
+        }
         const auto mailboxId = currentMailboxId(*m_mailboxView);
         if (!accountId.has_value() || !mailboxId.has_value())
         {
@@ -3985,7 +4026,8 @@ namespace javelin::gui::shell
             return;
         }
         if (index.data(javelin::gui::mailboxes::MailboxTreeModel::MailboxPendingCreateRole)
-                .toBool())
+                .toBool() ||
+            index.data(javelin::gui::mailboxes::MailboxTreeModel::OutboxRole).toBool())
             return;
 
         m_mailboxView->setCurrentIndex(index);
@@ -4341,6 +4383,8 @@ namespace javelin::gui::shell
                         restoreMailboxTab(persisted);
                     else if constexpr (std::is_same_v<Persisted, PersistedSearchTab>)
                         restoreSearchTab(std::move(persisted));
+                    else if constexpr (std::is_same_v<Persisted, PersistedOutboxTab>)
+                        restoreOutboxTab(persisted);
                     else if constexpr (std::is_same_v<Persisted, PersistedComposeTab>)
                     {
                         if (workingCopy.has_value())
@@ -4384,7 +4428,8 @@ namespace javelin::gui::shell
             }
 
             const auto mailboxIndex = m_mailboxModel->index(0, 0, rootIndex);
-            if (!mailboxIndex.isValid())
+            if (!mailboxIndex.isValid() ||
+                mailboxIndex.data(javelin::gui::mailboxes::MailboxTreeModel::OutboxRole).toBool())
             {
                 continue;
             }
@@ -4419,6 +4464,19 @@ namespace javelin::gui::shell
             .restored = std::move(plan.restored),
         });
         tabSelection(m_tabs[static_cast<std::size_t>(index)]) = std::move(plan.selection);
+    }
+
+    void MainWindow::restoreOutboxTab(const PersistedOutboxTab& tab)
+    {
+        const auto index = m_mailWorkspaceController->restoreOutbox({
+            .accountId = tab.accountId,
+            .title = tab.common.title.isEmpty() ? i18nc("@title:tab", "Outbox") : tab.common.title,
+        });
+        tabSelection(m_tabs[static_cast<std::size_t>(index)]) = {
+            .threadId = tab.common.selection.threadId,
+            .emailId = tab.common.selection.emailId,
+            .selectedEmailIds = {},
+        };
     }
 
     void MainWindow::restoreComposeTab(const PersistedComposeTab& tab,

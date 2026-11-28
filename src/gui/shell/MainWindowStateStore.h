@@ -44,6 +44,12 @@ namespace javelin::gui::shell
         javelin::gui::search::PersistedSearchState search;
     };
 
+    struct PersistedOutboxTab
+    {
+        PersistedTabCommon common;
+        std::string accountId;
+    };
+
     struct PersistedComposeTab
     {
         PersistedTabCommon common;
@@ -64,8 +70,9 @@ namespace javelin::gui::shell
         QDate displayedMonth;
     };
 
-    using PersistedTab = std::variant<PersistedMailboxTab, PersistedSearchTab, PersistedComposeTab,
-                                      PersistedContactsTab, PersistedCalendarTab>;
+    using PersistedTab =
+        std::variant<PersistedMailboxTab, PersistedSearchTab, PersistedOutboxTab,
+                     PersistedComposeTab, PersistedContactsTab, PersistedCalendarTab>;
 
     struct PersistedMainWindowState
     {

@@ -1,6 +1,7 @@
 #include "gui/shell/MessageListTabPresenter.h"
 
 #include "app/MailboxSession.h"
+#include "app/OutboxSession.h"
 #include "app/SearchSession.h"
 #include "gui/messages/MessageListPanePresenter.h"
 #include "gui/shell/TabBarPresenter.h"
@@ -108,6 +109,28 @@ namespace javelin::gui::shell
                             state.refreshInFlight || state.threadMaterializationInFlight,
                         .loadMoreInFlight = state.loadMoreInFlight,
                         .loadMoreError = state.loadMoreError,
+                    };
+                }
+                else if constexpr (std::is_same_v<Content, OutboxTabState>)
+                {
+                    if (content.session == nullptr)
+                        return;
+                    const auto& state = content.session->state();
+                    input.title = content.session->title();
+                    input.itemCount = state.items.size();
+                    input.refreshError = state.refreshError;
+                    input.refreshInFlight = state.refreshInFlight;
+                    input.cacheLoaded = state.cacheLoaded;
+                    input.list = javelin::gui::messages::MessageListHeader{
+                        .title = input.title,
+                        .itemCount = state.items.size(),
+                        .total = state.total,
+                        .search = false,
+                        .indexedSearch = false,
+                        .canSearchServer = false,
+                        .refreshInFlight = state.refreshInFlight,
+                        .loadMoreInFlight = false,
+                        .loadMoreError = {},
                     };
                 }
                 else

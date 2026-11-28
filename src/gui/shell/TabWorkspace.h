@@ -11,6 +11,7 @@ namespace javelin::app
 {
     class MailboxSession;
     class MessageListSession;
+    class OutboxSession;
     class SearchSession;
 } // namespace javelin::app
 
@@ -53,6 +54,14 @@ namespace javelin::gui::shell
         std::vector<std::string> expandedThreadIds;
     };
 
+    // The account's scheduled sends.
+    struct OutboxTabState
+    {
+        javelin::app::OutboxSession* session = nullptr;
+        TabSelectionState selection;
+        std::vector<std::string> expandedThreadIds;
+    };
+
     struct ComposeTabState
     {
         std::string accountId;
@@ -76,8 +85,8 @@ namespace javelin::gui::shell
         TabSelectionState selection;
     };
 
-    using TabContent = std::variant<MailboxTabState, SearchTabState, ComposeTabState,
-                                    ContactsTabState, CalendarTabState>;
+    using TabContent = std::variant<MailboxTabState, SearchTabState, OutboxTabState,
+                                    ComposeTabState, ContactsTabState, CalendarTabState>;
 
     struct TabState
     {
@@ -88,6 +97,7 @@ namespace javelin::gui::shell
     {
         Mailbox,
         Search,
+        Outbox,
         Compose,
         Contacts,
         Calendar,

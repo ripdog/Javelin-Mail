@@ -157,6 +157,16 @@ namespace javelin::gui::shell
                     .search = javelin::gui::search::readSearchSessionSettings(settings, prefix),
                 };
             }
+            if (type == QStringLiteral("outbox"))
+            {
+                auto accountId = readAccountId(settings, prefix);
+                if (accountId.empty())
+                    return std::nullopt;
+                return PersistedOutboxTab{
+                    .common = std::move(common),
+                    .accountId = std::move(accountId),
+                };
+            }
             if (type == QStringLiteral("compose"))
             {
                 const auto accountId = readAccountId(settings, prefix);
@@ -262,6 +272,13 @@ namespace javelin::gui::shell
                                         QString::fromStdString(value.accountId));
                         javelin::gui::search::writeSearchSessionSettings(settings, prefix,
                                                                          value.search);
+                    }
+                    else if constexpr (std::is_same_v<Tab, PersistedOutboxTab>)
+                    {
+                        settings.insert(settingKey(prefix, QStringLiteral("type")),
+                                        QStringLiteral("outbox"));
+                        settings.insert(settingKey(prefix, QStringLiteral("accountId")),
+                                        QString::fromStdString(value.accountId));
                     }
                     else if constexpr (std::is_same_v<Tab, PersistedComposeTab>)
                     {

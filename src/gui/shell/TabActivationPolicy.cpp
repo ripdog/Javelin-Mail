@@ -16,6 +16,7 @@ namespace javelin::gui::shell
         {
         case TabKind::Mailbox:
         case TabKind::Search:
+        case TabKind::Outbox:
             return {
                 .showMailboxPane = context.homeTab,
                 .refreshRemote = context.remoteRefreshRequested || context.messageListStale,

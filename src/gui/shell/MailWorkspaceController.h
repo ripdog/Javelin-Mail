@@ -59,8 +59,10 @@ namespace javelin::gui::shell
         [[nodiscard]] int openSearch(std::string accountId,
                                      javelin::jmap::search::EmailSearchCriteria criteria,
                                      std::size_t firstReusableIndex = 0);
+        [[nodiscard]] int openOutbox(std::string accountId, QString title);
         [[nodiscard]] int restoreMailbox(MailboxTabSessionSpec spec);
         [[nodiscard]] int restoreSearch(SearchTabSessionSpec spec);
+        [[nodiscard]] int restoreOutbox(OutboxTabSessionSpec spec);
 
         void setActiveIndex(std::optional<int> index);
         [[nodiscard]] bool moveTab(int fromIndex, int toIndex);

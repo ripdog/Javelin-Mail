@@ -1,6 +1,7 @@
 #include "gui/shell/MessageListTabBindingPresenter.h"
 
 #include "app/MailboxSession.h"
+#include "app/OutboxSession.h"
 #include "app/SearchSession.h"
 #include "gui/mailboxes/MailboxSelection.h"
 #include "gui/mailboxes/MailboxTreeModel.h"
@@ -64,6 +65,19 @@ namespace javelin::gui::shell
                 m_mailboxView.setCurrentIndex(index);
                 m_mailboxView.scrollTo(index);
             }
+            return;
+        }
+
+        if (auto* outbox = std::get_if<OutboxTabState>(&tab->content);
+            outbox != nullptr && outbox->session != nullptr)
+        {
+            const auto index = javelin::gui::mailboxes::findOutboxIndex(
+                m_mailboxModel, QString::fromStdString(outbox->session->accountId()));
+            if (index.isValid())
+            {
+                m_mailboxView.setCurrentIndex(index);
+                m_mailboxView.scrollTo(index);
+            }
         }
     }
 
@@ -111,6 +125,24 @@ namespace javelin::gui::shell
             if (auto* expandedThreadIds = tabExpandedThreadIds(*tab))
                 restoreRepresentedThreadExpansions(m_messageModel, *expandedThreadIds);
             m_appliedSession = search->session;
+            m_appliedItemsRevision = state.itemsRevision;
+            return;
+        }
+
+        if (auto* outbox = std::get_if<OutboxTabState>(&tab->content);
+            outbox != nullptr && outbox->session != nullptr)
+        {
+            const auto& state = outbox->session->state();
+            if (m_appliedSession == outbox->session &&
+                m_appliedItemsRevision == state.itemsRevision &&
+                m_messageModel.isBoundTo(outbox->session->accountId(), std::nullopt))
+            {
+                return;
+            }
+            m_messageModel.setItems(outbox->session->accountId(), std::nullopt, state.items);
+            if (auto* expandedThreadIds = tabExpandedThreadIds(*tab))
+                restoreRepresentedThreadExpansions(m_messageModel, *expandedThreadIds);
+            m_appliedSession = outbox->session;
             m_appliedItemsRevision = state.itemsRevision;
             return;
         }

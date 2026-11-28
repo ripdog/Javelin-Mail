@@ -2,6 +2,7 @@
 
 #include "app/MailboxSession.h"
 #include "app/MessageListSession.h"
+#include "app/OutboxSession.h"
 #include "app/SearchSession.h"
 
 #include <type_traits>
@@ -16,7 +17,8 @@ namespace javelin::gui::shell
             {
                 using Content = std::decay_t<decltype(content)>;
                 if constexpr (std::is_same_v<Content, MailboxTabState> ||
-                              std::is_same_v<Content, SearchTabState>)
+                              std::is_same_v<Content, SearchTabState> ||
+                              std::is_same_v<Content, OutboxTabState>)
                 {
                     return content.session == nullptr
                                ? std::optional<std::string>{std::nullopt}
@@ -53,7 +55,8 @@ namespace javelin::gui::shell
             {
                 using Content = std::decay_t<decltype(content)>;
                 if constexpr (std::is_same_v<Content, MailboxTabState> ||
-                              std::is_same_v<Content, SearchTabState>)
+                              std::is_same_v<Content, SearchTabState> ||
+                              std::is_same_v<Content, OutboxTabState>)
                 {
                     return content.session;
                 }
@@ -69,7 +72,8 @@ namespace javelin::gui::shell
             {
                 using Content = std::decay_t<decltype(content)>;
                 if constexpr (std::is_same_v<Content, MailboxTabState> ||
-                              std::is_same_v<Content, SearchTabState>)
+                              std::is_same_v<Content, SearchTabState> ||
+                              std::is_same_v<Content, OutboxTabState>)
                 {
                     return content.session;
                 }
@@ -85,7 +89,8 @@ namespace javelin::gui::shell
             {
                 using Content = std::decay_t<decltype(content)>;
                 if constexpr (std::is_same_v<Content, MailboxTabState> ||
-                              std::is_same_v<Content, SearchTabState>)
+                              std::is_same_v<Content, SearchTabState> ||
+                              std::is_same_v<Content, OutboxTabState>)
                 {
                     return &content.expandedThreadIds;
                 }
@@ -101,7 +106,8 @@ namespace javelin::gui::shell
             {
                 using Content = std::decay_t<decltype(content)>;
                 if constexpr (std::is_same_v<Content, MailboxTabState> ||
-                              std::is_same_v<Content, SearchTabState>)
+                              std::is_same_v<Content, SearchTabState> ||
+                              std::is_same_v<Content, OutboxTabState>)
                 {
                     return &content.expandedThreadIds;
                 }
