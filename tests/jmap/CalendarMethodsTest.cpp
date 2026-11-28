@@ -789,15 +789,18 @@ TEST_CASE("calendar event parsing preserves expanded instance identity", "[jmap]
     CHECK(event.recurrenceId->value == "2026-03-03T09:00:00");
 }
 
-TEST_CASE("calendar event parsing normalizes imported midnight date spans as all-day",
+TEST_CASE("calendar event parsing honours the server's showWithoutTime",
           "[jmap][calendar][stalwart]")
 {
+    // RFC 8984 §4.2.3: showWithoutTime is explicit, so a zoned 24-hour event at midnight is
+    // timed unless the server says otherwise.
     const auto parsed = javelin::jmap::api::parseCalendarEventGetResponse(
-        R"({"accountId":"c","state":"e4","list":[{"@type":"Event","id":"holiday","uid":"holiday-1","calendarIds":{"holidays":true},"title":"Matariki","start":"2026-07-10T00:00:00","duration":"P1D","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true}],"notFound":[]})");
+        R"({"accountId":"c","state":"e4","list":[{"@type":"Event","id":"shift","uid":"shift-1","calendarIds":{"work":true},"title":"On call","start":"2026-03-02T00:00:00","duration":"P1D","timeZone":"Europe/Berlin","showWithoutTime":false,"isDraft":false,"isOrigin":true},{"@type":"Event","id":"holiday","uid":"holiday-1","calendarIds":{"holidays":true},"title":"Matariki","start":"2026-07-10T00:00:00","duration":"P1D","showWithoutTime":true,"isDraft":false,"isOrigin":true}],"notFound":[]})");
 
     REQUIRE(parsed.ok());
-    REQUIRE(parsed.value->list.size() == 1);
-    CHECK(parsed.value->list.front().showWithoutTime);
+    REQUIRE(parsed.value->list.size() == 2);
+    CHECK_FALSE(parsed.value->list[0].showWithoutTime);
+    CHECK(parsed.value->list[1].showWithoutTime);
 }
 
 TEST_CASE("calendar event parsing keeps midnight timed events timed", "[jmap][calendar]")

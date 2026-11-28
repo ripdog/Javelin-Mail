@@ -1158,25 +1158,6 @@ namespace javelin::jmap::api
             return result;
         }
 
-        bool isImportedAllDayEvent(const detail::RawEvent& value)
-        {
-            if (value.showWithoutTime)
-                return true;
-            if (value.start.size() < 19 || value.start.compare(11, 8, "00:00:00") != 0)
-                return false;
-            if (value.duration.size() < 3 || value.duration.front() != 'P')
-                return false;
-            const auto unit = value.duration.back();
-            if (unit != 'D' && unit != 'W')
-                return false;
-            const std::string_view amount{value.duration.data() + 1, value.duration.size() - 2};
-            return !amount.empty() &&
-                   std::ranges::all_of(amount, [](const char character)
-                                       { return character >= '0' && character <= '9'; }) &&
-                   std::ranges::any_of(amount,
-                                       [](const char character) { return character != '0'; });
-        }
-
         std::optional<detail::RawEvent> rawEvent(const calendar::CalendarEvent& value)
         {
             detail::RawEvent raw{
@@ -1349,7 +1330,7 @@ namespace javelin::jmap::api
                 .timeZone = raw.timeZone
                                 ? std::optional<calendar::TimeZoneId>{{.value = *raw.timeZone}}
                                 : std::nullopt,
-                .showWithoutTime = isImportedAllDayEvent(raw),
+                .showWithoutTime = raw.showWithoutTime,
                 .isDraft = raw.isDraft,
                 .isOrigin = raw.isOrigin,
                 .status = raw.status,
