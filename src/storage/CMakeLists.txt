@@ -34,6 +34,8 @@ add_library(javelin_cache_read STATIC
     ${PROJECT_SOURCE_DIR}/src/jmap/cache/MailVault.h
     ${PROJECT_SOURCE_DIR}/src/storage/messages/RawMessageSourceReadRepository.cpp
     ${PROJECT_SOURCE_DIR}/src/jmap/cache/RawMessageSourceReadRepository.h
+    ${PROJECT_SOURCE_DIR}/src/storage/messages/ScheduledSendReadRepository.cpp
+    ${PROJECT_SOURCE_DIR}/src/jmap/cache/ScheduledSendReadRepository.h
     ${PROJECT_SOURCE_DIR}/src/jmap/render/HtmlMessageDocumentBuilder.cpp
     ${PROJECT_SOURCE_DIR}/src/jmap/render/HtmlMessageDocumentBuilder.h
     ${PROJECT_SOURCE_DIR}/src/jmap/render/HtmlTextExtractor.cpp

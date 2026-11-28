@@ -1,5 +1,7 @@
 #include "jmap/cache/MessageListReadSupport.h"
 
+#include "jmap/cache/ScheduledSendReadRepository.h"
+
 #include <glaze/glaze.hpp>
 
 #include <QSqlError>
@@ -130,6 +132,32 @@ namespace javelin::jmap::cache::detail
             }
             return std::nullopt;
         }
+
+        [[nodiscard]] std::optional<DatabaseError>
+        attachScheduledSends(const DatabaseReadView& connection, const std::string_view accountId,
+                             std::vector<MessageListItem>& items)
+        {
+            if (items.empty())
+                return std::nullopt;
+            std::vector<std::string> emailIds;
+            emailIds.reserve(items.size());
+            for (const auto& item : items)
+                emailIds.push_back(item.emailId);
+            auto scheduledResult =
+                ScheduledSendReadRepository{connection}.findForEmails(accountId, emailIds);
+            if (auto* error = std::get_if<DatabaseError>(&scheduledResult))
+                return std::move(*error);
+            auto& scheduled =
+                std::get<std::unordered_map<std::string, ScheduledSend>>(scheduledResult);
+            for (auto& item : items)
+            {
+                const auto found = scheduled.find(item.emailId);
+                item.scheduledSend = found != scheduled.end()
+                                         ? std::optional<ScheduledSend>{found->second}
+                                         : std::nullopt;
+            }
+            return std::nullopt;
+        }
     } // namespace
 
     std::optional<DatabaseError> attachMessageListMetadata(const DatabaseReadView& connection,
@@ -138,7 +166,9 @@ namespace javelin::jmap::cache::detail
     {
         if (const auto error = attachMessageBodyPreviews(connection, accountId, items))
             return error;
-        return attachMessageTags(connection, accountId, items);
+        if (const auto error = attachMessageTags(connection, accountId, items))
+            return error;
+        return attachScheduledSends(connection, accountId, items);
     }
 
 } // namespace javelin::jmap::cache::detail

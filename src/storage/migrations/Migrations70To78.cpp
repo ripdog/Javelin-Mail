@@ -295,6 +295,19 @@ namespace javelin::jmap::cache::migrations
                                        "sieve_confirmed_scripts"),
                     },
             },
+            MigrationStep{
+                .version = 82,
+                .name = QStringLiteral("submission_schedule"),
+                .statements =
+                    {
+                        // RFC 8621 §7 EmailSubmission.identityId and sendAt, so that pending
+                        // (scheduled) submissions can be listed and cancelled.
+                        QStringLiteral("ALTER TABLE submissions ADD COLUMN identity_id TEXT"),
+                        QStringLiteral("ALTER TABLE submissions ADD COLUMN send_at TEXT"),
+                        QStringLiteral("CREATE INDEX idx_submissions_email ON submissions "
+                                       "(account_id,email_id)"),
+                    },
+            },
         };
     }
 } // namespace javelin::jmap::cache::migrations

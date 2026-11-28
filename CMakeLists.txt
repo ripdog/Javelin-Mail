@@ -377,6 +377,8 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/cache/MimeMessageParser.h
     src/storage/messages/RawMessageSourceReadRepository.cpp
     src/jmap/cache/RawMessageSourceReadRepository.h
+    src/storage/messages/ScheduledSendReadRepository.cpp
+    src/jmap/cache/ScheduledSendReadRepository.h
     src/jmap/calendar/CalendarReader.h
     src/storage/calendar/CalendarNotificationRepository.cpp
     src/jmap/cache/CalendarNotificationRepository.h
