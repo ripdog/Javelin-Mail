@@ -2423,6 +2423,12 @@ TEST_CASE("accepted Email mutation keeps later new-mail notification discovery a
         .body =
             R"({"methodResponses":[["Email/changes",{"accountId":"u1","oldState":"email-state-2","newState":"email-state-3","hasMoreChanges":false,"created":["eml-new"],"updated":[],"destroyed":[]},"email-changes"],["Email/get",{"accountId":"u1","state":"email-state-3","list":[{"id":"eml-new","blobId":"blob-new","threadId":"thr-new","mailboxIds":{"mbx-inbox":true},"keywords":{},"size":42,"receivedAt":"2026-08-29T00:00:00Z","subject":"New mail","preview":"Preview"}],"notFound":[]},"created-emails"]],"createdIds":{},"sessionState":"session-state-3"})",
     });
+    // Notification bodies follow the change page in their own request.
+    transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body =
+            R"({"methodResponses":[["Email/get",{"accountId":"u1","state":"email-state-3","list":[{"id":"eml-new","blobId":"blob-new","threadId":"thr-new","mailboxIds":{"mbx-inbox":true},"keywords":{},"size":42,"receivedAt":"2026-08-29T00:00:00Z","subject":"New mail","preview":"Preview"}],"notFound":[]},"notification-bodies"]],"createdIds":{},"sessionState":"session-state-3"})",
+    });
     javelin::jmap::api::MethodCaller caller{transport.methodTransport};
     const javelin::jmap::api::ApiRequestContext requestContext{
         .credentials =

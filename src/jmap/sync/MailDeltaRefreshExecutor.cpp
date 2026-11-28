@@ -521,8 +521,7 @@ namespace javelin::jmap::sync
         [[nodiscard]] std::optional<OperationError>
         addEmailDeltaCalls(javelin::jmap::api::RequestBuilder& builder,
                            const std::string_view accountId, const std::string_view sinceState,
-                           const std::optional<std::uint64_t> maxChanges, DeltaHandles& handles,
-                           bool fetchBodies)
+                           const std::optional<std::uint64_t> maxChanges, DeltaHandles& handles)
         {
             const auto changes = javelin::jmap::api::emailChanges({
                 .accountId = std::string{accountId},
@@ -538,7 +537,7 @@ namespace javelin::jmap::sync
             const auto created = javelin::jmap::api::emailGet(
                 javelin::jmap::api::getRequestFrom(std::string{accountId}, *handles.emailChanges,
                                                    "/created"),
-                incomingBodyOptions(fetchBodies));
+                std::nullopt);
             if (!created.has_value())
                 return OperationError{
                     .message = QStringLiteral("Failed to encode delta Email/get."),
@@ -1081,10 +1080,6 @@ namespace javelin::jmap::sync
             m_apiRequestContext.requestLimits.has_value()
                 ? std::optional{m_apiRequestContext.requestLimits->maxObjectsInGet}
                 : std::nullopt;
-        const auto emailMaxChanges =
-            fetchBodies ? std::optional{std::min(maxChanges.value_or(notificationBodyPageSize),
-                                                 notificationBodyPageSize)}
-                        : maxChanges;
         if (mailboxState.has_value())
         {
             if (const auto error = addMailboxDeltaCalls(builder, remoteAccountId, *mailboxState,
@@ -1093,8 +1088,8 @@ namespace javelin::jmap::sync
         }
         if (emailState.has_value())
         {
-            if (const auto error = addEmailDeltaCalls(builder, remoteAccountId, *emailState,
-                                                      emailMaxChanges, handles, fetchBodies))
+            if (const auto error =
+                    addEmailDeltaCalls(builder, remoteAccountId, *emailState, maxChanges, handles))
                 co_return *error;
         }
 
@@ -1159,10 +1154,11 @@ namespace javelin::jmap::sync
         std::unordered_map<std::string, std::vector<std::string>> trackedMailboxIds;
         bool searchWindowsAffected =
             parsed.emailChanges.has_value() && !parsed.emailChanges->created.empty();
+        // Updated Emails that were outside every notifying mailbox and may now notify.
+        std::vector<std::string> updatedBodyIds;
         if (parsed.emailChanges.has_value() && !parsed.emailChanges->updated.empty())
         {
             std::vector<std::string> relevantUpdatedIds;
-            std::vector<std::string> updatedBodyIds;
             for (const auto& emailId : parsed.emailChanges->updated)
             {
                 const auto cachedResult = emails.find(accountId, emailId);
@@ -1209,10 +1205,6 @@ namespace javelin::jmap::sync
 
             if (!relevantUpdatedIds.empty())
             {
-                std::vector<std::string> metadataIds;
-                for (const auto& emailId : relevantUpdatedIds)
-                    if (std::ranges::find(updatedBodyIds, emailId) == updatedBodyIds.end())
-                        metadataIds.push_back(emailId);
                 struct UpdatedFetch
                 {
                     std::vector<std::string> ids;
@@ -1221,27 +1213,21 @@ namespace javelin::jmap::sync
                 std::vector<UpdatedFetch> updatedFetches;
                 javelin::jmap::api::RequestBuilder updatedBuilder;
                 updatedBuilder.useCore().useMail();
-                for (const bool withBodies : {false, true})
-                {
-                    const auto& ids = withBodies ? updatedBodyIds : metadataIds;
-                    if (ids.empty())
-                        continue;
-                    const auto updatedRequest = javelin::jmap::api::emailGet(
-                        {
-                            .accountId = remoteAccountId,
-                            .ids = ids,
-                            .idsReference = std::nullopt,
-                            .properties = std::nullopt,
-                        },
-                        incomingBodyOptions(withBodies));
-                    if (!updatedRequest)
-                        co_return OperationError{
-                            .message = QStringLiteral("Failed to encode relevant delta Email/get."),
-                        };
-                    const auto callId = updatedFetches.empty() ? "relevant-updated-emails"
-                                                               : "relevant-updated-bodies";
-                    updatedFetches.push_back({ids, updatedBuilder.call(*updatedRequest, callId)});
-                }
+                const auto updatedRequest = javelin::jmap::api::emailGet(
+                    {
+                        .accountId = remoteAccountId,
+                        .ids = relevantUpdatedIds,
+                        .idsReference = std::nullopt,
+                        .properties = std::nullopt,
+                    },
+                    std::nullopt);
+                if (!updatedRequest)
+                    co_return OperationError{
+                        .message = QStringLiteral("Failed to encode relevant delta Email/get."),
+                    };
+                updatedFetches.push_back(
+                    {relevantUpdatedIds,
+                     updatedBuilder.call(*updatedRequest, "relevant-updated-emails")});
                 const auto updatedEnvelope =
                     co_await m_methodCaller.call(m_apiRequestContext, updatedBuilder);
                 if (const auto* error =
@@ -1291,6 +1277,75 @@ namespace javelin::jmap::sync
                                              std::make_move_iterator(updated.list.end()));
                     }
                 }
+            }
+        }
+
+        // Notification bodies can be large, so they are fetched in small pages and only for new or
+        // newly filed Emails in a notifying mailbox; the change page itself stays full size.
+        if (fetchBodies && parsed.emailChanges.has_value())
+        {
+            const auto& notifyingMailboxIds =
+                std::get<std::vector<std::string>>(activeNotificationMailboxes);
+            std::vector<std::string> bodyIds;
+            for (const auto& email : parsed.emails)
+            {
+                const bool candidate =
+                    std::ranges::contains(parsed.emailChanges->created, email.id) ||
+                    std::ranges::contains(updatedBodyIds, email.id);
+                if (candidate &&
+                    !notificationMailboxIntersection(email, notifyingMailboxIds).empty())
+                    appendUnique(bodyIds, email.id);
+            }
+            constexpr auto pageSize = static_cast<std::size_t>(notificationBodyPageSize);
+            for (std::size_t begin = 0; begin < bodyIds.size(); begin += pageSize)
+            {
+                const auto end = std::min(bodyIds.size(), begin + pageSize);
+                const auto bodyRequest = javelin::jmap::api::emailGet(
+                    {
+                        .accountId = remoteAccountId,
+                        .ids =
+                            std::vector<std::string>{
+                                bodyIds.begin() + static_cast<std::ptrdiff_t>(begin),
+                                bodyIds.begin() + static_cast<std::ptrdiff_t>(end)},
+                        .idsReference = std::nullopt,
+                        .properties = std::nullopt,
+                    },
+                    incomingBodyOptions(true));
+                if (!bodyRequest)
+                    co_return OperationError{
+                        .message = QStringLiteral("Failed to encode notification body Email/get."),
+                    };
+                javelin::jmap::api::RequestBuilder bodyBuilder;
+                bodyBuilder.useCore().useMail();
+                const auto bodyHandle = bodyBuilder.call(*bodyRequest, "notification-bodies");
+                const auto bodyEnvelope =
+                    co_await m_methodCaller.call(m_apiRequestContext, bodyBuilder);
+                if (const auto* error =
+                        std::get_if<javelin::jmap::api::TransportError>(&bodyEnvelope))
+                    co_return operationError(*error);
+                if (const auto* error = std::get_if<javelin::jmap::api::AuthError>(&bodyEnvelope))
+                    co_return operationError(*error);
+                if (const auto* error =
+                        std::get_if<javelin::jmap::api::ProtocolError>(&bodyEnvelope))
+                    co_return operationError(*error);
+                const javelin::jmap::api::ResponseReader bodyReader{
+                    std::get<javelin::jmap::api::ResponseEnvelope>(bodyEnvelope)};
+                auto bodyResult = bodyReader.require(bodyHandle);
+                if (const auto* error =
+                        std::get_if<javelin::jmap::api::ResponseReaderError>(&bodyResult))
+                    co_return operationError(*error);
+                auto bodies = std::get<EmailGetResponse>(std::move(bodyResult));
+                if (bodies.accountId != remoteAccountId)
+                    co_return OperationError{
+                        .code = OperationErrorCode::ServerFailure,
+                        .message = QStringLiteral(
+                            "The notification body response did not match the requested account."),
+                    };
+                // Email content is immutable, so bodies fetched after the change page still belong
+                // to the Emails it materialized; a destroyed Email simply has no body.
+                parsed.bodyContents.insert(parsed.bodyContents.end(),
+                                           std::make_move_iterator(bodies.bodyContents.begin()),
+                                           std::make_move_iterator(bodies.bodyContents.end()));
             }
         }
 
