@@ -696,10 +696,29 @@ namespace javelin::jmap::calendar
         };
 
         [[nodiscard]] std::variant<PreparedCalendarMutations, OperationError>
-        prepareCalendarMutations(cache::CalendarRepository& repository,
-                                 const api::CalendarEventSetRequest& request,
-                                 const std::optional<std::string>& operationGroupId)
+        prepareCalendarMutations(
+            cache::CalendarRepository& repository, const api::CalendarEventSetRequest& request,
+            const std::optional<std::string>& operationGroupId,
+            const std::unordered_map<std::string, CalendarEvent>* confirmedBases = nullptr)
         {
+            // A retry supplies the refreshed server events as its bases, because the cache still
+            // shows the earlier attempt's projection rather than confirmed state.
+            const auto baseEvent = [&repository, &request,
+                                    confirmedBases](const std::string& eventId)
+                -> std::variant<std::optional<CalendarEvent>, OperationError>
+            {
+                if (confirmedBases != nullptr)
+                {
+                    const auto confirmed = confirmedBases->find(eventId);
+                    if (confirmed == confirmedBases->end())
+                        return std::optional<CalendarEvent>{};
+                    return std::optional{confirmed->second};
+                }
+                auto cached = repository.findEvent(request.accountId, eventId);
+                if (const auto* cacheError = std::get_if<cache::DatabaseError>(&cached))
+                    return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
+                return std::get<std::optional<CalendarEvent>>(std::move(cached));
+            };
             PreparedCalendarMutations prepared;
             prepared.records.reserve(request.create.size() + request.update.size() +
                                      request.destroy.size());
@@ -738,9 +757,9 @@ namespace javelin::jmap::calendar
                 auto projected = requested.event;
                 projected.accountId = request.accountId;
                 projected.id = eventId;
-                const auto cached = repository.findEvent(request.accountId, eventId);
-                if (const auto* cacheError = std::get_if<cache::DatabaseError>(&cached))
-                    return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
+                const auto cached = baseEvent(eventId);
+                if (const auto* operationError = std::get_if<OperationError>(&cached))
+                    return *operationError;
                 const auto& base = std::get<std::optional<CalendarEvent>>(cached);
                 if (base && timingInputsChanged(*base, projected))
                 {
@@ -777,18 +796,23 @@ namespace javelin::jmap::calendar
             }
             for (const auto& eventId : request.destroy)
             {
-                const auto cached = repository.findEvent(request.accountId, eventId);
-                if (const auto* cacheError = std::get_if<cache::DatabaseError>(&cached))
-                    return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
+                const auto cached = baseEvent(eventId);
+                if (const auto* operationError = std::get_if<OperationError>(&cached))
+                    return *operationError;
                 const auto& base = std::get<std::optional<CalendarEvent>>(cached);
-                const auto occurrences =
-                    repository.listEventOccurrences(request.accountId, eventId);
-                if (const auto* cacheError = std::get_if<cache::DatabaseError>(&occurrences))
-                    return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
-                const auto& cachedOccurrences = std::get<std::vector<Occurrence>>(occurrences);
-                prepared.rollbackOccurrences.insert(prepared.rollbackOccurrences.end(),
-                                                    cachedOccurrences.begin(),
-                                                    cachedOccurrences.end());
+                // The earlier attempt already removed a retried destroy's occurrences, so its
+                // rollback derives them from the confirmed base instead.
+                if (confirmedBases == nullptr)
+                {
+                    const auto occurrences =
+                        repository.listEventOccurrences(request.accountId, eventId);
+                    if (const auto* cacheError = std::get_if<cache::DatabaseError>(&occurrences))
+                        return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
+                    const auto& cachedOccurrences = std::get<std::vector<Occurrence>>(occurrences);
+                    prepared.rollbackOccurrences.insert(prepared.rollbackOccurrences.end(),
+                                                        cachedOccurrences.begin(),
+                                                        cachedOccurrences.end());
+                }
                 prepared.records.push_back({
                     .mutationId = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString(),
                     .operationGroupId = operationGroupId,
@@ -1234,9 +1258,12 @@ namespace javelin::jmap::calendar
                     restoredOccurrences.push_back(projectedOccurrence(event));
                 restoredEvents.push_back(std::move(event));
             }
+            // A rejected mutation left the server unchanged, so restoring its base must not move
+            // the CalendarEvent cursor: a concurrent refresh may already have advanced it.
             if (const auto cacheError = repository.projectEvents(
                     transaction.cacheTransaction(), records.front().accountId, eventState,
-                    restoredEvents, restoredOccurrences, removedIds))
+                    restoredEvents, restoredOccurrences, removedIds,
+                    cache::CalendarEventStatePersistence::PreserveCursor))
                 return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
             if (materialization != nullptr && materializedQuery != nullptr &&
                 materializedEvents != nullptr)
@@ -1259,6 +1286,60 @@ namespace javelin::jmap::calendar
             if (const auto cacheError = transaction.commit())
                 return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
             return std::nullopt;
+        }
+
+        // Accepts records whose requested outcome the refreshed server state already shows.
+        [[nodiscard]] std::optional<OperationError>
+        acceptCalendarDestroyOutcome(cache::DatabaseConnection& connection,
+                                     const std::vector<CalendarMutationRecord>& records,
+                                     const std::string_view acceptedState)
+        {
+            if (records.empty())
+                return std::nullopt;
+            auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
+                connection, QStringLiteral("Accept refreshed CalendarEvent destroy"));
+            if (const auto* cacheError = std::get_if<cache::DatabaseError>(&transactionResult))
+                return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
+            auto transaction = std::get<javelin::jmap::sync::MutationProjectionTransaction>(
+                std::move(transactionResult));
+            for (const auto& record : records)
+            {
+                if (const auto cacheError = transaction.transition(
+                        record.mutationId, javelin::jmap::sync::MutationStatus::Accepted,
+                        acceptedState))
+                    return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
+            }
+            const std::array domains{javelin::jmap::sync::ConsistencyDomain{
+                .accountId = records.front().accountId,
+                .dataType = "CalendarEvent",
+            }};
+            if (const auto cacheError = transaction.advance(domains))
+                return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
+            if (const auto cacheError = transaction.retireTerminal())
+                return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
+            if (const auto cacheError = transaction.commit())
+                return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
+            return std::nullopt;
+        }
+
+        // Whether any of records is still journaled with an optimistic projection.
+        [[nodiscard]] std::variant<bool, OperationError>
+        anyCalendarMutationActive(cache::DatabaseConnection& connection,
+                                  const std::vector<CalendarMutationRecord>& records)
+        {
+            const javelin::jmap::sync::MutationJournalRepository journal{connection};
+            for (const auto& record : records)
+            {
+                const auto found = journal.find(record.mutationId);
+                if (const auto* cacheError = std::get_if<cache::DatabaseError>(&found))
+                    return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
+                const auto& stored =
+                    std::get<std::optional<javelin::jmap::sync::MutationRecord>>(found);
+                if (stored.has_value() &&
+                    javelin::jmap::sync::projectsOptimistically(stored->status))
+                    return true;
+            }
+            return false;
         }
 
         [[nodiscard]] CalendarMutationResult
@@ -4530,7 +4611,7 @@ namespace javelin::jmap::calendar
         std::optional<std::string> operationGroupId,
         std::optional<CalendarRangeMaterialization> materialization,
         const MutationPermission permission, std::function<void()> projectionCommitted,
-        const int stateMismatchRetries)
+        const int stateMismatchRetries, std::optional<SupersededAttempt> superseded)
     {
         const auto sessionResult = loadSession(m_connection, ownerAccountId);
         if (const auto* serviceError = std::get_if<OperationError>(&sessionResult))
@@ -4564,7 +4645,9 @@ namespace javelin::jmap::calendar
         if (!method)
             co_return error(OperationErrorCode::InvalidRequest,
                             QStringLiteral("Unable to serialize the calendar change."));
-        const auto preparedResult = prepareCalendarMutations(repository, request, operationGroupId);
+        const auto preparedResult = prepareCalendarMutations(
+            repository, request, operationGroupId,
+            superseded.has_value() ? &superseded->confirmedBases : nullptr);
         if (const auto* operationError = std::get_if<OperationError>(&preparedResult))
             co_return *operationError;
         auto prepared = std::get<PreparedCalendarMutations>(preparedResult);
@@ -4597,7 +4680,10 @@ namespace javelin::jmap::calendar
         {
             if (const auto cacheError = journal.queue(
                     prepared.records, request.ifInState.value_or(std::string{}),
-                    prepared.projectedEvents, prepared.projectedOccurrences, prepared.destroyedIds))
+                    prepared.projectedEvents, prepared.projectedOccurrences, prepared.destroyedIds,
+                    superseded.has_value()
+                        ? std::span<const CalendarMutationRecord>{superseded->records}
+                        : std::span<const CalendarMutationRecord>{}))
                 co_return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
             if (projectionCommitted)
                 projectionCommitted();
@@ -4607,72 +4693,94 @@ namespace javelin::jmap::calendar
         }
         const auto recoverFromStateMismatch =
             [this, &settings, &ownerAccountId, &request, &calendarIds, &operationGroupId,
-             &materialization, permission, &projectionCommitted, &prepared, &journal, &repository,
+             &materialization, permission, &projectionCommitted, &prepared, &repository,
              &recoveryMaterialization,
              stateMismatchRetries](OperationError failure) -> QCoro::Task<CalendarMutationResult>
         {
-            if (!prepared.records.empty())
+            // The refreshed server events this attempt is rebased onto, once they are known.
+            std::unordered_map<std::string, CalendarEvent> confirmedBases;
+            bool basesConfirmed = false;
+            // Rejects this attempt. Its records are restored to the newest confirmed bases, so a
+            // failure after the refresh never brings back the pre-refresh event.
+            const auto reject = [this, &repository, &prepared, &request, &projectionCommitted,
+                                 &confirmedBases,
+                                 &basesConfirmed](OperationError outcome) -> CalendarMutationResult
             {
-                if (const auto restoreError = restoreCalendarMutations(
-                        m_connection, repository, prepared.records,
-                        request.ifInState.value_or(std::string{}), failure.message.toStdString(),
-                        prepared.rollbackOccurrences, nullptr, nullptr, nullptr))
-                    co_return *restoreError;
-            }
-            if (stateMismatchRetries <= 0 || !recoveryMaterialization)
-            {
+                if (!prepared.records.empty())
+                {
+                    auto records = prepared.records;
+                    for (auto& record : records)
+                    {
+                        if (!basesConfirmed || record.kind == CalendarMutationKind::Create)
+                            continue;
+                        // An event the server no longer has is removed rather than restored.
+                        const auto confirmed = confirmedBases.find(record.objectId);
+                        record.baseDocument =
+                            confirmed != confirmedBases.end()
+                                ? api::serializeCalendarEventDocument(confirmed->second)
+                                : std::nullopt;
+                    }
+                    const auto rollbackOccurrences =
+                        basesConfirmed ? std::span<const Occurrence>{}
+                                       : std::span<const Occurrence>{prepared.rollbackOccurrences};
+                    if (const auto restoreError = restoreCalendarMutations(
+                            m_connection, repository, records,
+                            request.ifInState.value_or(std::string{}),
+                            outcome.message.toStdString(), rollbackOccurrences, nullptr, nullptr,
+                            nullptr))
+                        return *restoreError;
+                }
                 if (projectionCommitted)
                     projectionCommitted();
-                co_return failure;
-            }
+                return outcome;
+            };
+            if (stateMismatchRetries <= 0 || !recoveryMaterialization)
+                co_return reject(std::move(failure));
 
+            // The records stay active, so the refresh rebases their projection over the
+            // refreshed server state instead of exposing the pre-edit event between attempts.
             qCInfo(logCalendarService) << "CalendarEvent state mismatch; refresh and retry";
             auto refreshed = co_await m_syncEngine.refreshChanged(
                 settings, ownerAccountId, recoveryMaterialization->interval,
                 recoveryMaterialization->displayTimeZone);
             if (const auto* refreshError = std::get_if<OperationError>(&refreshed))
-            {
-                if (projectionCommitted)
-                    projectionCommitted();
-                co_return *refreshError;
-            }
+                co_return reject(*refreshError);
 
             const auto currentStateResult = currentEventState(m_connection, request.accountId);
             if (const auto* stateError = std::get_if<OperationError>(&currentStateResult))
+                co_return reject(*stateError);
+            const auto currentState = std::get<std::string>(currentStateResult);
+
+            // The cache shows this attempt's projection, so the confirmed server copy of each
+            // affected event is read from the server.
+            std::vector<std::string> baseIds;
+            for (const auto& [eventId, update] : request.update)
+                baseIds.push_back(eventId);
+            baseIds.insert(baseIds.end(), request.destroy.begin(), request.destroy.end());
+            for (const auto& eventId : baseIds)
             {
-                if (projectionCommitted)
-                    projectionCommitted();
-                co_return *stateError;
+                auto authoritative = co_await m_protocolClient.getAuthoritativeEvent(
+                    settings, ownerAccountId, request.accountId, eventId, std::string{});
+                if (const auto* operationError = std::get_if<OperationError>(&authoritative))
+                    co_return reject(*operationError);
+                auto current = std::get<AuthoritativeCalendarEvent>(std::move(authoritative));
+                if (current.event.has_value())
+                    confirmedBases.insert_or_assign(eventId, std::move(*current.event));
             }
-            const auto& currentState = std::get<std::string>(currentStateResult);
+            basesConfirmed = true;
 
             for (auto& [eventId, update] : request.update)
             {
-                const auto current = repository.findEvent(request.accountId, eventId);
-                if (const auto* cacheError = std::get_if<cache::DatabaseError>(&current))
-                {
-                    if (projectionCommitted)
-                        projectionCommitted();
-                    co_return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
-                }
-                const auto& refreshedEvent = std::get<std::optional<CalendarEvent>>(current);
-                if (!refreshedEvent)
-                {
-                    if (projectionCommitted)
-                        projectionCommitted();
-                    co_return error(OperationErrorCode::NotFound,
-                                    QStringLiteral("The event was removed while this edit was "
-                                                   "being synchronized."));
-                }
+                const auto confirmed = confirmedBases.find(eventId);
+                if (confirmed == confirmedBases.end())
+                    co_return reject(error(OperationErrorCode::NotFound,
+                                           QStringLiteral("The event was removed while this edit "
+                                                          "was being synchronized.")));
                 auto rebased =
-                    rebaseCalendarEventUpdate(update.previous, update.event, *refreshedEvent);
+                    rebaseCalendarEventUpdate(update.previous, update.event, confirmed->second);
                 if (const auto* rebaseError = std::get_if<OperationError>(&rebased))
-                {
-                    if (projectionCommitted)
-                        projectionCommitted();
-                    co_return *rebaseError;
-                }
-                update.previous = *refreshedEvent;
+                    co_return reject(*rebaseError);
+                update.previous = confirmed->second;
                 update.event = std::get<CalendarEvent>(std::move(rebased));
             }
 
@@ -4686,17 +4794,14 @@ namespace javelin::jmap::calendar
             }
             else if (!request.destroy.empty())
             {
-                const auto current =
-                    repository.findEvent(request.accountId, request.destroy.front());
-                if (const auto* cacheError = std::get_if<cache::DatabaseError>(&current))
+                const auto confirmed = confirmedBases.find(request.destroy.front());
+                if (confirmed == confirmedBases.end())
                 {
-                    if (projectionCommitted)
-                        projectionCommitted();
-                    co_return error(OperationErrorCode::LocalStorageFailure, cacheError->message);
-                }
-                const auto& refreshedEvent = std::get<std::optional<CalendarEvent>>(current);
-                if (!refreshedEvent)
-                {
+                    // The server no longer has the event, which is the outcome the destroy asked
+                    // for; its projection already shows that.
+                    if (const auto acceptError = acceptCalendarDestroyOutcome(
+                            m_connection, prepared.records, currentState))
+                        co_return *acceptError;
                     if (projectionCommitted)
                         projectionCommitted();
                     co_return CommittedMutation{
@@ -4714,7 +4819,7 @@ namespace javelin::jmap::calendar
                     };
                 }
                 calendarIds.clear();
-                for (const auto& [calendarId, present] : refreshedEvent->calendarIds)
+                for (const auto& [calendarId, present] : confirmed->second.calendarIds)
                     if (present)
                         calendarIds.push_back(calendarId);
             }
@@ -4728,9 +4833,24 @@ namespace javelin::jmap::calendar
                 if (projectionCommitted)
                     projectionCommitted();
             };
-            auto retried = co_await mutate(settings, ownerAccountId, request, calendarIds,
-                                           operationGroupId, materialization, permission,
-                                           std::move(retryCallback), stateMismatchRetries - 1);
+            auto retried = co_await mutate(
+                settings, ownerAccountId, request, calendarIds, operationGroupId, materialization,
+                permission, std::move(retryCallback), stateMismatchRetries - 1,
+                SupersededAttempt{.records = prepared.records, .confirmedBases = confirmedBases});
+            // A retry that failed before projecting its own records leaves this attempt active;
+            // it is rejected now with the retry's outcome.
+            const auto active = anyCalendarMutationActive(m_connection, prepared.records);
+            if (const auto* activeError = std::get_if<OperationError>(&active))
+                co_return *activeError;
+            if (std::get<bool>(active))
+            {
+                const auto* retryError = std::get_if<OperationError>(&retried);
+                co_return reject(
+                    retryError != nullptr
+                        ? *retryError
+                        : error(OperationErrorCode::LocalStorageFailure,
+                                QStringLiteral("The calendar change could not be retried.")));
+            }
             if (!retryProjectionCommitted && projectionCommitted)
                 projectionCommitted();
             co_return retried;
