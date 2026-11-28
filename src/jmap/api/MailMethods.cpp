@@ -418,10 +418,16 @@ namespace
         std::string id;
     };
 
+    struct RawEmailSubmissionUpdate
+    {
+        std::string undoStatus;
+    };
+
     struct RawEmailSubmissionSetRequest
     {
         std::string accountId;
-        std::unordered_map<std::string, RawEmailSubmissionCreate> create;
+        std::optional<std::unordered_map<std::string, RawEmailSubmissionCreate>> create;
+        std::optional<std::unordered_map<std::string, RawEmailSubmissionUpdate>> update;
         std::optional<std::unordered_map<
             std::string,
             std::unordered_map<std::string, javelin::jmap::api::EmailSubmissionPatchValue>>>
@@ -446,6 +452,41 @@ namespace
         std::string newState;
         std::optional<std::unordered_map<std::string, RawEmailSubmissionCreated>> created;
         std::optional<std::unordered_map<std::string, RawEmailSubmissionSetError>> notCreated;
+        std::optional<std::unordered_map<std::string, glz::generic>> updated;
+        std::optional<std::unordered_map<std::string, RawEmailSubmissionSetError>> notUpdated;
+    };
+
+    struct RawEmailSubmission
+    {
+        std::string id;
+        std::string identityId;
+        std::string emailId;
+        std::string threadId;
+        std::string sendAt;
+        std::string undoStatus;
+    };
+
+    struct RawEmailSubmissionGetResponse
+    {
+        std::string accountId;
+        std::string state;
+        std::vector<RawEmailSubmission> list;
+        std::vector<std::string> notFound;
+    };
+
+    struct RawEmailSubmissionQueryFilter
+    {
+        std::optional<std::string> undoStatus;
+        std::optional<std::vector<std::string>> emailIds;
+    };
+
+    struct RawEmailSubmissionQueryRequest
+    {
+        std::string accountId;
+        RawEmailSubmissionQueryFilter filter;
+        std::uint64_t position = 0;
+        std::optional<std::uint64_t> limit;
+        bool calculateTotal = true;
     };
 
     struct RawChangesResponse
@@ -889,12 +930,20 @@ template <> struct glz::meta<RawEmailSubmissionCreated>
     static constexpr auto value = glz::object("id", &T::id);
 };
 
+template <> struct glz::meta<RawEmailSubmissionUpdate>
+{
+    using T = RawEmailSubmissionUpdate;
+
+    static constexpr auto value = glz::object("undoStatus", &T::undoStatus);
+};
+
 template <> struct glz::meta<RawEmailSubmissionSetRequest>
 {
     using T = RawEmailSubmissionSetRequest;
 
-    static constexpr auto value = glz::object("accountId", &T::accountId, "create", &T::create,
-                                              "onSuccessUpdateEmail", &T::onSuccessUpdateEmail);
+    static constexpr auto value =
+        glz::object("accountId", &T::accountId, "create", &T::create, "update", &T::update,
+                    "onSuccessUpdateEmail", &T::onSuccessUpdateEmail);
 };
 
 template <> struct glz::meta<RawEmailSubmissionSetError>
@@ -913,7 +962,42 @@ template <> struct glz::meta<RawEmailSubmissionSetResponse>
 
     static constexpr auto value =
         glz::object("accountId", &T::accountId, "oldState", &T::oldState, "newState", &T::newState,
-                    "created", &T::created, "notCreated", &T::notCreated);
+                    "created", &T::created, "notCreated", &T::notCreated, "updated", &T::updated,
+                    "notUpdated", &T::notUpdated);
+};
+
+template <> struct glz::meta<RawEmailSubmission>
+{
+    using T = RawEmailSubmission;
+
+    static constexpr auto value =
+        glz::object("id", &T::id, "identityId", &T::identityId, "emailId", &T::emailId, "threadId",
+                    &T::threadId, "sendAt", &T::sendAt, "undoStatus", &T::undoStatus);
+};
+
+template <> struct glz::meta<RawEmailSubmissionGetResponse>
+{
+    using T = RawEmailSubmissionGetResponse;
+
+    static constexpr auto value = glz::object("accountId", &T::accountId, "state", &T::state,
+                                              "list", &T::list, "notFound", &T::notFound);
+};
+
+template <> struct glz::meta<RawEmailSubmissionQueryFilter>
+{
+    using T = RawEmailSubmissionQueryFilter;
+
+    static constexpr auto value =
+        glz::object("undoStatus", &T::undoStatus, "emailIds", &T::emailIds);
+};
+
+template <> struct glz::meta<RawEmailSubmissionQueryRequest>
+{
+    using T = RawEmailSubmissionQueryRequest;
+
+    static constexpr auto value =
+        glz::object("accountId", &T::accountId, "filter", &T::filter, "position", &T::position,
+                    "limit", &T::limit, "calculateTotal", &T::calculateTotal);
 };
 
 template <> struct glz::meta<RawChangesResponse>
@@ -1515,9 +1599,17 @@ namespace javelin::jmap::api
                 });
         }
 
+        std::unordered_map<std::string, RawEmailSubmissionUpdate> update;
+        for (const auto& [submissionId, cancel] : request.cancel)
+        {
+            static_cast<void>(cancel);
+            update.emplace(submissionId, RawEmailSubmissionUpdate{.undoStatus = "canceled"});
+        }
+
         return serializeMethod(RawEmailSubmissionSetRequest{
             .accountId = request.accountId,
-            .create = std::move(create),
+            .create = create.empty() ? std::nullopt : std::optional{std::move(create)},
+            .update = update.empty() ? std::nullopt : std::optional{std::move(update)},
             .onSuccessUpdateEmail =
                 request.onSuccessUpdateEmail.empty()
                     ? std::nullopt
@@ -2094,6 +2186,26 @@ namespace javelin::jmap::api
                                            });
         }
 
+        std::vector<std::string> updated;
+        if (parsed.value->updated.has_value())
+            for (const auto& [submissionId, value] : *parsed.value->updated)
+            {
+                static_cast<void>(value);
+                updated.push_back(submissionId);
+            }
+        std::unordered_map<std::string, SetError> notUpdated;
+        if (parsed.value->notUpdated.has_value())
+            for (const auto& [submissionId, error] : *parsed.value->notUpdated)
+                notUpdated.emplace(submissionId, SetError{
+                                                     .type = error.type,
+                                                     .description = error.description,
+                                                     .properties = error.properties,
+                                                     .existingId = error.existingId,
+                                                     .invalidRecipients = error.invalidRecipients,
+                                                     .maxRecipients = error.maxRecipients,
+                                                     .maxSize = error.maxSize,
+                                                 });
+
         return {
             .value =
                 EmailSubmissionSetResponse{
@@ -2102,6 +2214,74 @@ namespace javelin::jmap::api
                     .newState = std::move(parsed.value->newState),
                     .created = std::move(created),
                     .notCreated = std::move(notCreated),
+                    .updated = std::move(updated),
+                    .notUpdated = std::move(notUpdated),
+                },
+            .error = std::nullopt,
+        };
+    }
+
+    std::vector<std::string> emailSubmissionProperties()
+    {
+        return {"id", "identityId", "emailId", "threadId", "sendAt", "undoStatus"};
+    }
+
+    ParsedEnvelope<EmailSubmissionGetResponse>
+    parseEmailSubmissionGetResponse(std::string_view json)
+    {
+        const auto parsed = parseMethod<RawEmailSubmissionGetResponse>(json);
+        if (!parsed.ok())
+            return {.value = std::nullopt, .error = parsed.error};
+        std::vector<EmailSubmission> list;
+        list.reserve(parsed.value->list.size());
+        for (auto& raw : parsed.value->list)
+        {
+            EmailSubmissionUndoStatus undoStatus = EmailSubmissionUndoStatus::Final;
+            if (raw.undoStatus == "pending")
+                undoStatus = EmailSubmissionUndoStatus::Pending;
+            else if (raw.undoStatus == "canceled")
+                undoStatus = EmailSubmissionUndoStatus::Canceled;
+            else if (raw.undoStatus != "final")
+                return {
+                    .value = std::nullopt,
+                    .error = "EmailSubmission " + raw.id + " has an unknown undoStatus \"" +
+                             raw.undoStatus + "\"",
+                };
+            list.push_back(EmailSubmission{
+                .id = std::move(raw.id),
+                .identityId = std::move(raw.identityId),
+                .emailId = std::move(raw.emailId),
+                .threadId = std::move(raw.threadId),
+                .sendAt = std::move(raw.sendAt),
+                .undoStatus = undoStatus,
+            });
+        }
+        return {
+            .value =
+                EmailSubmissionGetResponse{
+                    .accountId = std::move(parsed.value->accountId),
+                    .state = std::move(parsed.value->state),
+                    .list = std::move(list),
+                    .notFound = std::move(parsed.value->notFound),
+                },
+            .error = std::nullopt,
+        };
+    }
+
+    ParsedEnvelope<EmailSubmissionQueryResponse>
+    parseEmailSubmissionQueryResponse(std::string_view json)
+    {
+        const auto parsed = parseMethod<RawEmailQueryResponse>(json);
+        if (!parsed.ok())
+            return {.value = std::nullopt, .error = parsed.error};
+        return {
+            .value =
+                EmailSubmissionQueryResponse{
+                    .accountId = std::move(parsed.value->accountId),
+                    .queryState = std::move(parsed.value->queryState),
+                    .position = parsed.value->position,
+                    .ids = std::move(parsed.value->ids),
+                    .total = parsed.value->total,
                 },
             .error = std::nullopt,
         };
@@ -2415,6 +2595,51 @@ namespace javelin::jmap::api
 
         return MethodRequest<EmailImportResponse>{
             .name = "Email/import",
+            .arguments = *arguments,
+        };
+    }
+
+    std::optional<MethodRequest<EmailSubmissionGetResponse>>
+    emailSubmissionGet(const GetRequest& request)
+    {
+        const auto arguments = serializeGetRequest(request);
+        if (!arguments.has_value())
+            return std::nullopt;
+        return MethodRequest<EmailSubmissionGetResponse>{
+            .name = "EmailSubmission/get",
+            .arguments = *arguments,
+        };
+    }
+
+    std::optional<MethodRequest<EmailSubmissionQueryResponse>>
+    emailSubmissionQuery(const EmailSubmissionQueryRequest& request)
+    {
+        std::optional<std::string> undoStatus;
+        if (request.undoStatus.has_value())
+        {
+            switch (*request.undoStatus)
+            {
+            case EmailSubmissionUndoStatus::Pending:
+                undoStatus = "pending";
+                break;
+            case EmailSubmissionUndoStatus::Final:
+                undoStatus = "final";
+                break;
+            case EmailSubmissionUndoStatus::Canceled:
+                undoStatus = "canceled";
+                break;
+            }
+        }
+        const auto arguments = serializeMethod(RawEmailSubmissionQueryRequest{
+            .accountId = request.accountId,
+            .filter = {.undoStatus = std::move(undoStatus), .emailIds = request.emailIds},
+            .position = request.position,
+            .limit = request.limit,
+        });
+        if (!arguments.has_value())
+            return std::nullopt;
+        return MethodRequest<EmailSubmissionQueryResponse>{
+            .name = "EmailSubmission/query",
             .arguments = *arguments,
         };
     }

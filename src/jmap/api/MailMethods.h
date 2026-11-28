@@ -475,13 +475,71 @@ namespace javelin::jmap::api
 
     using EmailSubmissionPatchValue = EmailPatchValue;
 
+    // RFC 8621 §7 EmailSubmission.undoStatus.
+    enum class EmailSubmissionUndoStatus
+    {
+        Pending,
+        Final,
+        Canceled,
+    };
+
+    // The only client change RFC 8621 §7 allows: setting undoStatus from pending to canceled.
+    struct EmailSubmissionCancel
+    {
+    };
+
     struct EmailSubmissionSetRequest
     {
         std::string accountId;
         std::unordered_map<std::string, EmailSubmissionCreate> create;
+        std::unordered_map<std::string, EmailSubmissionCancel> cancel = {};
         std::unordered_map<std::string, std::unordered_map<std::string, EmailSubmissionPatchValue>>
             onSuccessUpdateEmail;
     };
+
+    // The EmailSubmission properties Javelin reads (RFC 8621 §7).
+    struct EmailSubmission
+    {
+        std::string id;
+        std::string identityId;
+        std::string emailId;
+        std::string threadId;
+        // UTCDate the message was or will be released for delivery.
+        std::string sendAt;
+        EmailSubmissionUndoStatus undoStatus = EmailSubmissionUndoStatus::Final;
+
+        bool operator==(const EmailSubmission&) const = default;
+    };
+
+    struct EmailSubmissionGetResponse
+    {
+        std::string accountId;
+        std::string state;
+        std::vector<EmailSubmission> list;
+        std::vector<std::string> notFound;
+    };
+
+    // EmailSubmission/query (RFC 8621 §7.3) filtered by undoStatus and/or emailIds, unsorted.
+    struct EmailSubmissionQueryRequest
+    {
+        std::string accountId;
+        std::optional<EmailSubmissionUndoStatus> undoStatus;
+        std::optional<std::vector<std::string>> emailIds;
+        std::uint64_t position = 0;
+        std::optional<std::uint64_t> limit;
+    };
+
+    struct EmailSubmissionQueryResponse
+    {
+        std::string accountId;
+        std::string queryState;
+        std::uint64_t position = 0;
+        std::vector<std::string> ids;
+        std::optional<std::uint64_t> total;
+    };
+
+    // The properties EmailSubmission/get requests for an EmailSubmission.
+    [[nodiscard]] std::vector<std::string> emailSubmissionProperties();
 
     struct EmailSubmissionCreated
     {
@@ -495,6 +553,8 @@ namespace javelin::jmap::api
         std::string newState;
         std::unordered_map<std::string, EmailSubmissionCreated> created;
         std::unordered_map<std::string, SetError> notCreated;
+        std::vector<std::string> updated = {};
+        std::unordered_map<std::string, SetError> notUpdated = {};
     };
 
     struct ChangesResponse
@@ -567,6 +627,10 @@ namespace javelin::jmap::api
     parseEmailImportResponse(std::string_view json);
     [[nodiscard]] ParsedEnvelope<EmailSubmissionSetResponse>
     parseEmailSubmissionSetResponse(std::string_view json);
+    [[nodiscard]] ParsedEnvelope<EmailSubmissionGetResponse>
+    parseEmailSubmissionGetResponse(std::string_view json);
+    [[nodiscard]] ParsedEnvelope<EmailSubmissionQueryResponse>
+    parseEmailSubmissionQueryResponse(std::string_view json);
     [[nodiscard]] ParsedEnvelope<ChangesResponse> parseChangesResponse(std::string_view json);
     [[nodiscard]] ParsedEnvelope<MailboxChangesResponse>
     parseMailboxChangesResponse(std::string_view json);
@@ -608,6 +672,10 @@ namespace javelin::jmap::api
     emailImport(const EmailImportRequest& request);
     [[nodiscard]] std::optional<MethodRequest<EmailSubmissionSetResponse>>
     emailSubmissionSet(const EmailSubmissionSetRequest& request);
+    [[nodiscard]] std::optional<MethodRequest<EmailSubmissionGetResponse>>
+    emailSubmissionGet(const GetRequest& request);
+    [[nodiscard]] std::optional<MethodRequest<EmailSubmissionQueryResponse>>
+    emailSubmissionQuery(const EmailSubmissionQueryRequest& request);
 
     template <typename Response> struct MethodResponseTraits;
 
@@ -758,6 +826,27 @@ namespace javelin::jmap::api
         [[nodiscard]] static ParsedEnvelope<EmailSubmissionSetResponse> parse(std::string_view json)
         {
             return parseEmailSubmissionSetResponse(json);
+        }
+    };
+
+    template <> struct MethodResponseTraits<EmailSubmissionGetResponse>
+    {
+        static constexpr std::string_view methodName = "EmailSubmission/get";
+
+        [[nodiscard]] static ParsedEnvelope<EmailSubmissionGetResponse> parse(std::string_view json)
+        {
+            return parseEmailSubmissionGetResponse(json);
+        }
+    };
+
+    template <> struct MethodResponseTraits<EmailSubmissionQueryResponse>
+    {
+        static constexpr std::string_view methodName = "EmailSubmission/query";
+
+        [[nodiscard]] static ParsedEnvelope<EmailSubmissionQueryResponse>
+        parse(std::string_view json)
+        {
+            return parseEmailSubmissionQueryResponse(json);
         }
     };
 
