@@ -14,6 +14,7 @@
 namespace javelin::app
 {
     class MailboxSession;
+    class OutboxSession;
     class SearchSession;
 
     enum class SearchMode
@@ -50,5 +51,7 @@ namespace javelin::app
                             javelin::jmap::search::EmailSearchCriteria criteria,
                             javelin::jmap::query::EmailListSort sort, std::size_t windowSize,
                             std::optional<RestoredSearchState> restored, QObject* parent) = 0;
+        [[nodiscard]] virtual OutboxSession*
+        createOutboxSession(std::string accountId, QString title, QObject* parent) = 0;
     };
 } // namespace javelin::app

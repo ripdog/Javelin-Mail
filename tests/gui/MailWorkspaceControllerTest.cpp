@@ -95,6 +95,12 @@ namespace
             return nullptr;
         }
 
+        [[nodiscard]] javelin::app::OutboxSession* createOutboxSession(std::string, QString,
+                                                                       QObject*) override
+        {
+            return nullptr;
+        }
+
         std::size_t mailboxCreateCount = 0;
 
       private:

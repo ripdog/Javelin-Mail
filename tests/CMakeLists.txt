@@ -295,6 +295,7 @@ add_executable(javelin_daemon_app_tests
     app/MessageSubjectTest.cpp
     app/OAuthRefreshSingleFlightTest.cpp
     app/OptimisticMutationPresentationTest.cpp
+    app/OutboxSessionTest.cpp
     app/PerformanceMetricsTest.cpp
     app/ProcessInstanceLockTest.cpp
     app/RemoteCodecTest.cpp

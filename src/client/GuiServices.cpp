@@ -7,6 +7,7 @@
 #include "client/RemoteActionClient.h"
 #include "client/RemoteApplicationPorts.h"
 #include "client/RemoteOnboardingPort.h"
+#include "client/ScheduledSendRefreshAdapter.h"
 #include "gui/compose/AddressSuggestionStore.h"
 #include "gui/messageview/InlineMessageSchemeHandler.h"
 
@@ -162,8 +163,10 @@ namespace javelin::app
         m_messageContent = std::make_unique<RemoteMessageContentPort>(*m_remoteClient);
         m_materialization = std::make_unique<RemoteMessageListMaterializationPort>(*m_remoteClient);
         m_mailEvents = std::make_unique<GuiMailApplicationEvents>(m_session);
+        m_scheduledSendRefresh =
+            std::make_unique<ScheduledSendRefreshAdapter>(*m_settings, *m_composeCommands);
         m_messageListSessions = std::make_unique<MessageListSessionFactoryService>(
-            *m_materialization, *m_mailEvents, m_session.databasePath());
+            *m_materialization, *m_scheduledSendRefresh, *m_mailEvents, m_session.databasePath());
         m_messageNavigation = std::make_unique<MessageNavigationCoordinator>();
         m_undoCommands = std::make_unique<RemoteUndoCommandPort>(m_session, *m_remoteClient);
         m_workTasks = std::make_unique<RemoteWorkTaskPort>(m_session, *m_remoteClient);

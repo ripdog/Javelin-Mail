@@ -212,6 +212,8 @@ javelin_enable_sanitizers(javelin_mail_model)
 add_library(javelin_app_shared STATIC
     src/app/messages/MailboxSession.cpp
     src/app/MailboxSession.h
+    src/app/messages/OutboxSession.cpp
+    src/app/OutboxSession.h
     src/app/messages/MessageListSessionFactoryService.cpp
     src/app/MessageListSessionFactoryService.h
     src/app/messages/MessageNavigationCoordinator.cpp
@@ -699,6 +701,8 @@ set(JAVELIN_FORMAT_FILES
     src/app/MessageListSession.h
     src/app/messages/MailboxSession.cpp
     src/app/MailboxSession.h
+    src/app/messages/OutboxSession.cpp
+    src/app/OutboxSession.h
     src/gui/search/SearchSessionPersistence.cpp
     src/gui/search/SearchSessionPersistence.h
     src/gui/settings/PreferencesDialog.cpp
@@ -2190,6 +2194,8 @@ qt_add_executable(javelin
     src/client/RemoteApplicationPorts.cpp
     src/client/RemoteApplicationPorts.h
     src/app/RemoteCodec.h
+    src/client/ScheduledSendRefreshAdapter.cpp
+    src/client/ScheduledSendRefreshAdapter.h
     src/client/main.cpp
 )
 target_link_libraries(javelin
