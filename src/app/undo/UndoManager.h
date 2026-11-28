@@ -52,6 +52,8 @@ namespace javelin::app::undo
                        std::optional<QString> failure = std::nullopt);
         [[nodiscard]] std::optional<javelin::jmap::cache::DatabaseError>
         settleAmbiguousOperation(const QString& operationGroupId);
+        // Settles every entry blocked on an ambiguous operation whose mutations have all resolved.
+        [[nodiscard]] std::optional<javelin::jmap::cache::DatabaseError> settleBlockedOperations();
         [[nodiscard]] std::variant<std::optional<HistoryEntry>, javelin::jmap::cache::DatabaseError>
         prepareImpossible(QString label, HistoryDomain domain, QString explanation,
                           std::optional<QString> operationGroupId = std::nullopt);

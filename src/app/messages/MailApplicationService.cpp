@@ -5956,11 +5956,16 @@ namespace javelin::app
                 .code = javelin::jmap::OperationErrorCode::AuthenticationRequired,
                 .message = accountSynchronizationNotConfigured(),
             };
-        co_return observeResult(
-            m_errorCoordinator, configuration->second.settings, ownerAccountId,
-            i18n("Load Sieve scripts"),
-            co_await m_sieveProtocolClient.list(
-                toLiveConnectionSettings(configuration->second.settings), ownerAccountId));
+        auto listed = co_await m_sieveProtocolClient.list(
+            toLiveConnectionSettings(configuration->second.settings), ownerAccountId);
+        // A refresh resolves ambiguous script mutations, which settles the history they blocked.
+        if (std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(listed))
+        {
+            if (const auto error = m_undoManager.settleBlockedOperations())
+                listed = javelin::jmap::operationError(*error);
+        }
+        co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
+                                i18n("Load Sieve scripts"), std::move(listed));
     }
 
     QCoro::Task<javelin::jmap::sieve::SieveContentResult>

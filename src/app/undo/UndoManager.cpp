@@ -250,6 +250,26 @@ namespace javelin::app::undo
         return changed ? reload() : std::nullopt;
     }
 
+    std::optional<javelin::jmap::cache::DatabaseError> UndoManager::settleBlockedOperations()
+    {
+        std::vector<QString> operationGroupIds;
+        for (const auto& entry : m_entries)
+        {
+            if (entry.status == HistoryEntryStatus::BlockedUnknown &&
+                entry.operationGroupId.has_value() &&
+                !std::ranges::contains(operationGroupIds, *entry.operationGroupId))
+            {
+                operationGroupIds.push_back(*entry.operationGroupId);
+            }
+        }
+        for (const auto& operationGroupId : operationGroupIds)
+        {
+            if (const auto error = settleAmbiguousOperation(operationGroupId))
+                return error;
+        }
+        return std::nullopt;
+    }
+
     std::variant<std::optional<HistoryEntry>, javelin::jmap::cache::DatabaseError>
     UndoManager::prepareImpossible(QString label, const HistoryDomain domain, QString explanation,
                                    std::optional<QString> operationGroupId)
