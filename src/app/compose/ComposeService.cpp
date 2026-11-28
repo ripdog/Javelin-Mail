@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 namespace javelin::app
 {
@@ -182,8 +183,8 @@ namespace javelin::app
             auto& summary = std::get<javelin::jmap::submission::DraftSaveSummary>(result);
             if (!summary.savedSnapshot.supersededDrafts.empty())
             {
-                summary.savedSnapshot.supersededDrafts = co_await destroySupersededDrafts(
-                    std::move(summary.savedSnapshot.supersededDrafts));
+                co_await destroySupersededDrafts(
+                    std::exchange(summary.savedSnapshot.supersededDrafts, {}));
                 if (auto stored = m_service.storeWorkingCopy(summary.savedSnapshot))
                     qCWarning(logComposeCommands)
                         << "Failed to store compose session"
@@ -278,36 +279,20 @@ namespace javelin::app
         co_return result;
     }
 
-    QCoro::Task<std::vector<javelin::jmap::submission::SavedDraftReference>>
-    ComposeService::destroySupersededDrafts(
+    QCoro::Task<> ComposeService::destroySupersededDrafts(
         std::vector<javelin::jmap::submission::SavedDraftReference> drafts)
     {
-        std::vector<javelin::jmap::submission::SavedDraftReference> retained;
         for (auto& draft : drafts)
         {
-            const auto settings = m_connectionProvider.connectionSettingsFor(draft.accountId);
-            if (!settings.has_value())
+            const auto operationGroupId =
+                QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+            if (const auto queued =
+                    m_service.queueDraftDeletion(draft.accountId, draft.emailId, operationGroupId))
             {
                 qCWarning(logComposeCommands)
-                    << "Cannot destroy superseded draft" << QString::fromStdString(draft.emailId)
-                    << "because account" << QString::fromStdString(draft.accountId)
-                    << "has no connection settings";
-                retained.push_back(std::move(draft));
-                continue;
-            }
-            auto result = co_await m_service.deleteDraft(
-                toLiveConnectionSettings(*settings), draft.accountId, draft.emailId,
-                QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString());
-            if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
-            {
-                const bool retry = javelin::jmap::isTransientError(*error) ||
-                                   javelin::jmap::isAuthenticationError(*error);
-                qCWarning(logComposeCommands)
-                    << "Failed to destroy superseded draft" << QString::fromStdString(draft.emailId)
-                    << "in account" << QString::fromStdString(draft.accountId) << ":"
-                    << error->message << (retry ? "(will retry)" : "(abandoned)");
-                if (retry)
-                    retained.push_back(std::move(draft));
+                    << "Cannot queue destroying superseded draft"
+                    << QString::fromStdString(draft.emailId) << "in account"
+                    << QString::fromStdString(draft.accountId) << ":" << queued->message;
                 continue;
             }
             std::erase_if(m_lastSavedSnapshots,
@@ -316,8 +301,16 @@ namespace javelin::app
                               return value.second.accountId == draft.accountId &&
                                      value.second.draftEmailId == draft.emailId;
                           });
+            const auto settings = m_connectionProvider.connectionSettingsFor(draft.accountId);
+            if (!settings.has_value())
+                continue;
+            if (const auto submitted = co_await m_service.submitQueuedDraftDeletion(
+                    toLiveConnectionSettings(*settings), draft.accountId, operationGroupId))
+                qCWarning(logComposeCommands)
+                    << "Destroying superseded draft" << QString::fromStdString(draft.emailId)
+                    << "in account" << QString::fromStdString(draft.accountId)
+                    << "did not complete:" << submitted->message;
         }
-        co_return retained;
     }
 
     QCoro::Task<std::variant<javelin::jmap::submission::SendSummary, javelin::jmap::OperationError>>
@@ -348,7 +341,7 @@ namespace javelin::app
             m_errorCoordinator.reportSuccess(settings.connectionId);
             m_lastSavedSnapshots.erase(composeSessionId);
             if (!supersededDrafts.empty())
-                static_cast<void>(co_await destroySupersededDrafts(std::move(supersededDrafts)));
+                co_await destroySupersededDrafts(std::move(supersededDrafts));
         }
         co_return result;
     }
@@ -387,7 +380,7 @@ namespace javelin::app
             m_errorCoordinator.reportSuccess(settings.connectionId);
             m_lastSavedSnapshots.erase(composeSessionId);
             if (!supersededDrafts.empty())
-                static_cast<void>(co_await destroySupersededDrafts(std::move(supersededDrafts)));
+                co_await destroySupersededDrafts(std::move(supersededDrafts));
         }
         co_return result;
     }

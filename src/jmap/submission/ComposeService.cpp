@@ -1716,6 +1716,37 @@ namespace javelin::jmap::submission
         };
     }
 
+    std::optional<javelin::jmap::OperationError>
+    ComposeService::queueDraftDeletion(std::string accountId, std::string draftEmailId,
+                                       std::string operationGroupId)
+    {
+        const auto queued = m_emailMutationEngine.queue(
+            std::move(accountId), javelin::jmap::EmailMailboxMutation{
+                                      .emailId = std::move(draftEmailId),
+                                      .operationGroupId = std::move(operationGroupId),
+                                      .destroy = true,
+                                  });
+        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&queued))
+            return *error;
+        return std::nullopt;
+    }
+
+    QCoro::Task<std::optional<javelin::jmap::OperationError>>
+    ComposeService::submitQueuedDraftDeletion(javelin::jmap::LiveConnectionSettings settings,
+                                              std::string accountId, std::string operationGroupId)
+    {
+        auto submitted = co_await m_emailMutationEngine.submitPending(
+            std::move(settings), std::move(accountId), std::move(operationGroupId));
+        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&submitted))
+            co_return *error;
+        if (std::get<javelin::jmap::SubmittedEmailMutations>(submitted).failedEmailCount != 0)
+            co_return javelin::jmap::OperationError{
+                .code = javelin::jmap::OperationErrorCode::Conflict,
+                .message = QStringLiteral("The server rejected deleting the saved draft."),
+            };
+        co_return std::nullopt;
+    }
+
     QCoro::Task<std::variant<SendSummary, javelin::jmap::OperationError>>
     ComposeService::send(javelin::jmap::LiveConnectionSettings settings, DraftSnapshot snapshot)
     {
