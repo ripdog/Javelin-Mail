@@ -57,6 +57,7 @@
 
 #include "jmap/AccountBootstrapClient.h"
 #include "jmap/MessageContentClient.h"
+#include "jmap/api/ConcurrencyLimitedTransport.h"
 #include "jmap/api/JmapMethodTransport.h"
 #include "jmap/api/SessionRefreshClient.h"
 #include "jmap/api/Transport.h"
@@ -173,8 +174,12 @@ namespace javelin::app
             std::make_unique<javelin::jmap::api::WebSocketFailureCooldowns>();
         m_networkTransport =
             std::make_unique<javelin::jmap::api::QtNetworkTransport>(*m_networkAccessManager);
+        // Every HTTP request shares one limiter, so the server's advertised concurrency holds
+        // across all services working for an account.
+        m_limitedTransport =
+            std::make_unique<javelin::jmap::api::ConcurrencyLimitedTransport>(*m_networkTransport);
         m_transport =
-            std::make_unique<javelin::jmap::api::RefreshingTransport>(*m_networkTransport);
+            std::make_unique<javelin::jmap::api::RefreshingTransport>(*m_limitedTransport);
         m_httpMethodTransport =
             std::make_unique<javelin::jmap::api::HttpJmapMethodTransport>(*m_transport);
         m_preferredMethodTransport =

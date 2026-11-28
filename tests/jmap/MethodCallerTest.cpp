@@ -1,21 +1,27 @@
 #include "jmap/api/MethodCaller.h"
 #include "FixtureReader.h"
 #include "jmap/api/BlobUpload.h"
+#include "jmap/api/ConcurrencyLimitedTransport.h"
 #include "jmap/api/JmapMethodTransport.h"
 #include "jmap/api/MethodEnvelope.h"
 #include "jmap/api/Transport.h"
 #include "jmap/auth/Auth.h"
 
+#include <QCoroFuture>
 #include <QCoroTask>
 
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QFile>
+#include <QFuture>
+#include <QPromise>
 #include <QTemporaryDir>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <deque>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -164,6 +170,52 @@ namespace
         }
     };
 
+    // Holds every request open until the test completes it, so concurrency is observable.
+    class PendingTransport final : public javelin::jmap::api::AbstractTransport
+    {
+      public:
+        std::deque<std::shared_ptr<QPromise<int>>> pending;
+        std::vector<std::string> startedUrls;
+
+        [[nodiscard]] QCoro::Task<javelin::jmap::api::TransportResult>
+        send(javelin::jmap::api::HttpRequest request) override
+        {
+            auto promise = std::make_shared<QPromise<int>>();
+            promise->start();
+            auto future = promise->future();
+            pending.push_back(promise);
+            startedUrls.push_back(request.url.toString().toStdString());
+            const int status = co_await future;
+            co_return javelin::jmap::api::HttpResponse{.statusCode = status, .body = {}};
+        }
+
+        void completeOldest()
+        {
+            REQUIRE_FALSE(pending.empty());
+            const auto promise = pending.front();
+            pending.pop_front();
+            promise->addResult(200);
+            promise->finish();
+        }
+    };
+
+    [[nodiscard]] javelin::jmap::api::HttpRequest
+    limitedRequest(const std::string& endpoint, const std::uint64_t limit,
+                   javelin::jmap::api::CancellationToken cancellation = {})
+    {
+        return javelin::jmap::api::HttpRequest{
+            .method = javelin::jmap::api::HttpMethod::Post,
+            .url = QUrl{QString::fromStdString(endpoint)},
+            .headers = {},
+            .body = {},
+            .authentication = std::nullopt,
+            .cancellation = std::move(cancellation),
+            .dispatched = {},
+            .concurrency =
+                javelin::jmap::api::EndpointConcurrency{.endpoint = endpoint, .limit = limit},
+        };
+    }
+
     [[nodiscard]] javelin::jmap::api::ApiRequestContext makeRequestContext()
     {
         return javelin::jmap::api::ApiRequestContext{
@@ -241,6 +293,114 @@ TEST_CASE("method caller rejects envelopes above negotiated method and byte limi
     CHECK(std::get<javelin::jmap::api::ProtocolError>(result).code ==
           javelin::jmap::api::ProtocolErrorCode::InvalidRequest);
     CHECK_FALSE(transport.request.has_value());
+}
+
+TEST_CASE("method caller carries the negotiated request concurrency to the HTTP transport",
+          "[jmap][method][transport][limits]")
+{
+    ensureApplication();
+    FakeTransport transport;
+    transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(javelin::tests::loadFixture("jmap/method/response.json")),
+    });
+    javelin::jmap::api::MethodCaller caller{transport.methodTransport};
+    auto context = makeRequestContext();
+    context.requestLimits = javelin::jmap::api::CoreRequestLimits{
+        .maxSizeRequest = 1'000'000,
+        .maxConcurrentRequests = 3,
+        .maxCallsInRequest = 100,
+        .maxObjectsInGet = 100,
+        .maxObjectsInSet = 100,
+    };
+
+    const auto result = QCoro::waitFor(caller.call(context, loadRequestEnvelope()));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::api::ResponseEnvelope>(result));
+    REQUIRE(transport.lastRequest.concurrency.has_value());
+    CHECK(transport.lastRequest.concurrency->endpoint == "api https://mail.example.com/jmap/api");
+    CHECK(transport.lastRequest.concurrency->limit == 3);
+}
+
+TEST_CASE("concurrency-limited transport keeps one endpoint within its advertised limit",
+          "[jmap][transport][limits]")
+{
+    ensureApplication();
+    PendingTransport network;
+    javelin::jmap::api::ConcurrencyLimitedTransport transport{network};
+    const std::string api = "https://mail.example.com/jmap/api";
+    const std::string other = "https://other.example.com/jmap/api";
+
+    auto first = transport.send(limitedRequest(api, 1));
+    auto second = transport.send(limitedRequest(api, 1));
+    // Another endpoint has its own budget.
+    auto unrelated = transport.send(limitedRequest(other, 1));
+    // A request without a limit is never queued.
+    auto unlimited = transport.send({.method = javelin::jmap::api::HttpMethod::Get,
+                                     .url = QUrl{QString::fromStdString(api)},
+                                     .headers = {},
+                                     .body = {},
+                                     .authentication = std::nullopt,
+                                     .cancellation = {},
+                                     .dispatched = {},
+                                     .concurrency = std::nullopt});
+
+    CHECK(network.startedUrls == std::vector<std::string>{api, other, api});
+    CHECK(transport.limiter().heldPermits(api) == 1);
+    CHECK(transport.limiter().waitingAdmissions(api) == 1);
+
+    network.completeOldest();
+    const auto firstResult = QCoro::waitFor(std::move(first));
+    REQUIRE(std::holds_alternative<javelin::jmap::api::HttpResponse>(firstResult));
+    // Releasing the first permit dispatches the queued request, and only that one.
+    CHECK(network.startedUrls.size() == 4);
+    CHECK(network.startedUrls.back() == api);
+    CHECK(transport.limiter().heldPermits(api) == 1);
+    CHECK(transport.limiter().waitingAdmissions(api) == 0);
+
+    while (!network.pending.empty())
+        network.completeOldest();
+    CHECK(std::holds_alternative<javelin::jmap::api::HttpResponse>(
+        QCoro::waitFor(std::move(second))));
+    CHECK(std::holds_alternative<javelin::jmap::api::HttpResponse>(
+        QCoro::waitFor(std::move(unrelated))));
+    CHECK(std::holds_alternative<javelin::jmap::api::HttpResponse>(
+        QCoro::waitFor(std::move(unlimited))));
+    CHECK(transport.limiter().heldPermits(api) == 0);
+    CHECK(transport.limiter().heldPermits(other) == 0);
+}
+
+TEST_CASE("concurrency-limited transport drops a queued request when it is cancelled",
+          "[jmap][transport][limits][cancellation]")
+{
+    ensureApplication();
+    PendingTransport network;
+    javelin::jmap::api::ConcurrencyLimitedTransport transport{network};
+    const std::string api = "https://mail.example.com/jmap/api";
+    javelin::jmap::api::CancellationSource cancellation;
+
+    auto first = transport.send(limitedRequest(api, 1));
+    auto cancelled = transport.send(limitedRequest(api, 1, cancellation.token()));
+    auto third = transport.send(limitedRequest(api, 1));
+    REQUIRE(transport.limiter().waitingAdmissions(api) == 2);
+
+    cancellation.cancel();
+    const auto cancelledResult = QCoro::waitFor(std::move(cancelled));
+    REQUIRE(std::holds_alternative<javelin::jmap::api::TransportError>(cancelledResult));
+    CHECK(std::get<javelin::jmap::api::TransportError>(cancelledResult).code ==
+          javelin::jmap::api::TransportErrorCode::Cancelled);
+    CHECK(network.startedUrls.size() == 1);
+    CHECK(transport.limiter().waitingAdmissions(api) == 1);
+
+    network.completeOldest();
+    CHECK(
+        std::holds_alternative<javelin::jmap::api::HttpResponse>(QCoro::waitFor(std::move(first))));
+    // The cancelled request never reached the network; the next queued one took the slot.
+    CHECK(network.startedUrls.size() == 2);
+    network.completeOldest();
+    CHECK(
+        std::holds_alternative<javelin::jmap::api::HttpResponse>(QCoro::waitFor(std::move(third))));
+    CHECK(transport.limiter().heldPermits(api) == 0);
 }
 
 TEST_CASE("method caller posts a typed request envelope and parses the response",
@@ -450,6 +610,7 @@ TEST_CASE("blob upload streams a file to the expanded JMAP upload URL",
     session.capabilities.core = true;
     session.capabilities.coreDetails.emplace();
     session.capabilities.coreDetails->maxSizeUpload = 1024;
+    session.capabilities.coreDetails->maxConcurrentUpload = 2;
     javelin::jmap::api::Account destination;
     destination.id = "destination/account";
     session.accounts.emplace(destination.id, destination);
@@ -475,6 +636,10 @@ TEST_CASE("blob upload streams a file to the expanded JMAP upload URL",
     const auto* contentType = header(transport.requests.front(), QByteArrayLiteral("Content-Type"));
     REQUIRE(contentType != nullptr);
     CHECK(contentType->value == "message/rfc822");
+    REQUIRE(transport.requests.front().concurrency.has_value());
+    CHECK(transport.requests.front().concurrency->endpoint ==
+          "upload https://mail.example.com/upload/{accountId}");
+    CHECK(transport.requests.front().concurrency->limit == 2);
 }
 
 TEST_CASE("blob upload rejects a file above the advertised JMAP upload limit before dispatch",

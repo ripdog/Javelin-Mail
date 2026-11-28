@@ -1043,6 +1043,10 @@ namespace javelin::jmap::api
 
         MethodRequestTrace trace{QString::fromStdString(nextMethodRequestId()),
                                  QStringLiteral("http"), detail::describeJmapRequest(request)};
+        std::optional<EndpointConcurrency> concurrency;
+        if (request.maxConcurrentRequests.has_value())
+            concurrency = EndpointConcurrency{.endpoint = "api " + request.apiUrl,
+                                              .limit = *request.maxConcurrentRequests};
         const auto result = co_await m_transport.send(HttpRequest{
             .method = HttpMethod::Post,
             .url = QUrl{QString::fromStdString(request.apiUrl)},
@@ -1057,6 +1061,7 @@ namespace javelin::jmap::api
             .authentication = {},
             .cancellation = std::move(request.cancellation),
             .dispatched = std::move(request.dispatched),
+            .concurrency = std::move(concurrency),
         });
         if (const auto* error = std::get_if<TransportError>(&result))
         {

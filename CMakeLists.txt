@@ -822,6 +822,8 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/api/SessionParser.h
     src/jmap/api/AccountCapabilityDetails.cpp
     src/jmap/api/Transport.cpp
+    src/jmap/api/ConcurrencyLimitedTransport.cpp
+    src/jmap/api/ConcurrencyLimitedTransport.h
     src/jmap/api/Transport.h
     src/storage/account/AccountRepository.cpp
     src/jmap/cache/AccountRepository.h
@@ -1135,6 +1137,8 @@ add_library(javelin_jmap STATIC
     src/jmap/contacts/ContactIdentityLookup.cpp
     src/jmap/contacts/ContactIdentityLookup.h
     src/jmap/api/Transport.cpp
+    src/jmap/api/ConcurrencyLimitedTransport.cpp
+    src/jmap/api/ConcurrencyLimitedTransport.h
     src/jmap/api/Transport.h
     src/storage/account/AccountRepository.cpp
     src/jmap/cache/AccountRepository.h

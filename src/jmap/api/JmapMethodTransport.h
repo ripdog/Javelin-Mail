@@ -12,6 +12,7 @@
 #include <QString>
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -60,6 +61,8 @@ namespace javelin::jmap::api
         CancellationToken cancellation{};
         JmapTransportPolicy transportPolicy = JmapTransportPolicy::Preferred;
         std::function<void()> dispatched;
+        // The Session's maxConcurrentRequests for this API endpoint, when known.
+        std::optional<std::uint64_t> maxConcurrentRequests = std::nullopt;
     };
 
     namespace detail

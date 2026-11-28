@@ -78,6 +78,12 @@ namespace
                 },
             .cancellation = std::move(cancellation),
             .dispatched = std::move(dispatched),
+            .concurrency = context.maxConcurrentUpload.has_value()
+                               ? std::optional{javelin::jmap::api::EndpointConcurrency{
+                                     .endpoint = "upload " + context.uploadUrl,
+                                     .limit = *context.maxConcurrentUpload,
+                                 }}
+                               : std::nullopt,
         };
     }
 
@@ -143,6 +149,9 @@ namespace javelin::jmap::api
             .maxSizeUpload = session.capabilities.coreDetails.has_value()
                                  ? session.capabilities.coreDetails->maxSizeUpload
                                  : std::nullopt,
+            .maxConcurrentUpload = session.capabilities.coreDetails.has_value()
+                                       ? session.capabilities.coreDetails->maxConcurrentUpload
+                                       : std::nullopt,
         };
     }
 

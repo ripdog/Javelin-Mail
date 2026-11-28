@@ -67,6 +67,9 @@ namespace javelin::jmap::api
             co_return std::get<AuthError>(tokenResult);
         }
 
+        std::optional<std::uint64_t> maxConcurrentRequests;
+        if (requestContext.requestLimits.has_value())
+            maxConcurrentRequests = requestContext.requestLimits->maxConcurrentRequests;
         const auto transportResult = co_await m_transport.call(JmapMethodRequest{
             .accountId = requestContext.credentials.accountId,
             .apiUrl = std::move(requestContext.apiUrl),
@@ -75,6 +78,7 @@ namespace javelin::jmap::api
             .cancellation = std::move(cancellation),
             .transportPolicy = requestContext.transportPolicy,
             .dispatched = std::move(dispatched),
+            .maxConcurrentRequests = maxConcurrentRequests,
         });
         if (std::holds_alternative<TransportError>(transportResult))
         {

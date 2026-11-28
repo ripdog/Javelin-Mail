@@ -114,6 +114,7 @@ namespace javelin::app::undo
 
 namespace javelin::jmap::api
 {
+    class ConcurrencyLimitedTransport;
     class HttpJmapMethodTransport;
     class PreferredJmapMethodTransport;
     class RefreshingJmapMethodTransport;
@@ -240,6 +241,7 @@ namespace javelin::app
         std::unique_ptr<javelin::jmap::auth::AccountOnboardingService> m_onboardingService;
         std::unique_ptr<javelin::jmap::api::WebSocketFailureCooldowns> m_webSocketFailureCooldowns;
         std::unique_ptr<javelin::jmap::api::QtNetworkTransport> m_networkTransport;
+        std::unique_ptr<javelin::jmap::api::ConcurrencyLimitedTransport> m_limitedTransport;
         std::unique_ptr<javelin::jmap::api::RefreshingTransport> m_transport;
         std::unique_ptr<javelin::jmap::api::HttpJmapMethodTransport> m_httpMethodTransport;
         std::unique_ptr<javelin::jmap::api::PreferredJmapMethodTransport>

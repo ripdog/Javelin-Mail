@@ -33,6 +33,7 @@ namespace javelin::jmap::api
     {
         std::string uploadUrl;
         std::optional<std::uint64_t> maxSizeUpload;
+        std::optional<std::uint64_t> maxConcurrentUpload;
     };
 
     using BlobUploadContextResult = std::variant<BlobUploadContext, ProtocolError>;

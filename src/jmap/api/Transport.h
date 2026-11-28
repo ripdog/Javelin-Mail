@@ -46,6 +46,15 @@ namespace javelin::jmap::api
         std::string accessToken;
     };
 
+    // Bounds the requests in flight to one endpoint, such as the JMAP API or upload URL, at the
+    // concurrency the server advertises (RFC 8620 §2 maxConcurrentRequests and
+    // maxConcurrentUpload).
+    struct EndpointConcurrency
+    {
+        std::string endpoint;
+        std::uint64_t limit = 1;
+    };
+
     struct HttpRequest
     {
         HttpMethod method = HttpMethod::Get;
@@ -55,6 +64,7 @@ namespace javelin::jmap::api
         std::optional<BearerAuthentication> authentication;
         CancellationToken cancellation{};
         std::function<void()> dispatched;
+        std::optional<EndpointConcurrency> concurrency = std::nullopt;
     };
 
     struct HttpResponse
