@@ -533,4 +533,54 @@ namespace javelin::jmap::calendar
         event.alerts.insert_or_assign(alert.id, std::move(alert));
         return event;
     }
+
+    std::optional<std::string> snoozedAlertId(const Alert& alert)
+    {
+        for (const auto& [relatedId, types] : alert.relatedTo)
+        {
+            const auto holds = [&types](const std::string& type)
+            {
+                const auto found = types.find(type);
+                return found != types.end() && found->second;
+            };
+            if (holds("snooze") || holds("parent"))
+                return relatedId;
+        }
+        return std::nullopt;
+    }
+
+    CalendarEvent dismissAlert(CalendarEvent event, Alert alert, const UtcInstant acknowledgedAt)
+    {
+        if (snoozedAlertId(alert).has_value())
+        {
+            event.alerts.erase(alert.id);
+            return event;
+        }
+        return acknowledgeAlert(std::move(event), std::move(alert), acknowledgedAt);
+    }
+
+    CalendarEvent snoozeAlert(CalendarEvent event, Alert alert, const UtcInstant acknowledgedAt,
+                              UtcInstant until, std::string snoozeAlertId)
+    {
+        if (!event.useDefaultAlerts && !event.alerts.contains(alert.id))
+            return event;
+        const auto originalId = snoozedAlertId(alert).value_or(alert.id);
+        Alert snooze{
+            .id = snoozeAlertId,
+            .action = alert.action,
+            .triggerKind = AlertTriggerKind::Absolute,
+            .relativeTo = "start",
+            .offset = std::nullopt,
+            .when = std::move(until),
+            .acknowledged = std::nullopt,
+            // The draft names the relation "snooze" and RFC 8984 names it "parent"; a Relation
+            // holds a set of types, so both readings find the original alert.
+            .relatedTo = {{originalId, {{"parent", true}, {"snooze", true}}}},
+            .otherTriggerProperties = {},
+            .otherProperties = {},
+        };
+        event = dismissAlert(std::move(event), std::move(alert), acknowledgedAt);
+        event.alerts.insert_or_assign(std::move(snoozeAlertId), std::move(snooze));
+        return event;
+    }
 } // namespace javelin::jmap::calendar

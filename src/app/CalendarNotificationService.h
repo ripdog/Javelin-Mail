@@ -71,17 +71,22 @@ namespace javelin::app
         QTimer* m_horizonRefreshTimer = nullptr;
         [[nodiscard]] QCoro::Task<void>
         resolvePushedAlert(javelin::jmap::cache::CalendarPushedAlert alert);
-        [[nodiscard]] QCoro::Task<void>
-        synchronizeDismissal(javelin::jmap::cache::CalendarNotificationCandidate candidate);
-        [[nodiscard]] QCoro::Task<void> drainDismissals(std::string accountKey);
+        // A dismissal, or a snooze until an instant, that is written back to the event.
+        struct AlertResponse
+        {
+            javelin::jmap::cache::CalendarNotificationCandidate candidate;
+            std::optional<QDateTime> snoozedUntil;
+        };
+
+        void queueAlertResponse(AlertResponse response);
+        [[nodiscard]] QCoro::Task<void> synchronizeAlertResponse(AlertResponse response);
+        [[nodiscard]] QCoro::Task<void> drainAlertResponses(std::string accountKey);
 
         std::unordered_map<std::string, javelin::jmap::cache::CalendarNotificationCandidate>
             m_candidates;
         // Acknowledgements for one event rewrite the same CalendarEvent, so they run one at a
         // time. An entry exists only while its drain task is running.
-        std::unordered_map<std::string,
-                           std::deque<javelin::jmap::cache::CalendarNotificationCandidate>>
-            m_pendingDismissals;
+        std::unordered_map<std::string, std::deque<AlertResponse>> m_pendingAlertResponses;
         std::unordered_set<std::string> m_pendingPushAlerts;
         std::unordered_map<std::string, javelin::jmap::cache::CalendarNotificationCandidate>
             m_retryPushDeliveries;

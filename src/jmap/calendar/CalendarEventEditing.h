@@ -72,4 +72,17 @@ namespace javelin::jmap::calendar
                                          const QDateTime& endsAt, const QTimeZone& timeZone);
     [[nodiscard]] CalendarEvent acknowledgeAlert(CalendarEvent event, Alert alert,
                                                  UtcInstant acknowledgedAt);
+    /// The alert a snooze alert postpones: the target of its "snooze" relation
+    /// (draft-ietf-jmap-calendars-26 §6.3) or "parent" relation (RFC 8984 §4.5.2).
+    [[nodiscard]] std::optional<std::string> snoozedAlertId(const Alert& alert);
+    /// Dismisses an alert (draft-ietf-jmap-calendars-26 §6.2). A snooze alert is removed rather
+    /// than acknowledged (§6.3).
+    [[nodiscard]] CalendarEvent dismissAlert(CalendarEvent event, Alert alert,
+                                             UtcInstant acknowledgedAt);
+    /// Snoozes an alert until an instant (draft-ietf-jmap-calendars-26 §6.3): the alert is
+    /// dismissed and a new absolute alert, related to the original alert, is added beside it.
+    /// Snoozing a snooze alert replaces it, still related to the original alert.
+    [[nodiscard]] CalendarEvent snoozeAlert(CalendarEvent event, Alert alert,
+                                            UtcInstant acknowledgedAt, UtcInstant until,
+                                            std::string snoozeAlertId);
 } // namespace javelin::jmap::calendar

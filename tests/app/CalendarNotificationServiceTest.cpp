@@ -3,6 +3,7 @@
 
 #include "jmap/cache/CalendarNotificationRepository.h"
 #include "jmap/cache/CalendarRepository.h"
+#include "jmap/calendar/CalendarEventEditing.h"
 #include "storage/sqlite/DatabaseConnection.h"
 
 #include <QCoroTask>
@@ -17,6 +18,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -562,6 +564,24 @@ TEST_CASE("snoozed pushed calendar alerts remain durable until their retry deadl
     CHECK_FALSE(status.claimed);
     REQUIRE(status.retryAt.has_value());
     CHECK(*status.retryAt > QDateTime::currentDateTimeUtc());
+
+    // The snooze is also written to the event (draft-ietf-jmap-calendars-26 §6.3).
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    REQUIRE(calendarEvents.updates == 1);
+    REQUIRE(calendarEvents.updatedCommand.has_value());
+    const auto& alerts = calendarEvents.updatedCommand->event.alerts;
+    REQUIRE(alerts.size() == 2);
+    REQUIRE(alerts.contains("alert-1"));
+    CHECK(alerts.at("alert-1").acknowledged.has_value());
+    const auto snooze =
+        std::ranges::find_if(alerts, [](const auto& entry) { return entry.first != "alert-1"; });
+    REQUIRE(snooze != alerts.end());
+    CHECK(snooze->second.triggerKind == javelin::jmap::calendar::AlertTriggerKind::Absolute);
+    REQUIRE(snooze->second.when.has_value());
+    const auto snoozedUntil =
+        QDateTime::fromString(QString::fromStdString(snooze->second.when->value), Qt::ISODate);
+    CHECK(std::abs(snoozedUntil.secsTo(*status.retryAt)) <= 1);
+    CHECK(javelin::jmap::calendar::snoozedAlertId(snooze->second) == "alert-1");
 }
 
 TEST_CASE("calendar alert push waits for calendar metadata before resolving default alerts",

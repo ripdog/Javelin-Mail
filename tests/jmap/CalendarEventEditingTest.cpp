@@ -418,3 +418,66 @@ TEST_CASE("acknowledging a removed calendar alert does not restore it")
     CHECK(acknowledged == event);
     CHECK_FALSE(acknowledged.alerts.contains("removed-10m"));
 }
+
+TEST_CASE("snoozing a calendar alert acknowledges it and adds a related absolute alert")
+{
+    javelin::jmap::calendar::CalendarEvent event;
+    event.id = "event-1";
+    event.useDefaultAlerts = false;
+    const javelin::jmap::calendar::Alert original{
+        .id = "alert-1",
+        .action = "display",
+        .triggerKind = javelin::jmap::calendar::AlertTriggerKind::Offset,
+        .relativeTo = "start",
+        .offset = javelin::jmap::calendar::Duration{.value = "-PT10M"},
+        .when = std::nullopt,
+        .acknowledged = std::nullopt};
+    event.alerts.emplace(original.id, original);
+
+    const auto snoozed =
+        javelin::jmap::calendar::snoozeAlert(event, original, {.value = "2026-07-28T04:05:06.000Z"},
+                                             {.value = "2026-07-28T04:10:06Z"}, "snooze-1");
+
+    REQUIRE(snoozed.alerts.size() == 2);
+    CHECK(snoozed.alerts.at("alert-1").acknowledged ==
+          javelin::jmap::calendar::UtcInstant{.value = "2026-07-28T04:05:06.000Z"});
+    const auto& snooze = snoozed.alerts.at("snooze-1");
+    CHECK(snooze.triggerKind == javelin::jmap::calendar::AlertTriggerKind::Absolute);
+    CHECK(snooze.when == javelin::jmap::calendar::UtcInstant{.value = "2026-07-28T04:10:06Z"});
+    CHECK(snooze.action == "display");
+    CHECK_FALSE(snooze.acknowledged.has_value());
+    CHECK(javelin::jmap::calendar::snoozedAlertId(snooze) == "alert-1");
+
+    // Snoozing the snooze alert replaces it with one that still points at the original alert.
+    const auto resnoozed =
+        javelin::jmap::calendar::snoozeAlert(snoozed, snooze, {.value = "2026-07-28T04:10:07.000Z"},
+                                             {.value = "2026-07-28T04:15:07Z"}, "snooze-2");
+    REQUIRE(resnoozed.alerts.size() == 2);
+    CHECK_FALSE(resnoozed.alerts.contains("snooze-1"));
+    CHECK(javelin::jmap::calendar::snoozedAlertId(resnoozed.alerts.at("snooze-2")) == "alert-1");
+
+    // Dismissing a snooze alert removes it rather than acknowledging it.
+    const auto dismissed = javelin::jmap::calendar::dismissAlert(
+        snoozed, snooze, {.value = "2026-07-28T04:10:07.000Z"});
+    REQUIRE(dismissed.alerts.size() == 1);
+    CHECK(dismissed.alerts.contains("alert-1"));
+}
+
+TEST_CASE("snoozing a removed calendar alert leaves the event unchanged")
+{
+    javelin::jmap::calendar::CalendarEvent event;
+    event.id = "event-1";
+    event.useDefaultAlerts = false;
+    const javelin::jmap::calendar::Alert removed{
+        .id = "removed-10m",
+        .action = "display",
+        .triggerKind = javelin::jmap::calendar::AlertTriggerKind::Offset,
+        .relativeTo = "start",
+        .offset = javelin::jmap::calendar::Duration{.value = "-PT10M"},
+        .when = std::nullopt,
+        .acknowledged = std::nullopt};
+
+    CHECK(javelin::jmap::calendar::snoozeAlert(
+              event, removed, {.value = "2026-07-28T04:05:06.000Z"},
+              {.value = "2026-07-28T04:10:06Z"}, "snooze-1") == event);
+}
