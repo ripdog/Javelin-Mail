@@ -165,6 +165,38 @@ namespace javelin::gui::shell
             widget->scheduleMessage();
     }
 
+    void ComposeTabController::cancelScheduledSend(std::string accountId, std::string submissionId)
+    {
+        const auto settings = m_settings.accountForCachedId(QString::fromStdString(accountId));
+        if (settings.sessionUrl.isEmpty() || settings.loginEmail.isEmpty() ||
+            !settings.hasCredentials)
+        {
+            Q_EMIT userInterventionRequired(i18n("Sign in to this account in Preferences first."));
+            return;
+        }
+        if (!m_cancellingSubmissionIds.insert(submissionId).second)
+            return;
+
+        auto task = m_composeCommandPort.cancelScheduledSend(
+            javelin::gui::settings::toAccountConnectionSettings(settings),
+            {.accountId = std::move(accountId), .submissionId = submissionId});
+        QCoro::connect(
+            std::move(task), this,
+            [this, submissionId](std::variant<javelin::jmap::submission::CancelScheduledSendSummary,
+                                              javelin::jmap::OperationError>
+                                     result)
+            {
+                m_cancellingSubmissionIds.erase(submissionId);
+                if (auto* error = std::get_if<javelin::jmap::OperationError>(&result))
+                {
+                    Q_EMIT operationFailed(std::move(*error));
+                    return;
+                }
+                Q_EMIT statusMessage(
+                    i18n("Scheduled send cancelled. The message is back in Drafts."), 5000);
+            });
+    }
+
     void ComposeTabController::saveDraft(const TabState* tab)
     {
         if (auto* widget = composeWidgetForTab(tab); widget != nullptr)

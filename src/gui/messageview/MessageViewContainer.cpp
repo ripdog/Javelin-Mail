@@ -522,6 +522,32 @@ namespace javelin::gui::messageview
                     updateJunkBanner();
                 });
 
+        m_scheduledSendBanner =
+            makeBanner(KMessageWidget::Information,
+                       QIcon::fromTheme(QStringLiteral("mail-queued"),
+                                        javelin::gui::themedSvgIcon(
+                                            QStringLiteral(":/icons/thunderbird-icons/sent.svg"),
+                                            palette().color(QPalette::Active, QPalette::Text))));
+        // The banner reflects the message's state, so it stays until the send is cancelled or
+        // released.
+        m_scheduledSendBanner->setObjectName(QStringLiteral("messageScheduledSendBanner"));
+        m_scheduledSendBanner->setCloseButtonVisible(false);
+        auto* cancelScheduledSendAction =
+            new QAction(QIcon::fromTheme(QStringLiteral("dialog-cancel")),
+                        i18nc("@action:button", "Cancel Send"), this);
+        cancelScheduledSendAction->setObjectName(QStringLiteral("messageCancelScheduledSend"));
+        m_scheduledSendBanner->addAction(cancelScheduledSendAction);
+        connect(cancelScheduledSendAction, &QAction::triggered, this,
+                [this]
+                {
+                    if (!m_accountId.has_value() || !m_snapshot.has_value() ||
+                        !m_snapshot->scheduledSend.has_value())
+                        return;
+                    Q_EMIT cancelScheduledSendRequested(
+                        QString::fromStdString(*m_accountId),
+                        QString::fromStdString(m_snapshot->scheduledSend->submissionId));
+                });
+
         m_unsubscribeBanner = makeBanner(KMessageWidget::Information,
                                          QIcon::fromTheme(QStringLiteral("news-unsubscribe")));
         m_unsubscribeBanner->setTextFormat(Qt::RichText);
@@ -802,6 +828,7 @@ namespace javelin::gui::messageview
                 &MessageReaderCommandController::dismissFindBar);
 
         layout->addWidget(headerWidget);
+        layout->addWidget(m_scheduledSendBanner);
         layout->addWidget(m_remoteContentBanner);
         layout->addWidget(m_authActionBanner);
         layout->addWidget(m_translationBanner);
@@ -905,6 +932,10 @@ namespace javelin::gui::messageview
             javelin::gui::themedSvgIcon(QStringLiteral(":/icons/thunderbird-icons/spam.svg"),
                                         palette().color(QPalette::Active, QPalette::Text)));
         m_unsubscribeBanner->setIcon(QIcon::fromTheme(QStringLiteral("news-unsubscribe")));
+        m_scheduledSendBanner->setIcon(QIcon::fromTheme(
+            QStringLiteral("mail-queued"),
+            javelin::gui::themedSvgIcon(QStringLiteral(":/icons/thunderbird-icons/sent.svg"),
+                                        palette().color(QPalette::Active, QPalette::Text))));
         m_translationBanner->setIcon(
             QIcon::fromTheme(QStringLiteral("preferences-desktop-locale")));
     }
@@ -1040,6 +1071,7 @@ namespace javelin::gui::messageview
         updateSenderRemoteContentPermit();
         updateRemoteContentButton();
         updateJunkBanner();
+        updateScheduledSendBanner();
         updateUnsubscribeBanner();
         updateAuthActionBanner();
         updateLanguageBanner();
@@ -1216,6 +1248,25 @@ namespace javelin::gui::messageview
         }
 
         m_junkBanner->setText(i18n("%1 marked this email as Junk.", serverDisplayName()));
+    }
+
+    void MessageViewContainer::updateScheduledSendBanner()
+    {
+        const auto* scheduled = m_snapshot.has_value() && m_snapshot->scheduledSend.has_value()
+                                    ? &*m_snapshot->scheduledSend
+                                    : nullptr;
+        m_scheduledSendBanner->setVisible(scheduled != nullptr);
+        if (scheduled == nullptr)
+        {
+            m_scheduledSendBanner->setText({});
+            return;
+        }
+        const auto sendAt =
+            QDateTime::fromString(QString::fromStdString(scheduled->sendAt), Qt::ISODate);
+        m_scheduledSendBanner->setText(
+            sendAt.isValid() ? i18n("This message is scheduled to send at %1.",
+                                    QLocale{}.toString(sendAt.toLocalTime(), QLocale::LongFormat))
+                             : i18n("This message is scheduled to send later."));
     }
 
     void MessageViewContainer::updateUnsubscribeBanner()
@@ -1438,6 +1489,7 @@ namespace javelin::gui::messageview
         rebuildMultipleSelectionRows();
         updateRemoteContentButton();
         updateJunkBanner();
+        updateScheduledSendBanner();
         updateUnsubscribeBanner();
         updateAuthActionBanner();
         updateLanguageBanner();

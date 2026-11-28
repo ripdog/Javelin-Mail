@@ -245,6 +245,7 @@ namespace javelin::gui::shell
         void composeReplyAll();
         void composeForward();
         void editSelectedDraft();
+        void cancelSelectedScheduledSend();
         void activateMailboxSelection(bool refreshRemote);
         void activateMailboxInHomeTab(std::string accountId, std::string mailboxId, QString title,
                                       std::optional<std::string> role, bool refreshRemote);
@@ -441,6 +442,7 @@ namespace javelin::gui::shell
         QAction* m_replyAllAction = nullptr;
         QAction* m_forwardAction = nullptr;
         QAction* m_editDraftAction = nullptr;
+        QAction* m_cancelScheduledSendAction = nullptr;
         QAction* m_archiveAction = nullptr;
         QAction* m_markUnreadAction = nullptr;
         QAction* m_starAction = nullptr;

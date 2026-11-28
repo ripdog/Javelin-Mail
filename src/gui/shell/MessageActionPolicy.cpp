@@ -6,6 +6,7 @@ namespace javelin::gui::shell
     {
         const auto mailbox = context.tabKind == TabKind::Mailbox;
         const auto search = context.tabKind == TabKind::Search;
+        const auto outbox = context.tabKind == TabKind::Outbox;
         const auto compose = context.tabKind == TabKind::Compose;
         const auto contacts = context.tabKind == TabKind::Contacts;
         const auto calendar = context.tabKind == TabKind::Calendar;
@@ -30,6 +31,8 @@ namespace javelin::gui::shell
             .move = movable,
             .copy = movable,
             .viewSource = hasSelection,
+            .cancelScheduledSend =
+                (mailbox || search || outbox) && context.hasAccount && context.selectionIsScheduled,
         };
     }
 } // namespace javelin::gui::shell

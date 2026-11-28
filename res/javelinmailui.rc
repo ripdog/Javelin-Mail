@@ -1,5 +1,5 @@
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="javelinmail" version="28">
+<gui name="javelinmail" version="29">
   <MenuBar>
     <Menu name="file"><text>&amp;File</text>
       <Action name="compose_new_message"/>
@@ -41,6 +41,7 @@
       <Action name="compose_reply_all"/>
       <Action name="compose_forward"/>
       <Action name="compose_edit_draft"/>
+      <Action name="cancel_scheduled_send"/>
       <Separator/>
       <Action name="view_message_source"/>
       <Separator/>

@@ -1097,6 +1097,16 @@ namespace javelin::gui::shell
         connect(m_editDraftAction, &QAction::triggered, this, &MainWindow::editSelectedDraft);
         actionCollection()->addAction(QStringLiteral("compose_edit_draft"), m_editDraftAction);
 
+        m_cancelScheduledSendAction =
+            new QAction(QIcon::fromTheme(QStringLiteral("mail-send-cancel"),
+                                         QIcon::fromTheme(QStringLiteral("dialog-cancel"))),
+                        i18nc("@action", "&Cancel Scheduled Send"), this);
+        m_cancelScheduledSendAction->setEnabled(false);
+        connect(m_cancelScheduledSendAction, &QAction::triggered, this,
+                &MainWindow::cancelSelectedScheduledSend);
+        actionCollection()->addAction(QStringLiteral("cancel_scheduled_send"),
+                                      m_cancelScheduledSendAction);
+
         m_archiveAction =
             new QAction(thunderbirdIcon(QStringLiteral(":/icons/thunderbird-icons/archive.svg")),
                         i18nc("@action", "&Archive"), this);
@@ -1403,6 +1413,7 @@ namespace javelin::gui::shell
              .replyAll = *m_replyAllAction,
              .forward = *m_forwardAction,
              .editDraft = *m_editDraftAction,
+             .cancelScheduledSend = *m_cancelScheduledSendAction,
              .archive = *m_archiveAction,
              .markUnread = *m_markUnreadAction,
              .star = *m_starAction,
@@ -1922,6 +1933,14 @@ namespace javelin::gui::shell
                 &javelin::gui::messageview::MessageViewContainer::viewSourceRequested, this,
                 &MainWindow::viewSelectedMessageSource);
         connect(m_messageViewContainer,
+                &javelin::gui::messageview::MessageViewContainer::cancelScheduledSendRequested,
+                this,
+                [this](const QString& accountId, const QString& submissionId)
+                {
+                    m_composeTabController->cancelScheduledSend(accountId.toStdString(),
+                                                                submissionId.toStdString());
+                });
+        connect(m_messageViewContainer,
                 &javelin::gui::messageview::MessageViewContainer::notJunkRequested, this,
                 [this](const QString& accountId, const QString& mailboxId, const QString& emailId)
                 {
@@ -2390,6 +2409,18 @@ namespace javelin::gui::shell
             .draftEmailId = std::nullopt,
             .initialTo = {},
         });
+    }
+
+    void MainWindow::cancelSelectedScheduledSend()
+    {
+        const auto accountId = activeAccountId();
+        auto submissionId = m_mailActionController->selectedScheduledSubmissionId();
+        if (!accountId.has_value() || !submissionId.has_value())
+        {
+            m_statusBar->showMessage(i18n("Select a scheduled message to cancel."), 5000);
+            return;
+        }
+        m_composeTabController->cancelScheduledSend(*accountId, std::move(*submissionId));
     }
 
     void MainWindow::editSelectedDraft()

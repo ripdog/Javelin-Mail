@@ -23,6 +23,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <utility>
+#include <vector>
+
 namespace
 {
     class StaticMessageViewReader final : public javelin::jmap::cache::MessageViewReader
@@ -248,6 +251,86 @@ TEST_CASE("message view exposes detected authentication code as a banner action"
     QApplication::clipboard()->clear();
     primary->trigger();
     CHECK(QApplication::clipboard()->text() == QStringLiteral("381942"));
+
+    if (previousConfigHome.isNull())
+    {
+        qunsetenv("XDG_CONFIG_HOME");
+    }
+    else
+    {
+        qputenv("XDG_CONFIG_HOME", previousConfigHome);
+    }
+}
+
+TEST_CASE("message view offers to cancel a scheduled send from a content bar",
+          "[qtwebengine][gui][message-view][scheduled-send]")
+{
+    QTemporaryDir temporaryDirectory;
+    REQUIRE(temporaryDirectory.isValid());
+
+    const QByteArray previousConfigHome = qgetenv("XDG_CONFIG_HOME");
+    qputenv("XDG_CONFIG_HOME", temporaryDirectory.path().toUtf8());
+
+    javelin::gui::settings::GuiSettings settings{javelin::protocol::SettingsSnapshot{}};
+    javelin::gui::translation::TranslationSettingsStore translationSettings;
+    javelin::gui::translation::TranslationCache translationCache{
+        temporaryDirectory.filePath(QStringLiteral("translations.sqlite"))};
+    QNetworkAccessManager networkAccessManager;
+    javelin::gui::translation::GoogleTranslationBackend googleBackend{networkAccessManager};
+    javelin::gui::translation::TranslationService translationService{
+        translationSettings, translationCache, googleBackend, std::string{}};
+    EmptyContactReader contactReader;
+    javelin::jmap::contacts::ContactIdentityLookup contactIdentityLookup{contactReader};
+
+    javelin::jmap::cache::MessageViewSnapshot snapshot;
+    snapshot.email.id = "email-1";
+    snapshot.email.receivedAt = "2026-11-28T08:00:00Z";
+    snapshot.email.subject = "Later";
+    snapshot.plainTextBody = javelin::jmap::cache::MessageBody{
+        .kind = javelin::jmap::cache::MessageBodyKind::PlainText,
+        .partId = "1",
+        .isTruncated = false,
+        .value = "See you tomorrow.",
+    };
+    snapshot.scheduledSend = javelin::jmap::cache::ScheduledSend{
+        .submissionId = "submission-1",
+        .sendAt = "2026-11-29T08:00:00Z",
+    };
+    StaticMessageViewReader scheduledReader{snapshot};
+    auto unscheduled = snapshot;
+    unscheduled.email.id = "email-2";
+    unscheduled.scheduledSend.reset();
+    StaticMessageViewReader unscheduledReader{std::move(unscheduled)};
+
+    javelin::gui::messageview::MessageViewContainer view{settings, translationService,
+                                                         contactIdentityLookup};
+    std::vector<std::pair<QString, QString>> requests;
+    QObject::connect(&view,
+                     &javelin::gui::messageview::MessageViewContainer::cancelScheduledSendRequested,
+                     &view, [&requests](const QString& accountId, const QString& submissionId)
+                     { requests.emplace_back(accountId, submissionId); });
+    view.show();
+    view.setSelection(scheduledReader, std::string{"account-1"}, std::string{"sent"},
+                      std::string{"email-1"}, std::nullopt);
+    for (int i = 0; i < 4; ++i)
+        QApplication::processEvents();
+
+    auto* banner = view.findChild<KMessageWidget*>(QStringLiteral("messageScheduledSendBanner"));
+    auto* cancel = view.findChild<QAction*>(QStringLiteral("messageCancelScheduledSend"));
+    REQUIRE(banner != nullptr);
+    REQUIRE(cancel != nullptr);
+    CHECK(banner->isVisible());
+    CHECK(banner->text().contains(QStringLiteral("scheduled to send")));
+    cancel->trigger();
+    REQUIRE(requests.size() == 1);
+    CHECK(requests.front().first == QStringLiteral("account-1"));
+    CHECK(requests.front().second == QStringLiteral("submission-1"));
+
+    view.setSelection(unscheduledReader, std::string{"account-1"}, std::string{"sent"},
+                      std::string{"email-2"}, std::nullopt);
+    for (int i = 0; i < 4; ++i)
+        QApplication::processEvents();
+    CHECK_FALSE(banner->isVisible());
 
     if (previousConfigHome.isNull())
     {

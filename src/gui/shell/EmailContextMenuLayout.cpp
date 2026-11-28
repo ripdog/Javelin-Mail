@@ -16,6 +16,7 @@ namespace javelin::gui::shell
     {
         static const std::vector<QString> ids = {
             QStringLiteral("compose_edit_draft"),
+            QStringLiteral("cancel_scheduled_send"),
             QStringLiteral("compose_reply"),
             QStringLiteral("compose_reply_all"),
             QStringLiteral("compose_forward"),
@@ -39,6 +40,7 @@ namespace javelin::gui::shell
     {
         static const std::vector<QString> layout = {
             QStringLiteral("compose_edit_draft"),
+            QStringLiteral("cancel_scheduled_send"),
             QStringLiteral("compose_reply"),
             QStringLiteral("compose_reply_all"),
             QStringLiteral("compose_forward"),

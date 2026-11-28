@@ -296,6 +296,20 @@ namespace javelin::gui::messages
             return !m_mailboxId.has_value();
         }
 
+        if (role == ScheduledSubmissionIdRole)
+        {
+            return item.scheduledSend.has_value()
+                       ? QString::fromStdString(item.scheduledSend->submissionId)
+                       : QString{};
+        }
+
+        if (role == ScheduledSendAtRole)
+        {
+            return item.scheduledSend.has_value()
+                       ? QString::fromStdString(item.scheduledSend->sendAt)
+                       : QString{};
+        }
+
         return {};
     }
 

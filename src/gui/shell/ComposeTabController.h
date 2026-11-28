@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 class QMenu;
@@ -88,6 +89,8 @@ namespace javelin::gui::shell
 
         void sendMessage(const TabState* tab);
         void scheduleMessage(const TabState* tab);
+        // Cancels a pending EmailSubmission; the cancelled message returns to Drafts.
+        void cancelScheduledSend(std::string accountId, std::string submissionId);
         void saveDraft(const TabState* tab);
         void attachFiles(const TabState* tab);
         void setRichTextEnabled(const TabState* tab, bool enabled);
@@ -125,5 +128,6 @@ namespace javelin::gui::shell
         javelin::jmap::contacts::ContactIdentityLookup& m_contactIdentityLookup;
         QStackedWidget& m_contentStack;
         std::vector<TabState>& m_tabs;
+        std::unordered_set<std::string> m_cancellingSubmissionIds;
     };
 } // namespace javelin::gui::shell

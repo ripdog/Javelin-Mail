@@ -49,6 +49,10 @@ namespace javelin::gui::messages
             TagNamesRole,
             TagColorsRole,
             IsSearchResultRole,
+            // The pending EmailSubmission id of a scheduled send, or empty.
+            ScheduledSubmissionIdRole,
+            // The UTCDate at which a scheduled send is released, or empty.
+            ScheduledSendAtRole,
         };
 
         explicit MessageListModel(QString databasePath, QObject* parent = nullptr);

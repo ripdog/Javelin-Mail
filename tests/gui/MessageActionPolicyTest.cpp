@@ -124,3 +124,36 @@ TEST_CASE("calendar never exposes stale message actions")
     CHECK_FALSE(actions.permanentDelete);
     CHECK_FALSE(actions.viewSource);
 }
+
+TEST_CASE("a scheduled send can be cancelled from the outbox and from mail lists")
+{
+    for (const auto kind : {TabKind::Outbox, TabKind::Mailbox, TabKind::Search})
+    {
+        const auto actions = messageActionAvailability({
+            .tabKind = kind,
+            .hasAccount = true,
+            .hasMailbox = kind == TabKind::Mailbox,
+            .selectedCount = 1,
+            .selectionIsScheduled = true,
+        });
+        CHECK(actions.cancelScheduledSend);
+    }
+
+    const auto unscheduled = messageActionAvailability({
+        .tabKind = TabKind::Outbox,
+        .hasAccount = true,
+        .selectedCount = 1,
+    });
+    CHECK_FALSE(unscheduled.cancelScheduledSend);
+    CHECK(unscheduled.reply);
+    CHECK_FALSE(unscheduled.move);
+    CHECK_FALSE(unscheduled.deleteFromMailbox);
+
+    const auto compose = messageActionAvailability({
+        .tabKind = TabKind::Compose,
+        .hasAccount = true,
+        .selectedCount = 1,
+        .selectionIsScheduled = true,
+    });
+    CHECK_FALSE(compose.cancelScheduledSend);
+}

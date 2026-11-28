@@ -43,6 +43,7 @@ namespace javelin::gui::shell
         QAction& replyAll;
         QAction& forward;
         QAction& editDraft;
+        QAction& cancelScheduledSend;
         QAction& archive;
         QAction& markUnread;
         QAction& star;
@@ -81,6 +82,8 @@ namespace javelin::gui::shell
                                   std::function<void(const QList<QAction*>&)> replaceActionList);
         void showContextMenu(const QPoint& position,
                              std::function<void(QModelIndex)> findConversationsWithSender);
+        // The pending submission of the one selected message row, when it has one.
+        [[nodiscard]] std::optional<std::string> selectedScheduledSubmissionId() const;
 
       private:
         [[nodiscard]] bool selectedMessagesAreStarred() const;
