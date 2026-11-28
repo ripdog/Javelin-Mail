@@ -989,6 +989,8 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/EmailMutation.h
     src/jmap/submission/ComposeService.cpp
     src/jmap/submission/ComposeService.h
+    src/jmap/submission/ScheduledSendService.cpp
+    src/jmap/submission/ScheduledSendService.h
     src/jmap/submission/ComposeRevisionGate.h
     src/jmap/submission/ComposeTypes.h
     src/jmap/submission/DraftSnapshotSerialization.h
@@ -1045,6 +1047,7 @@ set(JAVELIN_FORMAT_FILES
     tests/jmap/QueryServiceTest.cpp
     tests/jmap/RefreshNotificationPlannerTest.cpp
     tests/jmap/MailEntityParsersTest.cpp
+    tests/jmap/ScheduledSendServiceTest.cpp
     tests/jmap/SessionClientTest.cpp
     tests/jmap/SessionRepositoryTest.cpp
     tests/jmap/SessionTest.cpp
@@ -1291,6 +1294,8 @@ add_library(javelin_jmap STATIC
     src/jmap/OperationError.h
     src/jmap/submission/ComposeService.cpp
     src/jmap/submission/ComposeService.h
+    src/jmap/submission/ScheduledSendService.cpp
+    src/jmap/submission/ScheduledSendService.h
     src/jmap/submission/ComposeRevisionGate.h
     src/jmap/submission/ComposeTypes.h
     src/jmap/submission/DraftSnapshotSerialization.h

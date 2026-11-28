@@ -17,6 +17,7 @@
 #include "jmap/cache/MessageViewService.h"
 #include "jmap/cache/SessionRepository.h"
 #include "jmap/cache/SubmissionRepository.h"
+#include "jmap/cache/SyncStateRepository.h"
 #include "jmap/render/HtmlBodyEmbedding.h"
 #include "jmap/render/HtmlTextExtractor.h"
 #include "jmap/submission/DraftInlineImageStorage.h"
@@ -2017,6 +2018,7 @@ namespace javelin::jmap::submission
             return std::nullopt;
         };
         std::optional<javelin::jmap::api::EmailSubmissionEnvelope> submissionEnvelope;
+        std::optional<std::string> scheduledSendAt;
         if (sendAt.has_value())
         {
             javelin::jmap::cache::IdentityRepository identities{m_connection};
@@ -2041,6 +2043,7 @@ namespace javelin::jmap::submission
             const auto holdUntil = QDateTime::fromSecsSinceEpoch(epochSeconds, QTimeZone::UTC)
                                        .toString(Qt::ISODate)
                                        .toStdString();
+            scheduledSendAt = holdUntil;
             javelin::jmap::api::EmailSubmissionEnvelope envelope{
                 .mailFrom =
                     javelin::jmap::api::EnvelopeAddress{
@@ -2160,6 +2163,36 @@ namespace javelin::jmap::submission
 
         const auto& submissionResponse =
             std::get<javelin::jmap::api::EmailSubmissionSetResponse>(submissionResult);
+        // A scheduled send stays pending until its release time, so it can still be cancelled.
+        const auto createdSubmissionRecord =
+            [&draftSummary, &draftSnapshot,
+             &scheduledSendAt](std::string submissionId) -> javelin::jmap::cache::SubmissionRecord
+        {
+            return {
+                .accountId = draftSummary.accountId,
+                .submissionId = std::move(submissionId),
+                .emailId = draftSummary.draftEmailId,
+                .threadId = std::nullopt,
+                .identityId = draftSnapshot->identityId,
+                .sendAt = scheduledSendAt,
+                .undoStatus =
+                    scheduledSendAt.has_value()
+                        ? std::optional{javelin::jmap::cache::SubmissionUndoStatus::Pending}
+                        : std::nullopt,
+                .deliveryStatusJson = std::nullopt,
+            };
+        };
+        const auto recordSubmissionState =
+            [this, &draftSummary,
+             &submissionResponse](javelin::jmap::sync::MutationProjectionTransaction& transaction)
+        {
+            javelin::jmap::cache::SyncStateRepository states{m_connection};
+            return states.upsert(transaction.cacheTransaction(),
+                                 {.accountId = draftSummary.accountId,
+                                  .objectType = "EmailSubmission",
+                                  .queryKey = {}},
+                                 submissionResponse.newState);
+        };
         if (const auto rejected = submissionResponse.notCreated.find("send");
             rejected != submissionResponse.notCreated.end())
         {
@@ -2249,15 +2282,10 @@ namespace javelin::jmap::submission
                 co_return javelin::jmap::operationError(*cacheError);
             const auto createdSubmission = submissionResponse.created.at("send");
             javelin::jmap::cache::SubmissionRepository submissions{m_connection};
-            if (const auto cacheError = submissions.upsert(transaction.cacheTransaction(),
-                                                           {
-                                                               .accountId = draftSummary.accountId,
-                                                               .submissionId = createdSubmission.id,
-                                                               .emailId = draftSummary.draftEmailId,
-                                                               .threadId = std::nullopt,
-                                                               .undoStatus = std::nullopt,
-                                                               .deliveryStatusJson = std::nullopt,
-                                                           }))
+            if (const auto cacheError = submissions.upsert(
+                    transaction.cacheTransaction(), createdSubmissionRecord(createdSubmission.id)))
+                co_return javelin::jmap::operationError(*cacheError);
+            if (const auto cacheError = recordSubmissionState(transaction))
                 co_return javelin::jmap::operationError(*cacheError);
             if (emailRejected)
             {
@@ -2323,14 +2351,9 @@ namespace javelin::jmap::submission
             co_return javelin::jmap::operationError(*cacheError);
         javelin::jmap::cache::SubmissionRepository submissionRepository{m_connection};
         if (const auto cacheError = submissionRepository.upsert(
-                transaction.cacheTransaction(), {
-                                                    .accountId = draftSummary.accountId,
-                                                    .submissionId = createdSubmission.id,
-                                                    .emailId = draftSummary.draftEmailId,
-                                                    .threadId = std::nullopt,
-                                                    .undoStatus = std::nullopt,
-                                                    .deliveryStatusJson = std::nullopt,
-                                                }))
+                transaction.cacheTransaction(), createdSubmissionRecord(createdSubmission.id)))
+            co_return javelin::jmap::operationError(*cacheError);
+        if (const auto cacheError = recordSubmissionState(transaction))
             co_return javelin::jmap::operationError(*cacheError);
         if (emailRejected)
         {

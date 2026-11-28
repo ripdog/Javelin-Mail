@@ -220,6 +220,7 @@ add_executable(javelin_jmap_domain_tests
     jmap/CalendarServiceTest.cpp
     jmap/ComposeRevisionGateTest.cpp
     jmap/ComposeServiceTest.cpp
+    jmap/ScheduledSendServiceTest.cpp
     jmap/ContactServiceTest.cpp
     jmap/DraftInlineImageStorageTest.cpp
     jmap/EmailSearchTest.cpp
