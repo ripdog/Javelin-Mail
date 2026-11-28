@@ -339,6 +339,25 @@ namespace javelin::app
                                                                            std::move(sendId));
     }
 
+    QCoro::Task<std::variant<javelin::jmap::submission::ScheduledSendRefreshSummary,
+                             javelin::jmap::OperationError>>
+    RemoteComposeCommandPort::refreshScheduledSends(AccountConnectionSettings settings,
+                                                    std::string accountId)
+    {
+        return call<javelin::protocol::actions::ComposeRefreshScheduledSends>(
+            m_client, std::move(settings), std::move(accountId));
+    }
+
+    QCoro::Task<std::variant<javelin::jmap::submission::CancelScheduledSendSummary,
+                             javelin::jmap::OperationError>>
+    RemoteComposeCommandPort::cancelScheduledSend(
+        AccountConnectionSettings settings,
+        javelin::jmap::submission::CancelScheduledSendRequest request)
+    {
+        return call<javelin::protocol::actions::ComposeCancelScheduledSend>(
+            m_client, std::move(settings), std::move(request));
+    }
+
     QCoro::Task<std::variant<std::optional<javelin::jmap::submission::DraftSnapshot>,
                              javelin::jmap::OperationError>>
     RemoteComposeCommandPort::loadWorkingCopy(std::string composeSessionId)

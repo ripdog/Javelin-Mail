@@ -67,6 +67,20 @@ namespace javelin::protocol::actions
                    detail::composeSend, std::tuple<QString>,
                    std::variant<bool, javelin::jmap::OperationError>>;
 
+    using ComposeRefreshScheduledSends =
+        Descriptor<101, ActionDomain::Compose, AdmissionSemantics::Asynchronous,
+                   ReplayPolicy::Reexecute, changedDomains(ChangedDomain::MessageMetadata),
+                   std::tuple<javelin::app::AccountConnectionSettings, std::string>,
+                   std::variant<javelin::jmap::submission::ScheduledSendRefreshSummary,
+                                javelin::jmap::OperationError>>;
+    using ComposeCancelScheduledSend =
+        Descriptor<102, ActionDomain::Compose, AdmissionSemantics::Asynchronous,
+                   ReplayPolicy::Never, detail::composeSend,
+                   std::tuple<javelin::app::AccountConnectionSettings,
+                              javelin::jmap::submission::CancelScheduledSendRequest>,
+                   std::variant<javelin::jmap::submission::CancelScheduledSendSummary,
+                                javelin::jmap::OperationError>>;
+
     using ComposeActionTypes =
         std::tuple<RegisteredAction<ComposeOpen, "ComposeOpen">,
                    RegisteredAction<ComposeLoadSenderIdentities, "ComposeLoadSenderIdentities">,
@@ -76,5 +90,7 @@ namespace javelin::protocol::actions
                    RegisteredAction<ComposeStoreWorkingCopy, "ComposeStoreWorkingCopy">,
                    RegisteredAction<ComposeDiscard, "ComposeDiscard">,
                    RegisteredAction<ComposeScheduleSend, "ComposeScheduleSend">,
-                   RegisteredAction<ComposeCancelDeferredSend, "ComposeCancelDeferredSend">>;
+                   RegisteredAction<ComposeCancelDeferredSend, "ComposeCancelDeferredSend">,
+                   RegisteredAction<ComposeRefreshScheduledSends, "ComposeRefreshScheduledSends">,
+                   RegisteredAction<ComposeCancelScheduledSend, "ComposeCancelScheduledSend">>;
 } // namespace javelin::protocol::actions

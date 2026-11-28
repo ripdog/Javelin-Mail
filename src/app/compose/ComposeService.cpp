@@ -9,6 +9,7 @@
 
 #include "jmap/submission/ComposeService.h"
 #include "jmap/submission/DraftSnapshotSerialization.h"
+#include "jmap/submission/ScheduledSendService.h"
 
 #include <QLoggingCategory>
 #include <QUuid>
@@ -50,16 +51,17 @@ namespace javelin::app
         }
     } // namespace
 
-    ComposeService::ComposeService(javelin::jmap::submission::ComposeService& service,
-                                   ApplicationErrorCoordinator& errorCoordinator,
-                                   WorkScheduler& workScheduler,
-                                   AccountConnectionProvider& connectionProvider,
-                                   MailCacheChangePublisher& cacheChangePublisher,
-                                   javelin::app::undo::UndoManager& undoManager,
-                                   DeferredSendService& deferredSendService)
+    ComposeService::ComposeService(
+        javelin::jmap::submission::ComposeService& service,
+        ApplicationErrorCoordinator& errorCoordinator, WorkScheduler& workScheduler,
+        AccountConnectionProvider& connectionProvider,
+        MailCacheChangePublisher& cacheChangePublisher,
+        javelin::app::undo::UndoManager& undoManager, DeferredSendService& deferredSendService,
+        javelin::jmap::submission::ScheduledSendService& scheduledSendService)
         : m_service(service), m_errorCoordinator(errorCoordinator), m_workScheduler(workScheduler),
           m_connectionProvider(connectionProvider), m_cacheChangePublisher(cacheChangePublisher),
-          m_undoManager(undoManager), m_deferredSendService(deferredSendService)
+          m_undoManager(undoManager), m_deferredSendService(deferredSendService),
+          m_scheduledSendService(scheduledSendService)
     {
     }
 
@@ -389,6 +391,64 @@ namespace javelin::app
     ComposeService::cancelDeferredSend(const QString& sendId)
     {
         return m_deferredSendService.cancelTargeted(sendId);
+    }
+
+    QCoro::Task<std::variant<javelin::jmap::submission::ScheduledSendRefreshSummary,
+                             javelin::jmap::OperationError>>
+    ComposeService::refreshScheduledSends(AccountConnectionSettings settings, std::string accountId)
+    {
+        auto result =
+            co_await m_scheduledSendService.refresh(toLiveConnectionSettings(settings), accountId);
+        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
+        {
+            m_errorCoordinator.reportFailure(settings, accountId,
+                                             QStringLiteral("Refresh scheduled messages"), *error);
+            co_return result;
+        }
+        m_errorCoordinator.reportSuccess(settings.connectionId);
+        m_cacheChangePublisher.publishCacheChange({
+            .accountId = QString::fromStdString(accountId),
+            .mailboxIds = {},
+            .queryWindows = {},
+            .searchWindows = {},
+            .mailboxTreeChanged = false,
+            .emailObjectsChanged = true,
+        });
+        co_return result;
+    }
+
+    QCoro::Task<std::variant<javelin::jmap::submission::CancelScheduledSendSummary,
+                             javelin::jmap::OperationError>>
+    ComposeService::cancelScheduledSend(
+        AccountConnectionSettings settings,
+        javelin::jmap::submission::CancelScheduledSendRequest request)
+    {
+        const ForegroundWorkScope foreground{m_workScheduler};
+        const auto accountId = request.accountId;
+        auto result = co_await m_scheduledSendService.cancel(toLiveConnectionSettings(settings),
+                                                             std::move(request));
+        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
+        {
+            m_errorCoordinator.reportFailure(settings, accountId,
+                                             QStringLiteral("Cancel scheduled message"), *error);
+            co_return result;
+        }
+        m_errorCoordinator.reportSuccess(settings.connectionId);
+        const auto& summary =
+            std::get<javelin::jmap::submission::CancelScheduledSendSummary>(result);
+        QStringList affectedMailboxIds;
+        for (const auto& mailboxId : summary.affectedMailboxIds)
+            affectedMailboxIds.push_back(QString::fromStdString(mailboxId));
+        m_cacheChangePublisher.publishCacheChange({
+            .accountId = QString::fromStdString(summary.accountId),
+            .mailboxIds = std::move(affectedMailboxIds),
+            .queryWindows = {},
+            .searchWindows = {},
+            .messageContentEmailIds = {QString::fromStdString(summary.emailId)},
+            .mailboxTreeChanged = false,
+            .emailObjectsChanged = true,
+        });
+        co_return result;
     }
 
     std::variant<std::optional<javelin::jmap::submission::DraftSnapshot>,

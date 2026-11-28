@@ -61,6 +61,21 @@ namespace
             co_return true;
         }
 
+        QCoro::Task<std::variant<javelin::jmap::submission::ScheduledSendRefreshSummary,
+                                 javelin::jmap::OperationError>>
+        refreshScheduledSends(javelin::app::AccountConnectionSettings, std::string) override
+        {
+            co_return javelin::jmap::OperationError{};
+        }
+
+        QCoro::Task<std::variant<javelin::jmap::submission::CancelScheduledSendSummary,
+                                 javelin::jmap::OperationError>>
+        cancelScheduledSend(javelin::app::AccountConnectionSettings,
+                            javelin::jmap::submission::CancelScheduledSendRequest) override
+        {
+            co_return javelin::jmap::OperationError{};
+        }
+
         QCoro::Task<std::variant<std::optional<javelin::jmap::submission::DraftSnapshot>,
                                  javelin::jmap::OperationError>>
         loadWorkingCopy(std::string) override

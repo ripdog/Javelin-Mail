@@ -54,6 +54,24 @@ namespace javelin::app
         co_return m_service.cancelDeferredSend(sendId);
     }
 
+    QCoro::Task<std::variant<javelin::jmap::submission::ScheduledSendRefreshSummary,
+                             javelin::jmap::OperationError>>
+    ComposeCommandService::refreshScheduledSends(AccountConnectionSettings settings,
+                                                 std::string accountId)
+    {
+        co_return co_await m_service.refreshScheduledSends(std::move(settings),
+                                                           std::move(accountId));
+    }
+
+    QCoro::Task<std::variant<javelin::jmap::submission::CancelScheduledSendSummary,
+                             javelin::jmap::OperationError>>
+    ComposeCommandService::cancelScheduledSend(
+        AccountConnectionSettings settings,
+        javelin::jmap::submission::CancelScheduledSendRequest request)
+    {
+        co_return co_await m_service.cancelScheduledSend(std::move(settings), std::move(request));
+    }
+
     QCoro::Task<std::variant<std::optional<javelin::jmap::submission::DraftSnapshot>,
                              javelin::jmap::OperationError>>
     ComposeCommandService::loadWorkingCopy(std::string composeSessionId)

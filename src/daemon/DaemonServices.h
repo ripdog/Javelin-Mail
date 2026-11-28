@@ -141,7 +141,8 @@ namespace javelin::jmap::cache
 namespace javelin::jmap::submission
 {
     class ComposeService;
-}
+    class ScheduledSendService;
+} // namespace javelin::jmap::submission
 namespace javelin::jmap::calendar
 {
     class CalendarCacheReader;
@@ -281,6 +282,7 @@ namespace javelin::app
             m_mailboxFilterRepository;
         std::unique_ptr<javelin::jmap::cache::SubmissionRepository> m_submissionRepository;
         std::unique_ptr<javelin::jmap::submission::ComposeService> m_jmapComposeService;
+        std::unique_ptr<javelin::jmap::submission::ScheduledSendService> m_scheduledSendService;
         std::unique_ptr<DeferredSendSubmitter> m_deferredSendSubmitter;
         std::unique_ptr<ComposeService> m_composeService;
         std::unique_ptr<ComposeCommandService> m_composeCommandService;

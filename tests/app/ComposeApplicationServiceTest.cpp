@@ -19,6 +19,7 @@
 #include "jmap/cache/SessionRepository.h"
 #include "jmap/submission/ComposeService.h"
 #include "jmap/submission/DraftSnapshotSerialization.h"
+#include "jmap/submission/ScheduledSendService.h"
 #include "jmap/sync/EmailMutationEngine.h"
 #include "jmap/sync/EmailMutationJournal.h"
 
@@ -337,6 +338,7 @@ namespace
         javelin::app::DeferredSendRepository deferredSendRepository;
         UnusedSubmitter submitter;
         javelin::app::DeferredSendService deferredSendService;
+        javelin::jmap::submission::ScheduledSendService scheduledSendService;
         javelin::app::ComposeService service;
 
         Fixture()
@@ -349,8 +351,9 @@ namespace
               deferredSendRepository(database),
               deferredSendService(deferredSendRepository, submitter, connectionProvider,
                                   undoManager),
+              scheduledSendService(database, methodTransport),
               service(jmapService, errorCoordinator, workScheduler, connectionProvider,
-                      cacheChanges, undoManager, deferredSendService)
+                      cacheChanges, undoManager, deferredSendService, scheduledSendService)
         {
             REQUIRE(directory.isValid());
             REQUIRE_FALSE(undoManager.load().has_value());

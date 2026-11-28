@@ -87,6 +87,7 @@
 #include "jmap/sieve/SieveMutationEngine.h"
 #include "jmap/sieve/SieveProtocolClient.h"
 #include "jmap/submission/ComposeService.h"
+#include "jmap/submission/ScheduledSendService.h"
 #include "jmap/sync/EmailMutationEngine.h"
 #include "jmap/sync/MailboxMutationEngine.h"
 #include "jmap/sync/MutationJournal.h"
@@ -259,6 +260,8 @@ namespace javelin::app
         m_jmapComposeService = std::make_unique<javelin::jmap::submission::ComposeService>(
             m_databaseConnection, *m_transport, *m_methodTransport, *m_messageContentClient,
             *m_emailMutationEngine);
+        m_scheduledSendService = std::make_unique<javelin::jmap::submission::ScheduledSendService>(
+            m_databaseConnection, *m_methodTransport);
         m_deferredSendSubmitter =
             std::make_unique<ComposeDeferredSendSubmitter>(*m_jmapComposeService);
         m_errorCoordinator = std::make_unique<ApplicationErrorCoordinator>(*m_accountRepository);
@@ -513,7 +516,8 @@ namespace javelin::app
         m_undoManager->setExecutor(QStringLiteral("deferred_send"), m_deferredSendService.get());
         m_composeService = std::make_unique<ComposeService>(
             *m_jmapComposeService, *m_errorCoordinator, *m_workScheduler, *m_accountRuntimeManager,
-            *m_mailQueryApplicationService, *m_undoManager, *m_deferredSendService);
+            *m_mailQueryApplicationService, *m_undoManager, *m_deferredSendService,
+            *m_scheduledSendService);
         m_composeCommandService = std::make_unique<ComposeCommandService>(*m_composeService);
         m_draftHistoryExecutor =
             std::make_unique<javelin::app::undo::DraftHistoryExecutor>(*m_composeService);
