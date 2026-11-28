@@ -1764,6 +1764,21 @@ namespace javelin::jmap::cache
             "display_time_zone,:occurrence FROM calendar_query_windows WHERE account_id=:account "
             "AND range_start < :local_end AND range_end > :local_start AND "
             "(:floating OR display_time_zone=:event_zone)"));
+        // Windows in another display time zone cannot compare local timing directly, so the
+        // projection leaves their membership alone. Any such window that held the occurrence or
+        // may now overlap it must stop reporting Current until a range refresh rematerializes
+        // it. UTC offsets span less than a day either way, which bounds the possible overlap.
+        QSqlQuery invalidateIncomparableWindows{database};
+        invalidateIncomparableWindows.prepare(QStringLiteral(
+            "UPDATE calendar_query_windows SET event_state=NULL WHERE account_id=:account AND "
+            "display_time_zone<>:event_zone AND (EXISTS (SELECT 1 FROM "
+            "calendar_window_occurrences m WHERE m.account_id=calendar_query_windows.account_id "
+            "AND m.range_start=calendar_query_windows.range_start AND "
+            "m.range_end=calendar_query_windows.range_end AND "
+            "m.display_time_zone=calendar_query_windows.display_time_zone AND "
+            "m.occurrence_id=:occurrence) OR NOT :has_instants OR (range_start < "
+            "strftime('%Y-%m-%dT%H:%M:%S',:utc_end,'+1 day') AND range_end > "
+            "strftime('%Y-%m-%dT%H:%M:%S',:utc_start,'-1 day')))"));
         const auto storedInstantMatches =
             [](const QVariant& stored, const std::optional<calendar::UtcInstant>& projected)
         {
@@ -1865,6 +1880,28 @@ namespace javelin::jmap::cache
             addToComparableWindows.bindValue(QStringLiteral(":event_zone"), eventZone);
             if (!exec(addToComparableWindows, failure,
                       QStringLiteral("Add projected occurrence to comparable windows")))
+                return failure;
+            if (floating || (eventTimingUnchanged && occurrenceTimingUnchanged))
+                continue;
+            const bool hasInstants =
+                occurrence.utcStart.has_value() && occurrence.utcEnd.has_value();
+            invalidateIncomparableWindows.bindValue(QStringLiteral(":account"),
+                                                    QString::fromStdString(std::string{accountId}));
+            invalidateIncomparableWindows.bindValue(QStringLiteral(":event_zone"), eventZone);
+            invalidateIncomparableWindows.bindValue(QStringLiteral(":occurrence"),
+                                                    QString::fromStdString(occurrence.id));
+            invalidateIncomparableWindows.bindValue(QStringLiteral(":has_instants"),
+                                                    hasInstants ? 1 : 0);
+            invalidateIncomparableWindows.bindValue(
+                QStringLiteral(":utc_start"),
+                hasInstants ? QVariant{QString::fromStdString(occurrence.utcStart->value)}
+                            : QVariant{});
+            invalidateIncomparableWindows.bindValue(
+                QStringLiteral(":utc_end"),
+                hasInstants ? QVariant{QString::fromStdString(occurrence.utcEnd->value)}
+                            : QVariant{});
+            if (!exec(invalidateIncomparableWindows, failure,
+                      QStringLiteral("Invalidate incomparable projected occurrence windows")))
                 return failure;
         }
 

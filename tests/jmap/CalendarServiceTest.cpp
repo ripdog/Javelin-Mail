@@ -2313,7 +2313,8 @@ TEST_CASE("moving a single event keeps exact windows readable after acceptance",
         std::get<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(other);
     REQUIRE(otherWindow.has_value());
     CHECK(otherWindow->freshness == javelin::jmap::cache::CalendarWindowFreshness::Stale);
-    CHECK(otherWindow->window.eventState == "event-state");
+    // Its state is cleared so that no later token can make the old membership look current.
+    CHECK(otherWindow->window.eventState.empty());
 }
 
 TEST_CASE("creating a single event keeps exact windows readable after acceptance",
