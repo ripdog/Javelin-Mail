@@ -788,7 +788,8 @@ TEST_CASE("scheduled submission uses HOLDUNTIL and validates the server delay li
                           .to = {{.name = std::nullopt, .email = "to@example.test"}},
                           .cc = {{.name = std::nullopt, .email = "cc@example.test"}},
                           .bcc = {{.name = std::nullopt, .email = "bcc@example.test"},
-                                  {.name = std::nullopt, .email = "TO@Example.test"}},
+                                  {.name = std::nullopt, .email = "to@Example.TEST"},
+                                  {.name = std::nullopt, .email = "TO@example.test"}},
                           .subject = "Scheduled send",
                           .plainTextBody = "Body",
                           .htmlBody = "<p>Body</p>",
@@ -809,8 +810,10 @@ TEST_CASE("scheduled submission uses HOLDUNTIL and validates the server delay li
     CHECK(request.contains("\"email\":\"to@example.test\""));
     CHECK(request.contains("\"email\":\"cc@example.test\""));
     CHECK(request.contains("\"email\":\"bcc@example.test\""));
-    // RFC 8621 7: a case variant of an address already in To is the same envelope recipient.
-    CHECK_FALSE(request.contains("TO@Example.test"));
+    // RFC 8621 7 with RFC 5321 2.4: a domain case variant of an address already in To is the
+    // same envelope recipient, while a local-part case variant is a different one.
+    CHECK_FALSE(request.contains("to@Example.TEST"));
+    CHECK(request.contains("\"email\":\"TO@example.test\""));
 
     const auto tooLate = service.validateScheduledSend(
         "account-2", std::chrono::system_clock::now() + std::chrono::hours{25});

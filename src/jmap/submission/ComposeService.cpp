@@ -901,6 +901,17 @@ namespace javelin::jmap::submission
                                       : std::string{"application/octet-stream"};
         }
 
+        // Identifies an envelope recipient: the local part exactly as written, the domain without
+        // case (RFC 5321 2.4).
+        [[nodiscard]] std::string envelopeRecipientKey(const std::string_view email)
+        {
+            const auto separator = email.rfind('@');
+            if (separator == std::string_view::npos)
+                return std::string{email};
+            return std::string{email.substr(0, separator + 1)} +
+                   QString::fromUtf8(email.substr(separator + 1)).toCaseFolded().toStdString();
+        }
+
     } // namespace
 
     ComposeService::ComposeService(javelin::jmap::cache::DatabaseConnection& connection,
@@ -2057,14 +2068,11 @@ namespace javelin::jmap::submission
             {
                 for (const auto& address : addresses)
                 {
-                    // RFC 8621 7: the envelope holds the deduplicated set of addresses. Mail
-                    // systems treat addresses case-insensitively in practice, so the first
-                    // spelling is kept on the wire and later case variants are dropped.
+                    // RFC 8621 7: the envelope holds the deduplicated set of addresses. Only the
+                    // domain is case-insensitive; RFC 5321 4.1.2 leaves the local part's case to
+                    // the receiving host, so a variant that differs there is a distinct recipient.
                     if (!address.email.empty() &&
-                        recipients
-                            .insert(
-                                QString::fromStdString(address.email).toCaseFolded().toStdString())
-                            .second)
+                        recipients.insert(envelopeRecipientKey(address.email)).second)
                     {
                         envelope.rcptTo.push_back(javelin::jmap::api::EnvelopeAddress{
                             .email = address.email,
