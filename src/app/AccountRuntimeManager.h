@@ -127,7 +127,9 @@ namespace javelin::app
         void applyAccountConfiguration(const std::string& accountId);
         void scheduleNotificationBaselineRetry(const std::string& accountId);
         void refreshConfiguredSessions();
-        void startSessionRefresh(const std::string& ownerAccountId,
+        // Returns false when the refetch was skipped because one is already in flight or the
+        // network is unreachable.
+        bool startSessionRefresh(const std::string& ownerAccountId,
                                  const AccountConnectionSettings& settings);
         void connectCoordinator(const std::string& accountId, AccountSyncCoordinator& coordinator);
 
@@ -153,7 +155,12 @@ namespace javelin::app
         struct KnownSessionState
         {
             std::string apiUrl;
-            std::string state;
+            // The state of the stored Session resource.
+            std::string fetchedState;
+            // The last response sessionState a refetch was started for. A Session resource
+            // that lags behind its method responses keeps reporting an older fetchedState, so
+            // this stays across refetches to refetch only once per observed state.
+            std::optional<std::string> observedState;
         };
         std::unordered_map<std::string, KnownSessionState> m_knownSessionStates;
         bool m_networkReachable = true;

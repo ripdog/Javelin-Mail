@@ -35,6 +35,7 @@
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QUrl>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -78,13 +79,25 @@ namespace
         return predicate();
     }
 
-    class RejectingResourceTransport final : public javelin::jmap::api::AbstractTransport
+    // Serves the Session resource when a test provides one and rejects every other request.
+    class ResourceTransport final : public javelin::jmap::api::AbstractTransport
     {
       public:
+        std::optional<std::string> sessionBody;
+        std::size_t sessionRequests = 0;
+
         [[nodiscard]] QCoro::Task<javelin::jmap::api::TransportResult>
         send(javelin::jmap::api::HttpRequest request) override
         {
-            Q_UNUSED(request);
+            if (sessionBody.has_value() &&
+                request.url == QUrl{QStringLiteral("https://example.test/.well-known/jmap")})
+            {
+                ++sessionRequests;
+                co_return javelin::jmap::api::HttpResponse{
+                    .statusCode = 200,
+                    .body = QByteArray::fromStdString(*sessionBody),
+                };
+            }
             co_return javelin::jmap::api::TransportError{
                 .code = javelin::jmap::api::TransportErrorCode::NetworkFailure,
                 .message = "Unexpected resource request in mail-query admission test",
@@ -247,7 +260,7 @@ namespace
     {
         QTemporaryDir directory;
         javelin::jmap::cache::DatabaseConnection database;
-        RejectingResourceTransport resourceTransport;
+        ResourceTransport resourceTransport;
         DelayedQueryTransport methodTransport;
         javelin::jmap::SessionRefreshClient sessionRefresh;
         javelin::jmap::AccountBootstrapClient bootstrap;
@@ -770,4 +783,56 @@ TEST_CASE("runtime mailbox publication hydrates the exact query identity",
     fixture.runtime.cacheCommitted(change);
     CHECK(coordinator.pendingThreadCount("account-1") == 1);
     fixture.service.setThreadMaterializationCoordinator(nullptr);
+}
+
+TEST_CASE("a Session resource lagging behind method responses is refetched once per state",
+          "[app][session]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    Fixture fixture;
+    // The Session resource still reports the cached state after every refetch.
+    fixture.resourceTransport.sessionBody = R"({
+        "capabilities": {
+            "urn:ietf:params:jmap:core": {
+                "maxSizeUpload": 50000000, "maxConcurrentUpload": 4, "maxSizeRequest": 1048576,
+                "maxConcurrentRequests": 4, "maxCallsInRequest": 16, "maxObjectsInGet": 100,
+                "maxObjectsInSet": 100, "collationAlgorithms": []
+            },
+            "urn:ietf:params:jmap:mail": {}
+        },
+        "accounts": {
+            "remote-1": {
+                "name": "Personal", "isPersonal": true, "isReadOnly": false,
+                "accountCapabilities": {"urn:ietf:params:jmap:mail": {}}
+            }
+        },
+        "primaryAccounts": {"urn:ietf:params:jmap:mail": "remote-1"},
+        "username": "user@example.test",
+        "apiUrl": "https://example.test/jmap",
+        "downloadUrl": "https://example.test/download/{accountId}/{blobId}/{name}?type={type}",
+        "uploadUrl": "https://example.test/upload/{accountId}",
+        "eventSourceUrl": "https://example.test/eventsource",
+        "state": "session-state"
+    })";
+    std::size_t refreshed = 0;
+    QObject::connect(&fixture.runtime, &javelin::app::AccountRuntimeManager::sessionRefreshed,
+                     &fixture.runtime, [&refreshed] { ++refreshed; });
+    const std::string apiUrl = "https://example.test/jmap";
+
+    fixture.runtime.observeSessionState(apiUrl, "session-state-2");
+    REQUIRE(waitUntil([&refreshed] { return refreshed == 1; }));
+    CHECK(fixture.resourceTransport.sessionRequests == 1);
+
+    // Responses keep reporting the newer state the refetched Session does not have yet.
+    fixture.runtime.observeSessionState(apiUrl, "session-state-2");
+    fixture.runtime.observeSessionState(apiUrl, "session-state-2");
+    fixture.runtime.observeSessionState(apiUrl, "session-state");
+    CHECK_FALSE(waitUntil([&refreshed] { return refreshed > 1; }, 200));
+    CHECK(fixture.resourceTransport.sessionRequests == 1);
+
+    // A further state change is still noticed.
+    fixture.runtime.observeSessionState(apiUrl, "session-state-3");
+    REQUIRE(waitUntil([&refreshed] { return refreshed == 2; }));
+    CHECK(fixture.resourceTransport.sessionRequests == 2);
 }

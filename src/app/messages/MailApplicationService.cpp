@@ -1247,29 +1247,32 @@ namespace javelin::app
                             .emplace(ownerAccountId,
                                      KnownSessionState{
                                          .apiUrl = (*session)->apiUrl,
-                                         .state = (*session)->state,
+                                         .fetchedState = (*session)->state,
+                                         .observedState = std::nullopt,
                                      })
                             .first;
             }
-            if (known->second.apiUrl != apiUrl || known->second.state == sessionState)
+            if (known->second.apiUrl != apiUrl || known->second.fetchedState == sessionState ||
+                known->second.observedState == sessionState)
                 continue;
             qInfo().noquote() << "JMAP Session state changed; refetching the Session"
                               << QString::fromStdString(ownerAccountId)
-                              << QString::fromStdString(known->second.state)
+                              << QString::fromStdString(known->second.fetchedState)
                               << QString::fromStdString(sessionState);
             // Refetch once per observed state, so a server whose Session resource lags behind its
-            // method responses cannot cause a refresh loop.
-            known->second.state = sessionState;
-            startSessionRefresh(ownerAccountId, configuration.settings);
+            // method responses cannot cause a refresh loop. A skipped refetch leaves the state
+            // unobserved so a later response retries it.
+            if (startSessionRefresh(ownerAccountId, configuration.settings))
+                known->second.observedState = sessionState;
         }
     }
 
-    void AccountRuntimeManager::startSessionRefresh(const std::string& ownerAccountId,
+    bool AccountRuntimeManager::startSessionRefresh(const std::string& ownerAccountId,
                                                     const AccountConnectionSettings& settings)
     {
         if (!m_networkReachable || !m_sessionRefreshesInFlight.insert(ownerAccountId).second)
         {
-            return;
+            return false;
         }
 
         const auto accountResult = m_accountRepository.findById(ownerAccountId);
@@ -1278,7 +1281,7 @@ namespace javelin::app
             m_sessionRefreshesInFlight.erase(ownerAccountId);
             qWarning().noquote() << "JMAP startup account identity lookup failed"
                                  << QString::fromStdString(ownerAccountId) << error->message;
-            return;
+            return true;
         }
         const auto& account =
             std::get<std::optional<javelin::jmap::cache::CachedAccount>>(accountResult);
@@ -1287,7 +1290,7 @@ namespace javelin::app
             m_sessionRefreshesInFlight.erase(ownerAccountId);
             qWarning().noquote() << "JMAP startup account has no remote identity"
                                  << QString::fromStdString(ownerAccountId);
-            return;
+            return true;
         }
 
         m_workScheduler.beginForegroundWork();
@@ -1313,7 +1316,23 @@ namespace javelin::app
                 }
 
                 m_errorCoordinator.reportSuccess(appliedSettings.connectionId);
-                m_knownSessionStates.erase(ownerAccountId);
+                if (const auto known = m_knownSessionStates.find(ownerAccountId);
+                    known != m_knownSessionStates.end())
+                {
+                    javelin::jmap::cache::SessionRepository sessions{m_databaseConnection};
+                    const auto loaded = sessions.load(ownerAccountId);
+                    const auto* session =
+                        std::get_if<std::optional<javelin::jmap::api::Session>>(&loaded);
+                    if (session != nullptr && session->has_value())
+                    {
+                        known->second.apiUrl = (*session)->apiUrl;
+                        known->second.fetchedState = (*session)->state;
+                    }
+                    else
+                    {
+                        m_knownSessionStates.erase(known);
+                    }
+                }
 
                 const auto& summary = std::get<javelin::jmap::SessionRefreshSummary>(result);
                 qInfo() << "JMAP startup session discovered"
@@ -1329,6 +1348,7 @@ namespace javelin::app
                 Q_EMIT sessionRefreshed(QString::fromStdString(ownerAccountId));
                 m_workScheduler.endForegroundWork();
             });
+        return true;
     }
 
     void
