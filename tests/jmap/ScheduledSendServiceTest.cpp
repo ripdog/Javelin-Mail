@@ -388,10 +388,12 @@ namespace
             R"(["EmailSubmission/set",{"accountId":"account-1","oldState":"submission-1","newState":"submission-2","created":{},"notCreated":{},"updated":{"submission-1":null},"notUpdated":{}},"cancel-send"],["Email/set",{"accountId":"account-1","oldState":"email-1","newState":"email-2","created":{},"updated":{"email-1":null},"destroyed":[],"notCreated":{},"notUpdated":{},"notDestroyed":{}},"cancel-send"])");
     }
 
-    [[nodiscard]] javelin::jmap::api::HttpResponse cancelRefused()
+    [[nodiscard]] javelin::jmap::api::HttpResponse
+    cancelRefused(const std::string& type = "cannotUnsend")
     {
         return response(
-            R"(["EmailSubmission/set",{"accountId":"account-1","oldState":"submission-1","newState":"submission-1","created":{},"notCreated":{},"updated":{},"notUpdated":{"submission-1":{"type":"cannotUnsend"}}},"cancel-send"])");
+            R"(["EmailSubmission/set",{"accountId":"account-1","oldState":"submission-1","newState":"submission-1","created":{},"notCreated":{},"updated":{},"notUpdated":{"submission-1":{"type":")" +
+            type + R"("}}},"cancel-send"])");
     }
 
     [[nodiscard]] javelin::jmap::submission::CancelScheduledSendRequest cancelRequest()
@@ -637,6 +639,65 @@ TEST_CASE("a cancellation refused with cannotUnsend restores the sent message",
     CHECK(restored.mailboxIds == std::vector<std::string>{"sent"});
     CHECK_FALSE(std::ranges::contains(restored.keywords, "$draft"));
     CHECK(fixture.emailMutations("email-1").empty());
+    for (const auto status :
+         {MutationStatus::Pending, MutationStatus::InFlight, MutationStatus::Unknown})
+        CHECK(fixture.submissionMutations(status).empty());
+}
+
+TEST_CASE("a refused cancellation undoes only its own Email change",
+          "[jmap][submission][scheduled][consistency]")
+{
+    Fixture fixture;
+    fixture.storeSubmissions(
+        {pendingSubmission("submission-1", "email-1", "2026-12-02T09:00:00Z")});
+    fixture.transport.results = {cancelRefused("forbidden")};
+    fixture.transport.beforeReturn = [&fixture]
+    {
+        // While the cancellation is in flight an Email refresh flags the message and the user
+        // marks it answered.
+        auto refreshed = fixture.cachedEmail("email-1");
+        refreshed.keywords.push_back("$flagged");
+        javelin::jmap::cache::EmailRepository emails{*fixture.connection};
+        REQUIRE_FALSE(emails.upsertMany(accountId, {refreshed}).has_value());
+        const javelin::jmap::sync::EmailMutationRecord answered{
+            .mutationId = "answer-email-1",
+            .operationGroupId = std::nullopt,
+            .accountId = accountId,
+            .status = MutationStatus::Pending,
+            .patch =
+                {
+                    .emailId = "email-1",
+                    .addMailboxIds = {},
+                    .removeMailboxIds = {},
+                    .addKeywords = {"$answered"},
+                    .removeKeywords = {},
+                    .destroy = false,
+                },
+            .baseMailboxIds = refreshed.mailboxIds,
+            .baseKeywords = refreshed.keywords,
+            .baseState = std::nullopt,
+            .acceptedState = std::nullopt,
+            .errorJson = std::nullopt,
+        };
+        javelin::jmap::sync::EmailMutationJournal journal{*fixture.connection};
+        REQUIRE_FALSE(
+            journal
+                .queue(answered, javelin::jmap::sync::projectEmailMutations(refreshed, {answered}))
+                .has_value());
+    };
+
+    const auto result = QCoro::waitFor(fixture.service->cancel(liveSettings(), cancelRequest()));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+    CHECK(std::get<javelin::jmap::OperationError>(result).code ==
+          javelin::jmap::OperationErrorCode::Conflict);
+    CHECK(fixture.scheduledEmailIds() == std::vector<std::string>{"email-1"});
+    const auto restored = fixture.cachedEmail("email-1");
+    CHECK(restored.mailboxIds == std::vector<std::string>{"sent"});
+    CHECK(restored.keywords == std::vector<std::string>{"$answered", "$flagged", "$seen"});
+    const auto remaining = fixture.emailMutations("email-1");
+    REQUIRE(remaining.size() == 1);
+    CHECK(remaining.front().mutationId == "answer-email-1");
     for (const auto status :
          {MutationStatus::Pending, MutationStatus::InFlight, MutationStatus::Unknown})
         CHECK(fixture.submissionMutations(status).empty());
