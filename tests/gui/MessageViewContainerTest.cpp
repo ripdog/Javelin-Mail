@@ -16,7 +16,9 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QPromise>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTextBrowser>
 #include <QUrl>
@@ -445,6 +447,101 @@ TEST_CASE("message view keeps a one-off remote content load across cache refresh
     processMessageViewEvents();
     CHECK_FALSE(htmlView->remoteContentEnabled());
     CHECK(banner->isVisible());
+
+    if (previousConfigHome.isNull())
+    {
+        qunsetenv("XDG_CONFIG_HOME");
+    }
+    else
+    {
+        qputenv("XDG_CONFIG_HOME", previousConfigHome);
+    }
+}
+
+TEST_CASE("message view keeps a translation across cache refreshes of the same body",
+          "[qtwebengine][gui][message-view][translation]")
+{
+    QTemporaryDir temporaryDirectory;
+    REQUIRE(temporaryDirectory.isValid());
+
+    const QByteArray previousConfigHome = qgetenv("XDG_CONFIG_HOME");
+    qputenv("XDG_CONFIG_HOME", temporaryDirectory.path().toUtf8());
+
+    // Translation preferences live in QSettings; keep them in the temporary directory.
+    QCoreApplication::setOrganizationName(QStringLiteral("Javelin Mail Tests"));
+    QCoreApplication::setApplicationName(QStringLiteral("message-view-tests"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, temporaryDirectory.path());
+
+    javelin::gui::settings::GuiSettings settings{javelin::protocol::SettingsSnapshot{}};
+    javelin::gui::translation::TranslationSettingsStore translationSettings;
+    javelin::gui::translation::TranslationCache translationCache{
+        temporaryDirectory.filePath(QStringLiteral("translations.sqlite"))};
+    QNetworkAccessManager networkAccessManager;
+    // The translation is served from the seeded cache; refuse any provider request locally.
+    networkAccessManager.setProxy(
+        QNetworkProxy{QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 9});
+    javelin::gui::translation::GoogleTranslationBackend googleBackend{networkAccessManager};
+    javelin::gui::translation::TranslationService translationService{
+        translationSettings, translationCache, googleBackend, std::string{}};
+    REQUIRE(translationService.isEnabled());
+    REQUIRE_FALSE(translationCache
+                      .upsert({{
+                          .provider = javelin::gui::translation::TranslationProvider::Google,
+                          .sourceLanguage = QStringLiteral("auto"),
+                          .targetLanguage = translationService.targetLanguage(),
+                          .backendRevision = googleBackend.revision({}, {}),
+                          .inputText = QStringLiteral("Bonjour"),
+                          .translatedText = QStringLiteral("Hello"),
+                      }})
+                      .has_value());
+    EmptyContactReader contactReader;
+    javelin::jmap::contacts::ContactIdentityLookup contactIdentityLookup{contactReader};
+
+    javelin::jmap::cache::MessageViewSnapshot snapshot;
+    snapshot.email.id = "email-1";
+    snapshot.email.receivedAt = "2026-12-01T08:00:00Z";
+    snapshot.email.subject = "Salut";
+    snapshot.plainTextBody = javelin::jmap::cache::MessageBody{
+        .kind = javelin::jmap::cache::MessageBodyKind::PlainText,
+        .partId = "1",
+        .isTruncated = false,
+        .value = "Bonjour",
+    };
+    StaticMessageViewReader reader{std::move(snapshot)};
+
+    javelin::gui::messageview::MessageViewContainer view{settings, translationService,
+                                                         contactIdentityLookup};
+    view.show();
+    view.setSelection(reader, std::string{"account-1"}, std::string{"inbox"},
+                      std::string{"email-1"}, std::nullopt);
+    processMessageViewEvents();
+
+    auto* plainTextView = view.findChild<QTextBrowser*>();
+    auto* banner = view.findChild<KMessageWidget*>(QStringLiteral("messageTranslationBanner"));
+    auto* translate = view.findChild<QAction*>(QStringLiteral("messageTranslate"));
+    REQUIRE(plainTextView != nullptr);
+    REQUIRE(banner != nullptr);
+    REQUIRE(translate != nullptr);
+    REQUIRE(plainTextView->toPlainText() == QStringLiteral("Bonjour"));
+
+    // A refresh that lands while the translation is still being applied must not discard it.
+    translate->trigger();
+    view.refresh(reader);
+    processMessageViewEvents();
+    CHECK(plainTextView->toPlainText() == QStringLiteral("Hello"));
+    CHECK(banner->isVisible());
+    CHECK(translate->text() == QStringLiteral("Show original"));
+
+    view.refresh(reader);
+    processMessageViewEvents();
+    CHECK(plainTextView->toPlainText() == QStringLiteral("Hello"));
+    CHECK(banner->isVisible());
+    CHECK(translate->text() == QStringLiteral("Show original"));
+
+    translate->trigger();
+    processMessageViewEvents();
+    CHECK(plainTextView->toPlainText() == QStringLiteral("Bonjour"));
 
     if (previousConfigHome.isNull())
     {

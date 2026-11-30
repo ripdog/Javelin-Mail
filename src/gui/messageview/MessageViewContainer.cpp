@@ -585,7 +585,9 @@ namespace javelin::gui::messageview
         m_translationBanner =
             makeBanner(KMessageWidget::Information,
                        QIcon::fromTheme(QStringLiteral("preferences-desktop-locale")));
+        m_translationBanner->setObjectName(QStringLiteral("messageTranslationBanner"));
         m_translateAction = new QAction(i18nc("@action:button", "Translate"), this);
+        m_translateAction->setObjectName(QStringLiteral("messageTranslate"));
         m_translationBanner->addAction(m_translateAction);
         connect(m_translateAction, &QAction::triggered, this,
                 [this]() { translateCurrentMessage(); });
@@ -1002,8 +1004,9 @@ namespace javelin::gui::messageview
 
     void MessageViewContainer::refresh(javelin::jmap::cache::MessageViewReader& messageViewReader)
     {
+        // Translation state belongs to the rendered body; updatePresentation resets it only when
+        // the refreshed snapshot actually reloads that body.
         m_errorMessage.clear();
-        m_translationController->reset();
         m_loading = m_emailId.has_value();
         updatePresentation(false);
         startSnapshotLoad(messageViewReader, false);
