@@ -236,12 +236,32 @@ namespace javelin::jmap::cache::migrations
                             "blob_id TEXT NOT NULL,is_active INTEGER NOT NULL DEFAULT 0 "
                             "CHECK(is_active IN (0,1)),"
                             "PRIMARY KEY(account_id,script_id)) STRICT"),
-                        // Earlier versions kept only the effective list, which is the closest
-                        // available confirmed snapshot.
+                        // Earlier versions kept only the effective list, which includes the
+                        // projections of active mutations. Each active mutation recorded the
+                        // whole effective list it was queued over, so the oldest one's base
+                        // predates every active projection.
+                        QStringLiteral(
+                            "WITH oldest AS (SELECT account_id,payload_json,ROW_NUMBER() OVER "
+                            "(PARTITION BY account_id ORDER BY sequence) AS position FROM "
+                            "mutation_journal WHERE data_type='SieveScript' AND "
+                            "mutation_kind='sieve_script_set' AND status IN "
+                            "('pending','in_flight','unknown')) "
+                            "INSERT INTO sieve_confirmed_scripts(account_id,script_id,name,blob_id,"
+                            "is_active) SELECT oldest.account_id,json_extract(base.value,'$.id'),"
+                            "COALESCE(json_extract(base.value,'$.name'),''),"
+                            "json_extract(base.value,'$.blobId'),"
+                            "CASE WHEN json_extract(base.value,'$.isActive') THEN 1 ELSE 0 END "
+                            "FROM oldest,json_each(oldest.payload_json,'$.baseScripts') AS base "
+                            "WHERE oldest.position=1"),
+                        // Without an active mutation the effective list is the confirmed one.
                         QStringLiteral(
                             "INSERT INTO sieve_confirmed_scripts(account_id,script_id,name,blob_id,"
                             "is_active) SELECT account_id,script_id,name,blob_id,is_active FROM "
-                            "sieve_scripts"),
+                            "sieve_scripts AS effective WHERE NOT EXISTS (SELECT 1 FROM "
+                            "mutation_journal AS journal WHERE journal.account_id="
+                            "effective.account_id AND journal.data_type='SieveScript' AND "
+                            "journal.mutation_kind='sieve_script_set' AND journal.status IN "
+                            "('pending','in_flight','unknown'))"),
                     },
             },
             MigrationStep{

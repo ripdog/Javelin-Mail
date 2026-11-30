@@ -1825,3 +1825,88 @@ TEST_CASE("submission schedule migration preserves cached submissions",
     CHECK(preserved.value(4).isNull());
     CHECK_FALSE(preserved.next());
 }
+
+TEST_CASE("confirmed Sieve script migration excludes active mutation projections",
+          "[jmap][cache][database][sieve][migration]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+
+    QTemporaryDir temporaryDir;
+    REQUIRE(temporaryDir.isValid());
+    const QString databasePath =
+        temporaryDir.filePath(QStringLiteral("sieve-confirmed-scripts-cache.sqlite3"));
+    const QString fixtureConnectionName = makeConnectionName();
+    {
+        QSqlDatabase fixture =
+            QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), fixtureConnectionName);
+        fixture.setDatabaseName(databasePath);
+        REQUIRE(fixture.open());
+
+        const auto currentRunner = javelin::jmap::cache::createDefaultMigrationRunner();
+        const auto confirmedScripts = std::ranges::find_if(
+            currentRunner.steps(), [](const auto& step) { return step.version == 79; });
+        REQUIRE(confirmedScripts != currentRunner.steps().end());
+        std::vector<javelin::jmap::cache::MigrationStep> legacySteps{currentRunner.steps().begin(),
+                                                                     confirmedScripts};
+        const javelin::jmap::cache::MigrationRunner legacyRunner{std::move(legacySteps)};
+        REQUIRE_FALSE(legacyRunner.migrate(fixture).has_value());
+
+        QSqlQuery seed{fixture};
+        for (const auto* account : {"account-1", "account-2"})
+        {
+            REQUIRE(seed.exec(
+                QStringLiteral("INSERT INTO accounts(account_id,email_address,session_url,"
+                               "is_primary) VALUES('%1','%1@example.test','https://example.test/"
+                               "jmap',0)")
+                    .arg(QLatin1StringView{account})));
+        }
+        // account-1 shows a pending rename of script-1 and a pending create over its confirmed
+        // list; account-2 has no active mutation.
+        REQUIRE(seed.exec(QStringLiteral(
+            "INSERT INTO sieve_scripts(account_id,script_id,name,blob_id,is_active) VALUES "
+            "('account-1','script-1','Renamed','blob-1b',1),"
+            "('account-1','local-create','Created','blob-new',0),"
+            "('account-2','script-2','Vacation','blob-2',0)")));
+        REQUIRE(seed.exec(QStringLiteral(
+            "INSERT INTO mutation_journal(mutation_id,account_id,data_type,object_id,"
+            "mutation_kind,status,payload_json,sequence) VALUES "
+            "('rename','account-1','SieveScript','script-1','sieve_script_set','unknown',"
+            "'{\"kind\":\"update\",\"baseScripts\":[{\"id\":\"script-1\",\"name\":\"Original\","
+            "\"blobId\":\"blob-1\",\"isActive\":true}],\"projectedScripts\":[{\"id\":"
+            "\"script-1\",\"name\":\"Renamed\",\"blobId\":\"blob-1b\",\"isActive\":true}]}',1),"
+            "('create','account-1','SieveScript','local-create','sieve_script_set','pending',"
+            "'{\"kind\":\"create\",\"baseScripts\":[{\"id\":\"script-1\",\"name\":\"Renamed\","
+            "\"blobId\":\"blob-1b\",\"isActive\":true}],\"projectedScripts\":[{\"id\":"
+            "\"script-1\",\"name\":\"Renamed\",\"blobId\":\"blob-1b\",\"isActive\":true},{\"id\":"
+            "\"local-create\",\"name\":\"Created\",\"blobId\":\"blob-new\",\"isActive\":false}]}',"
+            "2)")));
+        seed.finish();
+        fixture.close();
+    }
+    QSqlDatabase::removeDatabase(fixtureConnectionName);
+
+    auto migratedResult = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = makeConnectionName(),
+        .databasePath = databasePath,
+    });
+    if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&migratedResult))
+        FAIL(error->message.toStdString());
+    auto migrated = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(migratedResult));
+
+    QSqlQuery confirmed{migrated.database()};
+    REQUIRE(
+        confirmed.exec(QStringLiteral("SELECT account_id,script_id,name,blob_id,is_active FROM "
+                                      "sieve_confirmed_scripts ORDER BY account_id,script_id")));
+    REQUIRE(confirmed.next());
+    CHECK(confirmed.value(0).toString() == QStringLiteral("account-1"));
+    CHECK(confirmed.value(1).toString() == QStringLiteral("script-1"));
+    CHECK(confirmed.value(2).toString() == QStringLiteral("Original"));
+    CHECK(confirmed.value(3).toString() == QStringLiteral("blob-1"));
+    CHECK(confirmed.value(4).toInt() == 1);
+    REQUIRE(confirmed.next());
+    CHECK(confirmed.value(0).toString() == QStringLiteral("account-2"));
+    CHECK(confirmed.value(1).toString() == QStringLiteral("script-2"));
+    CHECK(confirmed.value(2).toString() == QStringLiteral("Vacation"));
+    CHECK_FALSE(confirmed.next());
+}
