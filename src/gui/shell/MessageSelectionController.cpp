@@ -202,8 +202,12 @@ namespace javelin::gui::shell
             const auto mailboxIdValue =
                 mailboxId.has_value() ? std::optional<QString>{QString::fromStdString(*mailboxId)}
                                       : std::optional<QString>{std::nullopt};
-            const auto mailboxIndex = javelin::gui::mailboxes::findMailboxIndexForSelection(
-                m_mailboxModel, QString::fromStdString(*accountId), mailboxIdValue);
+            const auto account = QString::fromStdString(*accountId);
+            const auto mailboxIndex = javelin::gui::mailboxes::indexRepresentsSelection(
+                                          m_mailboxView.currentIndex(), account, mailboxIdValue)
+                                          ? m_mailboxView.currentIndex()
+                                          : javelin::gui::mailboxes::findMailboxIndexForSelection(
+                                                m_mailboxModel, account, mailboxIdValue);
             if (mailboxIndex.isValid())
             {
                 m_mailboxView.setCurrentIndex(mailboxIndex);

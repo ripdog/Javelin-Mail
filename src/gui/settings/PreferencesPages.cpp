@@ -133,6 +133,8 @@ namespace javelin::gui::settings
              .checkedMailboxIds = {},
              .preferenceColumns = true,
              .includeHidden = true,
+             .showFavourites = false,
+             .favouriteMailboxes = {},
              .accountDisplayName = [&settings](const QStringView accountId)
              { return settings.accountForCachedId(accountId).displayName; }},
             m_treeView);

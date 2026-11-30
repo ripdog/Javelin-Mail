@@ -43,9 +43,14 @@ namespace javelin::gui::shell
         if (auto* mailbox = std::get_if<MailboxTabState>(&tab->content);
             mailbox != nullptr && mailbox->session != nullptr)
         {
+            const auto accountId = QString::fromStdString(mailbox->session->accountId());
+            const std::optional<QString> mailboxId{
+                QString::fromStdString(mailbox->session->mailboxId())};
+            if (javelin::gui::mailboxes::indexRepresentsSelection(m_mailboxView.currentIndex(),
+                                                                  accountId, mailboxId))
+                return;
             const auto index = javelin::gui::mailboxes::findMailboxIndexForSelection(
-                m_mailboxModel, QString::fromStdString(mailbox->session->accountId()),
-                std::optional<QString>{QString::fromStdString(mailbox->session->mailboxId())});
+                m_mailboxModel, accountId, mailboxId);
             if (index.isValid())
             {
                 m_mailboxView.setCurrentIndex(index);

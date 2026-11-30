@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gui/mailboxes/MailboxFavourites.h"
 #include "gui/messages/MessageDragPayload.h"
 #include "jmap/cache/AccountReadRepository.h"
 #include "jmap/cache/MailboxReadRepository.h"
@@ -12,6 +13,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <unordered_map>
 #include <variant>
 #include <vector>
@@ -51,6 +54,10 @@ namespace javelin::gui::mailboxes
             QStringList checkedMailboxIds;
             bool preferenceColumns = false;
             bool includeHidden = false;
+            /// Presents favourite mailboxes as shortcut rows in a Favourites group above the
+            /// account roots.
+            bool showFavourites = false;
+            std::set<FavouriteMailbox> favouriteMailboxes;
             std::function<QString(QStringView)> accountDisplayName;
         };
 
@@ -64,6 +71,10 @@ namespace javelin::gui::mailboxes
             MailboxNameRole = Qt::UserRole + 6,
             MailboxHiddenRole = Qt::UserRole + 7,
             MailboxPendingCreateRole = Qt::UserRole + 8,
+            /// True for every row that represents a favourite mailbox, canonical or shortcut.
+            MailboxFavouriteRole = Qt::UserRole + 9,
+            /// True only for the shortcut rows inside the Favourites group.
+            FavouriteShortcutRole = Qt::UserRole + 10,
         };
 
         enum class ConnectionStatus
@@ -114,6 +125,7 @@ namespace javelin::gui::mailboxes
         setMailboxPreferences(std::unordered_map<std::string, MailboxPreferenceState> preferences);
         [[nodiscard]] std::unordered_map<std::string, MailboxPreferenceState>
         mailboxPreferences() const;
+        void setFavouriteMailboxes(std::set<FavouriteMailbox> favourites);
         void setConnectionStatus(QStringView accountId, ConnectionStatus status);
 
       Q_SIGNALS:
@@ -131,6 +143,7 @@ namespace javelin::gui::mailboxes
             enum class Kind
             {
                 Account,
+                FavouritesGroup,
                 Mailbox,
                 Separator,
             };
@@ -146,6 +159,10 @@ namespace javelin::gui::mailboxes
             bool subscribed = true;
             bool pendingCreate = false;
             bool mayAddItems = false;
+            bool favourite = false;
+            bool favouriteShortcut = false;
+            // Set only on favourite shortcuts when several accounts are presented.
+            std::string accountLabel;
             MailboxPreferenceState preferences;
             Node* parent = nullptr;
             std::vector<std::unique_ptr<Node>> children;

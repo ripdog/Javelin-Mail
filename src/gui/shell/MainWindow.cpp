@@ -20,6 +20,7 @@
 #include "gui/developer/DeveloperOptionsDialog.h"
 #include "gui/identity/IdentityManagerDialog.h"
 #include "gui/logging/LogViewerDialog.h"
+#include "gui/mailboxes/MailboxFavourites.h"
 #include "gui/mailboxes/MailboxPresentation.h"
 #include "gui/mailboxes/MailboxPropertiesDialog.h"
 #include "gui/mailboxes/MailboxSelection.h"
@@ -1575,9 +1576,13 @@ namespace javelin::gui::shell
              .showAccount = true,
              .checkable = false,
              .checkedMailboxIds = {},
+             .showFavourites = true,
+             .favouriteMailboxes = javelin::gui::mailboxes::favouriteMailboxSet(
+                 m_settings.workspaceSettings().favouriteMailboxes),
              .accountDisplayName = [this](const QStringView accountId)
              { return m_settings.accountForCachedId(accountId).displayName; }},
             this);
+        static_cast<void>(m_settings.connectChanged(this, [this] { syncFavouriteMailboxes(); }));
         m_messageModel = new javelin::gui::messages::MessageListModel(m_databasePath, this);
         connect(m_messageModel,
                 &javelin::gui::messages::MessageListModel::threadMaterializationRequired, this,
@@ -1605,8 +1610,31 @@ namespace javelin::gui::shell
         m_mailboxView->setModel(m_mailboxModel);
         connect(m_mailboxModel, &QAbstractItemModel::modelReset, m_mailboxView,
                 &QTreeView::expandAll);
+        connect(m_mailboxModel, &QAbstractItemModel::modelAboutToBeReset, this,
+                [this]
+                {
+                    using Model = javelin::gui::mailboxes::MailboxTreeModel;
+                    const auto current = m_mailboxView->currentIndex();
+                    const auto accountId = current.data(Model::AccountIdRole).toString();
+                    if (!current.isValid() || accountId.isEmpty())
+                    {
+                        m_mailboxTreeHighlightBeforeReset.reset();
+                        return;
+                    }
+                    const auto mailboxId = current.data(Model::MailboxIdRole).toString();
+                    m_mailboxTreeHighlightBeforeReset = MailboxTreeHighlight{
+                        .accountId = accountId,
+                        .mailboxId =
+                            mailboxId.isEmpty() ? std::nullopt : std::optional<QString>{mailboxId},
+                        .favouriteShortcut = current.data(Model::FavouriteShortcutRole).toBool(),
+                    };
+                });
         connect(m_mailboxModel, &QAbstractItemModel::modelReset, this,
-                [this] { selectPendingInitialMailbox(); });
+                [this]
+                {
+                    restoreMailboxTreeHighlight();
+                    selectPendingInitialMailbox();
+                });
         m_mailboxView->expandAll();
         m_mailboxView->setContextMenuPolicy(Qt::CustomContextMenu);
         m_mailboxView->setAcceptDrops(true);
@@ -3507,6 +3535,27 @@ namespace javelin::gui::shell
             updateActiveContextUi();
     }
 
+    void MainWindow::syncFavouriteMailboxes()
+    {
+        m_mailboxModel->setFavouriteMailboxes(javelin::gui::mailboxes::favouriteMailboxSet(
+            m_settings.workspaceSettings().favouriteMailboxes));
+    }
+
+    void MainWindow::setMailboxFavourite(const QString& accountId, const QString& mailboxId,
+                                         const bool favourite)
+    {
+        auto workspace = m_settings.workspaceSettings();
+        workspace.favouriteMailboxes = javelin::gui::mailboxes::withFavouriteMailbox(
+            std::move(workspace.favouriteMailboxes), accountId, mailboxId, favourite);
+        if (const auto error = m_settings.updateWorkspace(std::move(workspace)))
+        {
+            m_statusBar->showMessage(i18n("Could not update favorite mailboxes: %1", error->detail),
+                                     10000);
+            return;
+        }
+        syncFavouriteMailboxes();
+    }
+
     void MainWindow::refreshViewsFromCache()
     {
         m_mailboxModel->refresh();
@@ -3579,6 +3628,30 @@ namespace javelin::gui::shell
         updateEmptyStates();
         updateMessageListHeader();
         m_mailActionController->update();
+    }
+
+    void MainWindow::restoreMailboxTreeHighlight()
+    {
+        const auto highlight = std::exchange(m_mailboxTreeHighlightBeforeReset, std::nullopt);
+        if (!highlight.has_value() || m_mailboxView->currentIndex().isValid())
+            return;
+
+        // A reset only re-presents the same selection, so it must not activate the mailbox again.
+        QModelIndex index;
+        if (highlight->favouriteShortcut && highlight->mailboxId.has_value())
+        {
+            index = javelin::gui::mailboxes::findFavouriteShortcutIndex(
+                *m_mailboxModel, highlight->accountId, *highlight->mailboxId);
+        }
+        if (!index.isValid())
+        {
+            index = javelin::gui::mailboxes::findMailboxIndexForSelection(
+                *m_mailboxModel, highlight->accountId, highlight->mailboxId);
+        }
+        if (!index.isValid())
+            return;
+        QSignalBlocker blocker{m_mailboxView->selectionModel()};
+        m_mailboxView->setCurrentIndex(index);
     }
 
     void MainWindow::selectPendingInitialMailbox()
@@ -4021,6 +4094,15 @@ namespace javelin::gui::shell
         auto* openAsTabAction = menu.addAction(i18n("Open as Tab"));
         connect(openAsTabAction, &QAction::triggered, this,
                 [this] { openMailboxSelectionInTab(true); });
+        const bool favourite =
+            index.data(javelin::gui::mailboxes::MailboxTreeModel::MailboxFavouriteRole).toBool();
+        auto* favouriteAction =
+            favourite ? menu.addAction(QIcon::fromTheme(QStringLiteral("non-starred-symbolic")),
+                                       i18n("Remove from Favorites"))
+                      : menu.addAction(QIcon::fromTheme(QStringLiteral("starred-symbolic")),
+                                       i18n("Add to Favorites"));
+        connect(favouriteAction, &QAction::triggered, this, [this, accountId, mailboxId, favourite]
+                { setMailboxFavourite(accountId, mailboxId, !favourite); });
         auto* visibilityAction = menu.addAction(subscribed ? i18n("Hide") : i18n("Show"));
         connect(
             visibilityAction, &QAction::triggered, this,
@@ -4164,6 +4246,13 @@ namespace javelin::gui::shell
                             snapshot.syncedMailboxSelections, accountId, mailboxId);
                         update.notificationMailboxSelections = withoutMailboxSelection(
                             snapshot.notificationMailboxSelections, accountId, mailboxId);
+                        auto workspace = snapshot.workspace;
+                        workspace.favouriteMailboxes =
+                            javelin::gui::mailboxes::withFavouriteMailbox(
+                                std::move(workspace.favouriteMailboxes), accountId, mailboxId,
+                                false);
+                        if (workspace != snapshot.workspace)
+                            update.workspace = std::move(workspace);
                         if (const auto error =
                                 m_settings.update(snapshot.revision, std::move(update)))
                         {
@@ -4286,7 +4375,11 @@ namespace javelin::gui::shell
             for (int rootRow = 0; rootRow < m_mailboxModel->rowCount(); ++rootRow)
             {
                 const auto rootIndex = m_mailboxModel->index(rootRow, 0);
-                if (!rootIndex.isValid() || m_mailboxModel->rowCount(rootIndex) <= 0)
+                // Favourite shortcuts are a convenience view; start in the first account.
+                if (!rootIndex.isValid() || m_mailboxModel->rowCount(rootIndex) <= 0 ||
+                    rootIndex.data(javelin::gui::mailboxes::MailboxTreeModel::AccountIdRole)
+                        .toString()
+                        .isEmpty())
                 {
                     continue;
                 }

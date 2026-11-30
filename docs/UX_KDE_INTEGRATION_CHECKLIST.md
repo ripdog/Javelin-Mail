@@ -130,7 +130,7 @@ Check off completed items as you commit.
   completed jobs retain the desktop's Open File/Open Destination actions; keep status-bar completion
   text as a fallback.
 
-### [ ] Add mailbox favourites
+### [x] Add mailbox favourites
 
 - Let users pin/favourite frequently used mailboxes near the top of the mailbox tree without modifying
   the server hierarchy.

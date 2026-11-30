@@ -326,6 +326,7 @@ add_executable(javelin_gui_policy_tests
     gui/EmailAddressTextTest.cpp
     gui/IdentityPresentationTest.cpp
     gui/SignatureTrackingPolicyTest.cpp
+    gui/MailboxFavouritesTest.cpp
     gui/MailboxSelectionTest.cpp
     gui/MailboxSortTest.cpp
     gui/MailWorkspaceControllerTest.cpp
@@ -438,6 +439,7 @@ add_executable(javelin_gui_widget_tests
     gui/MessageViewContainerTest.cpp
     gui/MessageListPanePresenterTest.cpp
     gui/MessageTransferDestinationMenuTest.cpp
+    gui/MailboxFavouritesTreeTest.cpp
     gui/MailboxPreferenceStateTest.cpp
     gui/MailboxMessageDropTest.cpp
     gui/MailboxPendingCreateTest.cpp

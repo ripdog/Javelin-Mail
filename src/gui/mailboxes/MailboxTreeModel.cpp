@@ -223,19 +223,41 @@ namespace javelin::gui::mailboxes
             return {};
         }
 
+        if (node->kind == Node::Kind::FavouritesGroup)
+        {
+            if (index.column() != 0)
+                return {};
+            switch (role)
+            {
+            case Qt::DisplayRole:
+                return i18nc("@title:group mailbox tree section of pinned mailboxes", "Favorites");
+            case Qt::ToolTipRole:
+                return i18n("Mailboxes pinned for quick access");
+            case Qt::DecorationRole:
+                return QIcon::fromTheme(QStringLiteral("starred-symbolic"));
+            case MailboxIdRole:
+            case AccountIdRole:
+                return QString{};
+            default:
+                return {};
+            }
+        }
+
         if (role == Qt::DisplayRole)
         {
             if (index.column() != 0)
                 return {};
             if (node->pendingCreate)
                 return i18n("%1 (creating…)", QString::fromStdString(node->displayName));
+            QString text = QString::fromStdString(node->displayName);
             if (!node->mailboxId.empty() && node->unreadEmails > 0)
+                text = QStringLiteral("%1 (%2)").arg(text).arg(node->unreadEmails);
+            if (!node->accountLabel.empty())
             {
-                return QStringLiteral("%1 (%2)")
-                    .arg(QString::fromStdString(node->displayName))
-                    .arg(node->unreadEmails);
+                text = i18nc("@item favorite mailbox shortcut: %1 mailbox, %2 account name",
+                             "%1 — %2", text, QString::fromStdString(node->accountLabel));
             }
-            return QString::fromStdString(node->displayName);
+            return text;
         }
 
         if (role == Qt::ToolTipRole)
@@ -349,6 +371,12 @@ namespace javelin::gui::mailboxes
         if (role == MailboxPendingCreateRole && !node->mailboxId.empty())
             return node->pendingCreate;
 
+        if (role == MailboxFavouriteRole && !node->mailboxId.empty())
+            return node->favourite;
+
+        if (role == FavouriteShortcutRole)
+            return node->favouriteShortcut;
+
         if (role == ConnectionStatusRole && node->kind == Node::Kind::Account)
         {
             const auto status = m_connectionStatuses.find(node->accountId);
@@ -433,6 +461,9 @@ namespace javelin::gui::mailboxes
         {
             return Qt::NoItemFlags;
         }
+
+        if (node->kind == Node::Kind::FavouritesGroup)
+            return Qt::ItemIsEnabled;
 
         auto result = QAbstractItemModel::flags(index);
         if (node->pendingCreate)
@@ -556,10 +587,13 @@ namespace javelin::gui::mailboxes
             return false;
         const auto mailboxes = presentedMailboxes(*cachedMailboxes, m_options.includeHidden);
 
-        std::unordered_map<std::string, const javelin::jmap::cache::MailboxTreeItem*> incoming;
-        incoming.reserve(mailboxes.size());
+        std::unordered_map<std::string, const javelin::jmap::cache::MailboxTreeItem*> byId;
+        byId.reserve(mailboxes.size());
         for (const auto& mailbox : mailboxes)
-            incoming.emplace(mailbox.id, &mailbox);
+            byId.emplace(mailbox.id, &mailbox);
+        // Canonical rows not yet matched. Favourite shortcuts duplicate canonical rows, so they
+        // look mailboxes up in byId without consuming them.
+        auto unmatched = byId;
 
         bool structureChanged = false;
         const auto visit = [&](const auto& self, const QModelIndex& parentIndex) -> void
@@ -576,8 +610,8 @@ namespace javelin::gui::mailboxes
                 }
                 if (node->kind == Node::Kind::Mailbox)
                 {
-                    const auto found = incoming.find(node->mailboxId);
-                    if (found == incoming.end())
+                    const auto found = byId.find(node->mailboxId);
+                    if (found == byId.end())
                     {
                         structureChanged = true;
                         continue;
@@ -588,12 +622,13 @@ namespace javelin::gui::mailboxes
                             ? std::optional<std::string>{node->parent->mailboxId}
                             : std::nullopt;
                     if (node->displayName != mailbox.name || node->role != mailbox.role ||
-                        actualParent != mailbox.parentId)
+                        (!node->favouriteShortcut && actualParent != mailbox.parentId))
                     {
                         structureChanged = true;
                         continue;
                     }
-                    incoming.erase(found);
+                    if (!node->favouriteShortcut)
+                        unmatched.erase(node->mailboxId);
                     const bool checked = m_options.checkedMailboxIds.contains(
                         QString::fromStdString(node->mailboxId));
                     const auto preference = m_mailboxPreferences.find(node->mailboxId);
@@ -624,7 +659,7 @@ namespace javelin::gui::mailboxes
             }
         };
         visit(visit, {});
-        structureChanged = structureChanged || !incoming.empty();
+        structureChanged = structureChanged || !unmatched.empty();
         if (structureChanged)
             rebuild();
         return structureChanged;
@@ -655,13 +690,21 @@ namespace javelin::gui::mailboxes
         rebuild();
     }
 
+    void MailboxTreeModel::setFavouriteMailboxes(std::set<FavouriteMailbox> favourites)
+    {
+        if (m_options.favouriteMailboxes == favourites)
+            return;
+        m_options.favouriteMailboxes = std::move(favourites);
+        refresh();
+    }
+
     std::unordered_map<std::string, MailboxPreferenceState>
     MailboxTreeModel::mailboxPreferences() const
     {
         std::unordered_map<std::string, MailboxPreferenceState> result;
         const auto collect = [&result](const auto& self, const Node* node) -> void
         {
-            if (!node->mailboxId.empty())
+            if (!node->mailboxId.empty() && !node->favouriteShortcut)
                 result.insert_or_assign(node->mailboxId, node->preferences);
             for (const auto& child : node->children)
                 self(self, child.get());
@@ -676,7 +719,7 @@ namespace javelin::gui::mailboxes
         QStringList result;
         const auto collect = [&result](const auto& self, const Node* node) -> void
         {
-            if (!node->mailboxId.empty() && node->checked)
+            if (!node->mailboxId.empty() && !node->favouriteShortcut && node->checked)
             {
                 result.push_back(QString::fromStdString(node->mailboxId));
             }
@@ -797,6 +840,8 @@ namespace javelin::gui::mailboxes
         beginResetModel();
         m_rootNodes.clear();
 
+        std::vector<std::unique_ptr<Node>> favouriteShortcuts;
+        std::size_t presentedAccounts = 0;
         for (const auto& account : accounts)
         {
             if (!account.hasMailCapability)
@@ -817,6 +862,7 @@ namespace javelin::gui::mailboxes
                     ? configuredName.toStdString()
                     : (account.name.empty() ? i18n("Unnamed account").toStdString() : account.name);
             // mailboxId left empty — this is an account-level node.
+            ++presentedAccounts;
 
             const auto mailboxIt = mailboxesByAccount.find(account.accountId);
             const auto mailboxItems =
@@ -834,9 +880,8 @@ namespace javelin::gui::mailboxes
                                ? found->second
                                : MailboxPreferenceState{.hidden = !item.isSubscribed};
                 };
-                const auto makeNode = [this, &preferencesFor](const auto& self,
-                                                              const MailboxPresentationNode& item,
-                                                              Node* parent) -> std::unique_ptr<Node>
+                const auto mailboxNode =
+                    [this, &preferencesFor](const MailboxPresentationNode& item, Node* parent)
                 {
                     auto node = std::make_unique<Node>();
                     node->accountId = item.accountId;
@@ -850,8 +895,19 @@ namespace javelin::gui::mailboxes
                     node->subscribed = item.mailbox.isSubscribed;
                     node->pendingCreate = item.mailbox.pendingCreate;
                     node->mayAddItems = item.mailbox.myRights.mayAddItems;
+                    node->favourite =
+                        m_options.showFavourites && !item.mailbox.pendingCreate &&
+                        m_options.favouriteMailboxes.contains(FavouriteMailbox{
+                            .accountId = item.accountId, .mailboxId = item.mailbox.id});
                     node->preferences = preferencesFor(item.mailbox);
                     node->parent = parent;
+                    return node;
+                };
+                const auto makeNode = [&mailboxNode](const auto& self,
+                                                     const MailboxPresentationNode& item,
+                                                     Node* parent) -> std::unique_ptr<Node>
+                {
+                    auto node = mailboxNode(item, parent);
                     for (const auto& child : item.children)
                     {
                         node->children.push_back(self(self, child, node.get()));
@@ -860,7 +916,8 @@ namespace javelin::gui::mailboxes
                 };
 
                 const auto presentation = buildMailboxPresentation(account.accountId, mailboxItems);
-                for (const auto& row : flattenMailboxPresentation(presentation))
+                const auto rows = flattenMailboxPresentation(presentation);
+                for (const auto& row : rows)
                 {
                     if (row.depth != 0)
                         continue;
@@ -874,6 +931,17 @@ namespace javelin::gui::mailboxes
                     }
                     accountNode->children.push_back(
                         makeNode(makeNode, *row.node, accountNode.get()));
+                }
+                // Shortcuts follow the account's presented tree order so favourites read in the
+                // same order as their canonical rows.
+                for (const auto& row : rows)
+                {
+                    auto shortcut = mailboxNode(*row.node, nullptr);
+                    if (!shortcut->favourite)
+                        continue;
+                    shortcut->favouriteShortcut = true;
+                    shortcut->accountLabel = accountNode->displayName;
+                    favouriteShortcuts.push_back(std::move(shortcut));
                 }
             }
 
@@ -889,6 +957,21 @@ namespace javelin::gui::mailboxes
                     m_rootNodes.push_back(std::move(child));
                 }
             }
+        }
+
+        if (!favouriteShortcuts.empty())
+        {
+            auto group = std::make_unique<Node>();
+            group->kind = Node::Kind::FavouritesGroup;
+            for (auto& shortcut : favouriteShortcuts)
+            {
+                // The account name only disambiguates when several accounts are presented.
+                if (presentedAccounts < 2)
+                    shortcut->accountLabel.clear();
+                shortcut->parent = group.get();
+                group->children.push_back(std::move(shortcut));
+            }
+            m_rootNodes.insert(m_rootNodes.begin(), std::move(group));
         }
 
         endResetModel();

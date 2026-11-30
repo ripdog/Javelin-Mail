@@ -567,6 +567,8 @@ set(JAVELIN_FORMAT_FILES
     src/gui/IconUtils.h
     src/gui/logging/LogViewerDialog.cpp
     src/gui/logging/LogViewerDialog.h
+    src/gui/mailboxes/MailboxFavourites.cpp
+    src/gui/mailboxes/MailboxFavourites.h
     src/gui/mailboxes/MailboxPresentation.cpp
     src/gui/mailboxes/MailboxPresentation.h
     src/gui/mailboxes/MailboxPropertiesDialog.cpp
@@ -1418,6 +1420,8 @@ add_library(javelin_gui STATIC
     src/gui/developer/DeveloperOptionsDialog.h
     src/gui/logging/LogViewerDialog.cpp
     src/gui/logging/LogViewerDialog.h
+    src/gui/mailboxes/MailboxFavourites.cpp
+    src/gui/mailboxes/MailboxFavourites.h
     src/gui/mailboxes/MailboxPresentation.cpp
     src/gui/mailboxes/MailboxPresentation.h
     src/gui/mailboxes/MailboxPropertiesDialog.cpp

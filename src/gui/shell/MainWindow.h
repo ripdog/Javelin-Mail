@@ -310,12 +310,16 @@ namespace javelin::gui::shell
         void configureCalendarEventContextMenu();
         bool refreshAccountActionAccounts();
         void reloadAccounts();
+        void syncFavouriteMailboxes();
+        void setMailboxFavourite(const QString& accountId, const QString& mailboxId,
+                                 bool favourite);
         void refreshMessageListPreservingSelection();
         void refreshSelectionFromModels();
         void setMessageViewSelection(std::optional<std::string> accountId,
                                      std::optional<std::string> mailboxId,
                                      std::optional<std::string> emailId);
         void selectPendingInitialMailbox();
+        void restoreMailboxTreeHighlight();
         void restorePersistentState();
         [[nodiscard]] QCoro::Task<> restorePersistentStateAsync();
         void restoreMailboxTab(const PersistedMailboxTab& tab);
@@ -494,6 +498,14 @@ namespace javelin::gui::shell
         std::unique_ptr<ClosedTabState> m_lastClosedTab;
         javelin::gui::developer::DeveloperOptionsDialog* m_developerOptionsDialog = nullptr;
         std::optional<std::string> m_pendingInitialMailboxAccountId;
+        struct MailboxTreeHighlight
+        {
+            QString accountId;
+            std::optional<QString> mailboxId;
+            bool favouriteShortcut = false;
+        };
+        // The highlighted mailbox tree row captured before a model reset, restored afterwards.
+        std::optional<MailboxTreeHighlight> m_mailboxTreeHighlightBeforeReset;
     };
 
 } // namespace javelin::gui::shell
