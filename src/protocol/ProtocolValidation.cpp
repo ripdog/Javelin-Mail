@@ -379,6 +379,10 @@ namespace javelin::protocol
                             limits))
                         return error;
                 }
+                if (auto error =
+                        validateSelections(workspace.favouriteMailboxes,
+                                           QStringLiteral("update.workspace.favouriteMailboxes")))
+                    return error;
             }
             return std::nullopt;
         }
@@ -563,6 +567,12 @@ namespace javelin::protocol
                         for (const auto& actionId :
                              value.update.workspace->calendarEventContextMenuLayout)
                             size += stringSize(actionId);
+                        for (const auto& selection : value.update.workspace->favouriteMailboxes)
+                        {
+                            size += stringSize(selection.accountId);
+                            for (const auto& mailboxId : selection.mailboxIds)
+                                size += stringSize(mailboxId);
+                        }
                     }
                     return size;
                 }

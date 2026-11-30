@@ -76,6 +76,9 @@ namespace javelin::protocol
         CalendarDefaultDestination defaultCalendarDestination;
         std::vector<QString> emailContextMenuLayout;
         std::vector<QString> calendarEventContextMenuLayout;
+        /// Mailboxes pinned to the top of the mailbox tree. This is a local presentation
+        /// preference keyed by cached JMAP account id; it never changes the server hierarchy.
+        std::vector<MailboxSelectionSettings> favouriteMailboxes;
         friend bool operator==(const WorkspaceSettings&, const WorkspaceSettings&) = default;
     };
 
@@ -102,7 +105,7 @@ namespace javelin::protocol
     struct SettingsSnapshot
     {
         SettingsRevision revision;
-        std::uint32_t schemaVersion = 8;
+        std::uint32_t schemaVersion = 9;
         std::vector<AccountSettings> accounts;
         std::vector<MailboxSelectionSettings> syncedMailboxSelections;
         std::vector<MailboxSelectionSettings> notificationMailboxSelections;

@@ -59,9 +59,10 @@ namespace javelin::app
         constexpr auto workspaceEmailContextMenuLayoutKey = "emailContextMenuLayout";
         constexpr auto workspaceCalendarEventContextMenuLayoutKey =
             "calendarEventContextMenuLayout";
+        constexpr auto workspaceFavouriteMailboxesGroup = "favouriteMailboxes";
         constexpr auto legacyWindowGroup = "mainWindow";
         constexpr auto legacyCalendarColorsKey = "calendar/colorOverrides";
-        constexpr int settingsSchemaVersion = 8;
+        constexpr int settingsSchemaVersion = 9;
         constexpr int workspaceFormatVersion = 1;
         constexpr int maximumAccounts = 256;
         constexpr int maximumSelections = 256;
@@ -253,6 +254,11 @@ namespace javelin::app
                                     QStringLiteral("workspace state is too large"));
             }
             settings.endGroup();
+            if (const auto error = readSelections(settings,
+                                                  settingKey(workspaceGroup) + QLatin1Char('/') +
+                                                      settingKey(workspaceFavouriteMailboxesGroup),
+                                                  workspace.favouriteMailboxes))
+                return error;
             if (static_cast<int>(workspace.emailContextMenuLayout.size()) > maximumSelections)
                 return invalidValue(settingKey(workspaceEmailContextMenuLayoutKey),
                                     QStringLiteral("too many context menu entries"));
@@ -287,6 +293,8 @@ namespace javelin::app
                 snapshot.undoSendUsesDialog = *update.undoSendUsesDialog;
             if (update.workspace.has_value())
                 snapshot.workspace = *update.workspace;
+            std::ranges::sort(snapshot.workspace.favouriteMailboxes, {},
+                              &javelin::protocol::MailboxSelectionSettings::accountId);
 
             if (snapshot.workspace.formatVersion != workspaceFormatVersion)
                 return invalidValue(settingKey(workspaceFormatVersionKey),
@@ -399,7 +407,7 @@ namespace javelin::app
             const auto version = settings.value(settingKey(schemaVersionKey)).toUInt(&ok);
             if (!ok ||
                 (version != 1 && version != 2 && version != 3 && version != 4 && version != 5 &&
-                 version != 6 && version != 7 && version != settingsSchemaVersion))
+                 version != 6 && version != 7 && version != 8 && version != settingsSchemaVersion))
             {
                 return SettingsRepositoryError{
                     .code = SettingsRepositoryErrorCode::UnsupportedSchema,
@@ -749,6 +757,8 @@ namespace javelin::app
                           toStringList(snapshot.workspace.emailContextMenuLayout));
         settings.setValue(settingKey(workspaceCalendarEventContextMenuLayoutKey),
                           toStringList(snapshot.workspace.calendarEventContextMenuLayout));
+        writeSelections(settings, settingKey(workspaceFavouriteMailboxesGroup),
+                        snapshot.workspace.favouriteMailboxes);
         settings.remove(QStringLiteral("calendarColorOverrides"));
         settings.endGroup();
         if (includeSchemaVersion)

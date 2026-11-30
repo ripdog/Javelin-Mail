@@ -119,12 +119,12 @@ TEST_CASE("settings repository creates and persists its schema identity", "[app]
     const auto* snapshot = std::get_if<SettingsSnapshot>(&result);
     REQUIRE(snapshot != nullptr);
     CHECK(snapshot->revision.value == 0);
-    CHECK(snapshot->schemaVersion == 8);
+    CHECK(snapshot->schemaVersion == 9);
     CHECK(snapshot->undoSendDelaySeconds == 10);
     CHECK_FALSE(snapshot->undoSendUsesDialog);
 
     QSettings persisted{path, QSettings::IniFormat};
-    CHECK(persisted.value(QStringLiteral("settings/schemaVersion")).toUInt() == 8);
+    CHECK(persisted.value(QStringLiteral("settings/schemaVersion")).toUInt() == 9);
     CHECK(persisted.value(QStringLiteral("settings/revision")).toULongLong() == 0);
 }
 
@@ -169,7 +169,7 @@ TEST_CASE("settings repository migrates the complete legacy operational shape", 
     CHECK(std::get<javelin::gui::shell::PersistedMailboxTab>(workspace.tabs.front()).mailboxId ==
           "inbox");
     QSettings migrated{path, QSettings::IniFormat};
-    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 8);
+    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 9);
     CHECK(migrated.value(QStringLiteral("settings/revision")).toULongLong() == 0);
     CHECK_FALSE(migrated.value(QStringLiteral("translation/enabled")).toBool());
     CHECK(migrated.value(QStringLiteral("translation/targetLanguage")).toString() ==
@@ -208,13 +208,13 @@ TEST_CASE("settings repository migrates schema one workspace state", "[app][sett
     const auto result = repository.load();
     const auto* snapshot = std::get_if<SettingsSnapshot>(&result);
     REQUIRE(snapshot != nullptr);
-    CHECK(snapshot->schemaVersion == 8);
+    CHECK(snapshot->schemaVersion == 9);
     CHECK(snapshot->revision.value == 0);
     CHECK(javelin::gui::shell::deserializeMainWindowState(snapshot->workspace.mainWindowState, {})
               .activeTabIndex == 4);
 
     QSettings migrated{path, QSettings::IniFormat};
-    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 8);
+    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 9);
     CHECK_FALSE(migrated.contains(QStringLiteral("mainWindow/activeTabIndex")));
 }
 
@@ -247,12 +247,12 @@ TEST_CASE("schema four migration retries legacy OAuth grants blocked by missing 
     const auto result = repository.load();
     const auto* snapshot = std::get_if<SettingsSnapshot>(&result);
     REQUIRE(snapshot != nullptr);
-    CHECK(snapshot->schemaVersion == 8);
+    CHECK(snapshot->schemaVersion == 9);
     REQUIRE(snapshot->accounts.size() == 1);
     CHECK_FALSE(snapshot->accounts.front().reauthenticationRequired);
 
     QSettings migrated{path, QSettings::IniFormat};
-    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 8);
+    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 9);
 }
 
 TEST_CASE("schema five migration adds an empty email context menu override", "[app][settings]")
@@ -272,12 +272,12 @@ TEST_CASE("schema five migration adds an empty email context menu override", "[a
     const auto result = repository.load();
     const auto* snapshot = std::get_if<SettingsSnapshot>(&result);
     REQUIRE(snapshot != nullptr);
-    CHECK(snapshot->schemaVersion == 8);
+    CHECK(snapshot->schemaVersion == 9);
     CHECK(snapshot->workspace.mainWindowState == QByteArrayLiteral("schema-five-window"));
     CHECK(snapshot->workspace.emailContextMenuLayout.empty());
 
     QSettings migrated{path, QSettings::IniFormat};
-    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 8);
+    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 9);
 }
 
 TEST_CASE("schema six migration adds an empty calendar event context menu override",
@@ -298,7 +298,7 @@ TEST_CASE("schema six migration adds an empty calendar event context menu overri
     const auto result = repository.load();
     const auto* snapshot = std::get_if<SettingsSnapshot>(&result);
     REQUIRE(snapshot != nullptr);
-    CHECK(snapshot->schemaVersion == 8);
+    CHECK(snapshot->schemaVersion == 9);
     CHECK(snapshot->workspace.mainWindowState == QByteArrayLiteral("schema-six-window"));
     CHECK(snapshot->workspace.calendarEventContextMenuLayout.empty());
 }
@@ -325,11 +325,36 @@ TEST_CASE("schema seven migration removes local calendar color overrides", "[app
     const auto result = repository.load();
     const auto* snapshot = std::get_if<SettingsSnapshot>(&result);
     REQUIRE(snapshot != nullptr);
-    CHECK(snapshot->schemaVersion == 8);
+    CHECK(snapshot->schemaVersion == 9);
 
     QSettings migrated{path, QSettings::IniFormat};
-    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 8);
+    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 9);
     CHECK_FALSE(migrated.contains(QStringLiteral("workspace/calendarColorOverrides/size")));
+}
+
+TEST_CASE("schema eight migration adds empty favourite mailboxes", "[app][settings]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("schema-eight.ini"));
+    QSettings settings{path, QSettings::IniFormat};
+    settings.setValue(QStringLiteral("settings/schemaVersion"), 8);
+    settings.setValue(QStringLiteral("workspace/formatVersion"), 1);
+    settings.setValue(QStringLiteral("workspace/mainWindowState"),
+                      QByteArrayLiteral("schema-eight-window"));
+    settings.sync();
+    REQUIRE(settings.status() == QSettings::NoError);
+
+    auto repository = repositoryFor(path);
+    const auto result = repository.load();
+    const auto* snapshot = std::get_if<SettingsSnapshot>(&result);
+    REQUIRE(snapshot != nullptr);
+    CHECK(snapshot->schemaVersion == 9);
+    CHECK(snapshot->workspace.mainWindowState == QByteArrayLiteral("schema-eight-window"));
+    CHECK(snapshot->workspace.favouriteMailboxes.empty());
+
+    QSettings migrated{path, QSettings::IniFormat};
+    CHECK(migrated.value(QStringLiteral("settings/schemaVersion")).toUInt() == 9);
 }
 
 TEST_CASE("settings updates require the current revision and round-trip typed values",
@@ -385,6 +410,11 @@ TEST_CASE("settings updates require the current revision and round-trip typed va
         .calendarEventContextMenuLayout = {QStringLiteral("calendar_event_edit"),
                                            QStringLiteral("separator"),
                                            QStringLiteral("calendar_event_delete")},
+        .favouriteMailboxes = {{.accountId = QStringLiteral("account-2"),
+                                .mailboxIds = {QStringLiteral("receipts")}},
+                               {.accountId = QStringLiteral("account-1"),
+                                .mailboxIds = {QStringLiteral("inbox"),
+                                               QStringLiteral("projects")}}},
     };
     const auto accepted =
         repository.update({.baseRevision = initial->revision, .update = std::move(update)});
@@ -431,6 +461,13 @@ TEST_CASE("settings updates require the current revision and round-trip typed va
     CHECK(reloaded->workspace.calendarEventContextMenuLayout ==
           std::vector<QString>{QStringLiteral("calendar_event_edit"), QStringLiteral("separator"),
                                QStringLiteral("calendar_event_delete")});
+    // Favourites are stored per account and reload in account order.
+    CHECK(reloaded->workspace.favouriteMailboxes ==
+          std::vector<javelin::protocol::MailboxSelectionSettings>{
+              {.accountId = QStringLiteral("account-1"),
+               .mailboxIds = {QStringLiteral("inbox"), QStringLiteral("projects")}},
+              {.accountId = QStringLiteral("account-2"),
+               .mailboxIds = {QStringLiteral("receipts")}}});
 
     auto staleUpdate = emptyUpdate();
     staleUpdate.appearance = javelin::protocol::AppearanceSettings{.messageColorMode = 1};

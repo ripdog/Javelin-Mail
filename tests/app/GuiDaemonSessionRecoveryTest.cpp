@@ -118,6 +118,7 @@ namespace
                                                                QStringLiteral("calendar-default")},
                             .emailContextMenuLayout = {},
                             .calendarEventContextMenuLayout = {},
+                            .favouriteMailboxes = {},
                         },
                 }};
         }

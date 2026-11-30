@@ -435,7 +435,11 @@ namespace javelin::protocol
                    writeVector(writer, workspace.calendarEventContextMenuLayout,
                                limits.maximumCollectionItems,
                                QStringLiteral("workspace.calendarEventContextMenuLayout"),
-                               [&writer](const QString& value) { return writer.string(value); });
+                               [&writer](const QString& value) { return writer.string(value); }) &&
+                   writeVector(writer, workspace.favouriteMailboxes, limits.maximumCollectionItems,
+                               QStringLiteral("workspace.favouriteMailboxes"),
+                               [&writer, &limits](const MailboxSelectionSettings& value)
+                               { return writeMailboxSelection(writer, value, limits); });
         }
 
         bool readWorkspaceSettings(PayloadReader& reader, WorkspaceSettings& workspace,
@@ -457,7 +461,11 @@ namespace javelin::protocol
                    readVector(reader, workspace.calendarEventContextMenuLayout,
                               limits.maximumCollectionItems,
                               QStringLiteral("workspace.calendarEventContextMenuLayout"),
-                              [&reader](QString& value) { return reader.string(value); });
+                              [&reader](QString& value) { return reader.string(value); }) &&
+                   readVector(reader, workspace.favouriteMailboxes, limits.maximumCollectionItems,
+                              QStringLiteral("workspace.favouriteMailboxes"),
+                              [&reader, &limits](MailboxSelectionSettings& value)
+                              { return readMailboxSelection(reader, value, limits); });
         }
 
         bool writeSettingsUpdate(PayloadWriter& writer, const SettingsUpdate& update,
