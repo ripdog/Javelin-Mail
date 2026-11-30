@@ -437,6 +437,7 @@ add_executable(javelin_gui_widget_tests
     gui/MessageFileUtilsTest.cpp
     gui/MessageReaderCommandControllerTest.cpp
     gui/MessageViewContainerTest.cpp
+    gui/MessageReaderBindingTest.cpp
     gui/MessageListPanePresenterTest.cpp
     gui/MessageTransferDestinationMenuTest.cpp
     gui/MailboxFavouritesTreeTest.cpp

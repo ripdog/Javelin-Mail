@@ -75,6 +75,11 @@ namespace javelin::gui::messageview
         void refresh(javelin::jmap::cache::MessageViewReader& messageViewReader);
         void setErrorState(const QString& errorMessage);
         void focusMessageBody();
+        /// The single message this reader presents; empty for placeholders and multi-selection.
+        [[nodiscard]] const std::optional<std::string>& accountId() const;
+        [[nodiscard]] const std::optional<std::string>& emailId() const;
+        /// The heading the reader shows: the message subject, or the placeholder title.
+        [[nodiscard]] QString title() const;
         [[nodiscard]] bool readerActionsAvailable() const;
         void showFindBar();
         void findNext();
@@ -100,11 +105,13 @@ namespace javelin::gui::messageview
         void contentRequired(QString accountId, QString emailId);
         void notJunkRequested(QString accountId, QString mailboxId, QString emailId);
         void readerActionsAvailabilityChanged(bool available);
+        void titleChanged(QString title);
 
       private:
         using ActiveView = MessageBodyPresenter::View;
 
         void setActiveView(ActiveView view);
+        void setTitle(const QString& title);
         void updateAccessibleDocument();
         void startSnapshotLoad(javelin::jmap::cache::MessageViewReader& messageViewReader,
                                bool requestContentIfMissing);

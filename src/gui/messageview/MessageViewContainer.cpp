@@ -849,6 +849,29 @@ namespace javelin::gui::messageview
         }
     }
 
+    const std::optional<std::string>& MessageViewContainer::accountId() const
+    {
+        return m_accountId;
+    }
+
+    const std::optional<std::string>& MessageViewContainer::emailId() const
+    {
+        return m_emailId;
+    }
+
+    QString MessageViewContainer::title() const
+    {
+        return m_titleLabel->text();
+    }
+
+    void MessageViewContainer::setTitle(const QString& title)
+    {
+        if (m_titleLabel->text() == title)
+            return;
+        m_titleLabel->setText(title);
+        Q_EMIT titleChanged(title);
+    }
+
     bool MessageViewContainer::readerActionsAvailable() const
     {
         return m_readerCommandController != nullptr && m_readerCommandController->available();
@@ -1452,7 +1475,7 @@ namespace javelin::gui::messageview
         {
             m_detailLabel->setVisible(true);
             m_metadataWidget->setVisible(false);
-            m_titleLabel->setText(i18n("Choose an account"));
+            setTitle(i18n("Choose an account"));
             m_detailLabel->setText(i18n("Select an account to browse your mail."));
             m_placeholderTitleLabel->setText(i18n("Ready when you are"));
             m_placeholderDetailLabel->setText(
@@ -1466,7 +1489,7 @@ namespace javelin::gui::messageview
         {
             m_detailLabel->setVisible(true);
             m_metadataWidget->setVisible(false);
-            m_titleLabel->setText(
+            setTitle(
                 i18np("%1 message selected", "%1 messages selected", m_multipleMessages.size()));
             m_detailLabel->clear();
             m_remoteContentBanner->setVisible(false);
@@ -1478,7 +1501,7 @@ namespace javelin::gui::messageview
         {
             m_detailLabel->setVisible(true);
             m_metadataWidget->setVisible(false);
-            m_titleLabel->setText(i18n("Choose a mailbox"));
+            setTitle(i18n("Choose a mailbox"));
             m_detailLabel->setText(
                 i18n("Select a mailbox in the left pane to populate the message list."));
             m_placeholderTitleLabel->setText(i18n("Choose a mailbox"));
@@ -1491,7 +1514,7 @@ namespace javelin::gui::messageview
         {
             m_detailLabel->setVisible(true);
             m_metadataWidget->setVisible(false);
-            m_titleLabel->setText(i18n("Choose a message"));
+            setTitle(i18n("Choose a message"));
             m_detailLabel->setText(i18n("Select a message in the center pane to open it here."));
             m_placeholderTitleLabel->setText(i18n("Choose a message"));
             m_placeholderDetailLabel->setText(i18n("Select a message to read it here."));
@@ -1505,14 +1528,14 @@ namespace javelin::gui::messageview
             m_metadataWidget->setVisible(false);
             if (!m_errorMessage.isEmpty())
             {
-                m_titleLabel->setText(i18n("Could not load message"));
+                setTitle(i18n("Could not load message"));
                 m_detailLabel->setText(m_errorMessage);
                 m_placeholderTitleLabel->setText(i18n("Message retrieval failed"));
                 m_placeholderDetailLabel->setText(m_errorMessage);
             }
             else if (m_loading)
             {
-                m_titleLabel->setText(i18n("Loading message"));
+                setTitle(i18n("Loading message"));
                 m_detailLabel->clear();
                 m_detailLabel->setVisible(false);
                 m_placeholderTitleLabel->setText(i18n("Loading message"));
@@ -1522,7 +1545,7 @@ namespace javelin::gui::messageview
             }
             else
             {
-                m_titleLabel->setText(i18n("Message is unavailable"));
+                setTitle(i18n("Message is unavailable"));
                 m_detailLabel->setText(i18n("This message is not available on this device yet."));
                 m_placeholderTitleLabel->setText(i18n("Message unavailable"));
                 m_placeholderDetailLabel->setText(
@@ -1534,7 +1557,7 @@ namespace javelin::gui::messageview
 
         const auto subject = javelin::app::subjectForDisplay(m_snapshot->email.subject);
 
-        m_titleLabel->setText(subject);
+        setTitle(subject);
         m_detailLabel->clear();
         m_detailLabel->setVisible(false);
         m_metadataWidget->setVisible(true);
@@ -1567,7 +1590,7 @@ namespace javelin::gui::messageview
         {
             if (m_loading)
             {
-                m_titleLabel->setText(i18n("Loading message"));
+                setTitle(i18n("Loading message"));
                 m_detailLabel->clear();
                 m_detailLabel->setVisible(false);
                 m_placeholderTitleLabel->setText(i18n("Loading message"));

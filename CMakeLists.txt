@@ -679,6 +679,8 @@ set(JAVELIN_FORMAT_FILES
     src/gui/messageview/MessageBannerCoordinator.h
     src/gui/messageview/MessageBodyPresenter.cpp
     src/gui/messageview/MessageBodyPresenter.h
+    src/gui/messageview/MessageReaderActions.cpp
+    src/gui/messageview/MessageReaderActions.h
     src/gui/messageview/MessageReaderCommandController.cpp
     src/gui/messageview/MessageReaderCommandController.h
     src/gui/messageview/MessageTranslationController.cpp
@@ -770,6 +772,8 @@ set(JAVELIN_FORMAT_FILES
     src/gui/shell/MessageContentController.h
     src/gui/shell/MessageContentPolicy.cpp
     src/gui/shell/MessageContentPolicy.h
+    src/gui/shell/MessageReaderBinding.cpp
+    src/gui/shell/MessageReaderBinding.h
     src/gui/shell/MessageSelectionController.cpp
     src/gui/shell/MessageSelectionController.h
     src/gui/shell/QuickFilterController.cpp
@@ -1529,6 +1533,8 @@ add_library(javelin_gui STATIC
     src/gui/messageview/MessageBannerCoordinator.h
     src/gui/messageview/MessageBodyPresenter.cpp
     src/gui/messageview/MessageBodyPresenter.h
+    src/gui/messageview/MessageReaderActions.cpp
+    src/gui/messageview/MessageReaderActions.h
     src/gui/messageview/MessageReaderCommandController.cpp
     src/gui/messageview/MessageReaderCommandController.h
     src/gui/messageview/MessageTranslationController.cpp
@@ -1615,6 +1621,8 @@ add_library(javelin_gui STATIC
     src/gui/shell/MessageContentController.h
     src/gui/shell/MessageContentPolicy.cpp
     src/gui/shell/MessageContentPolicy.h
+    src/gui/shell/MessageReaderBinding.cpp
+    src/gui/shell/MessageReaderBinding.h
     src/gui/shell/MessageSelectionController.cpp
     src/gui/shell/MessageSelectionController.h
     src/gui/shell/QuickFilterController.cpp
