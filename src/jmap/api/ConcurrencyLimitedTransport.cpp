@@ -67,10 +67,18 @@ namespace javelin::jmap::api
             m_registration.reset();
             if (!m_queued)
                 return;
-            // The awaiting coroutine was destroyed while queued; forget it.
+            // The awaiting coroutine was destroyed before it resumed. A slot already granted to
+            // it is returned; otherwise it leaves the queue, and the waiters it may have been
+            // holding back at the head are admitted.
+            if (m_waiter.granted)
+            {
+                m_limiter.release(m_endpoint);
+                return;
+            }
             const auto state = m_limiter.m_endpoints.find(m_endpoint);
             if (state != m_limiter.m_endpoints.end())
                 std::erase(state->second.waiters, &m_waiter);
+            m_limiter.grantWaiting(m_endpoint);
         }
 
         Admission(const Admission&) = delete;
