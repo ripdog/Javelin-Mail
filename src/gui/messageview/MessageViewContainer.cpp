@@ -473,6 +473,7 @@ namespace javelin::gui::messageview
                        javelin::gui::themedSvgIcon(
                            QStringLiteral(":/icons/thunderbird-icons/remote-blocked.svg"),
                            palette().color(QPalette::Active, QPalette::Text)));
+        m_remoteContentBanner->setObjectName(QStringLiteral("messageRemoteContentBanner"));
         m_permitSenderRemoteContentAction = new QAction(i18n("Always load sender"), this);
         m_remoteContentBanner->addAction(m_permitSenderRemoteContentAction);
         connect(m_permitSenderRemoteContentAction, &QAction::triggered, this,
@@ -482,12 +483,14 @@ namespace javelin::gui::messageview
         connect(m_permitDomainRemoteContentAction, &QAction::triggered, this,
                 &MessageViewContainer::permitRemoteContentForCurrentDomain);
         m_remoteContentAction = new QAction(i18n("Load remote content"), this);
+        m_remoteContentAction->setObjectName(QStringLiteral("messageLoadRemoteContent"));
         m_remoteContentAction->setCheckable(true);
         m_remoteContentBanner->addAction(m_remoteContentAction);
         connect(m_remoteContentAction, &QAction::triggered, this,
                 [this](const bool checked)
                 {
-                    m_htmlView->setRemoteContentEnabled(checked);
+                    m_remoteContentController->setLoadForDisplayedMessage(checked);
+                    applyRemoteContentPolicy();
                     updateRemoteContentButton();
                 });
         connect(m_remoteContentBanner, &KMessageWidget::hideAnimationFinished, this,
@@ -964,7 +967,10 @@ namespace javelin::gui::messageview
         m_junkMailboxId = std::move(junkMailboxId);
         m_multipleMessages.clear();
         if (messageChanged)
+        {
             m_readerCommandController->resetFind(!m_emailId.has_value());
+            m_remoteContentController->displayedMessageChanged();
+        }
         m_translationController->reset();
         ++m_snapshotLoadToken;
         m_loading = m_emailId.has_value();
@@ -985,6 +991,7 @@ namespace javelin::gui::messageview
         m_junkMailboxId = std::nullopt;
         m_multipleMessages = std::move(messages);
         m_readerCommandController->resetFind(true);
+        m_remoteContentController->displayedMessageChanged();
         m_translationController->reset();
         ++m_snapshotLoadToken;
         m_loading = false;
@@ -1068,7 +1075,7 @@ namespace javelin::gui::messageview
             Q_EMIT readerActionsAvailabilityChanged(actionsAreAvailable);
         }
         m_readerCommandController->activeViewChanged();
-        updateSenderRemoteContentPermit();
+        applyRemoteContentPolicy();
         updateRemoteContentButton();
         updateJunkBanner();
         updateScheduledSendBanner();
@@ -1176,9 +1183,9 @@ namespace javelin::gui::messageview
         m_htmlView->setAppearanceSettings(m_settings.messageAppearanceSettings());
     }
 
-    void MessageViewContainer::updateSenderRemoteContentPermit()
+    void MessageViewContainer::applyRemoteContentPolicy()
     {
-        m_remoteContentController->applySavedPermit(m_snapshot, *m_htmlView);
+        m_remoteContentController->applyPolicy(m_snapshot, *m_htmlView);
     }
 
     void MessageViewContainer::updateRemoteContentButton()
@@ -1598,7 +1605,7 @@ namespace javelin::gui::messageview
 
         if (m_bodyPresenter->renderMessageBody(*m_snapshot, m_accountId, m_emailId, reloadBody))
             m_loading = true;
-        updateSenderRemoteContentPermit();
+        applyRemoteContentPolicy();
 
         m_attachmentPanel->refresh();
         updateRemoteContentButton();
@@ -1640,14 +1647,14 @@ namespace javelin::gui::messageview
     void MessageViewContainer::permitRemoteContentForCurrentSender()
     {
         m_remoteContentController->permitSender(m_snapshot);
-        updateSenderRemoteContentPermit();
+        applyRemoteContentPolicy();
         updateRemoteContentButton();
     }
 
     void MessageViewContainer::permitRemoteContentForCurrentDomain()
     {
         m_remoteContentController->permitDomain(m_snapshot);
-        updateSenderRemoteContentPermit();
+        applyRemoteContentPolicy();
         updateRemoteContentButton();
     }
 

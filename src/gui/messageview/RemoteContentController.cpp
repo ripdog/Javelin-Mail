@@ -44,13 +44,23 @@ namespace javelin::gui::messageview
                 m_settings.remoteContentDomains().contains(domain, Qt::CaseInsensitive));
     }
 
-    void RemoteContentController::applySavedPermit(
+    void RemoteContentController::applyPolicy(
         const std::optional<javelin::jmap::cache::MessageViewSnapshot>& snapshot,
         HtmlMessageView& view) const
     {
-        const bool shouldAllow = savedPermitAllows(snapshot);
+        const bool shouldAllow = m_loadForDisplayedMessage || savedPermitAllows(snapshot);
         if (view.remoteContentEnabled() != shouldAllow)
             view.setRemoteContentEnabled(shouldAllow);
+    }
+
+    void RemoteContentController::setLoadForDisplayedMessage(const bool load)
+    {
+        m_loadForDisplayedMessage = load;
+    }
+
+    void RemoteContentController::displayedMessageChanged()
+    {
+        m_loadForDisplayedMessage = false;
     }
 
     void RemoteContentController::permitSender(

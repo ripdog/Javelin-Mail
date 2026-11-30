@@ -110,7 +110,7 @@ namespace javelin::gui::messageview
         void startSnapshotLoad(javelin::jmap::cache::MessageViewReader& messageViewReader,
                                bool requestContentIfMissing);
         void updatePresentation(bool reloadBody = true);
-        void updateSenderRemoteContentPermit();
+        void applyRemoteContentPolicy();
         void updateRemoteContentButton();
         void updateJunkBanner();
         void updateScheduledSendBanner();

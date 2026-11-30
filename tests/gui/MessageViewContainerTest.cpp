@@ -341,3 +341,117 @@ TEST_CASE("message view offers to cancel a scheduled send from a content bar",
         qputenv("XDG_CONFIG_HOME", previousConfigHome);
     }
 }
+
+namespace
+{
+    void processMessageViewEvents()
+    {
+        for (int i = 0; i < 4; ++i)
+            QApplication::processEvents();
+    }
+
+    javelin::jmap::cache::MessageViewSnapshot remoteImageSnapshot(std::string emailId,
+                                                                  std::string html)
+    {
+        javelin::jmap::cache::MessageViewSnapshot snapshot;
+        snapshot.email.id = std::move(emailId);
+        snapshot.email.receivedAt = "2026-12-01T08:00:00Z";
+        snapshot.email.subject = "Newsletter";
+        snapshot.htmlBody = javelin::jmap::cache::MessageBody{
+            .kind = javelin::jmap::cache::MessageBodyKind::Html,
+            .partId = "1",
+            .isTruncated = false,
+            .value = html,
+        };
+        snapshot.htmlRenderDocument = javelin::jmap::render::HtmlRenderDocument{
+            .html = std::move(html),
+            .inlineResourceCount = 0,
+            .blockedRemoteResourceCount = 1,
+        };
+        return snapshot;
+    }
+} // namespace
+
+TEST_CASE("message view keeps a one-off remote content load across cache refreshes",
+          "[qtwebengine][gui][message-view][remote-content]")
+{
+    QTemporaryDir temporaryDirectory;
+    REQUIRE(temporaryDirectory.isValid());
+
+    const QByteArray previousConfigHome = qgetenv("XDG_CONFIG_HOME");
+    qputenv("XDG_CONFIG_HOME", temporaryDirectory.path().toUtf8());
+
+    javelin::gui::settings::GuiSettings settings{javelin::protocol::SettingsSnapshot{}};
+    javelin::gui::translation::TranslationSettingsStore translationSettings;
+    javelin::gui::translation::TranslationCache translationCache{
+        temporaryDirectory.filePath(QStringLiteral("translations.sqlite"))};
+    QNetworkAccessManager networkAccessManager;
+    javelin::gui::translation::GoogleTranslationBackend googleBackend{networkAccessManager};
+    javelin::gui::translation::TranslationService translationService{
+        translationSettings, translationCache, googleBackend, std::string{}};
+    EmptyContactReader contactReader;
+    javelin::jmap::contacts::ContactIdentityLookup contactIdentityLookup{contactReader};
+
+    const std::string html =
+        "<html><head></head><body><img data-javelin-blocked-src=\"https://remote.example.test/"
+        "a.png\" src=\"about:blank\"></body></html>";
+    StaticMessageViewReader reader{remoteImageSnapshot("email-1", html)};
+    StaticMessageViewReader rerenderedReader{
+        remoteImageSnapshot("email-1", html + "<!-- rerendered -->")};
+    StaticMessageViewReader otherReader{remoteImageSnapshot("email-2", html)};
+
+    javelin::gui::messageview::MessageViewContainer view{settings, translationService,
+                                                         contactIdentityLookup};
+    view.show();
+    view.setSelection(reader, std::string{"account-1"}, std::string{"inbox"},
+                      std::string{"email-1"}, std::nullopt);
+    processMessageViewEvents();
+
+    auto* htmlView = view.findChild<javelin::gui::messageview::HtmlMessageView*>();
+    auto* banner = view.findChild<KMessageWidget*>(QStringLiteral("messageRemoteContentBanner"));
+    auto* load = view.findChild<QAction*>(QStringLiteral("messageLoadRemoteContent"));
+    REQUIRE(htmlView != nullptr);
+    REQUIRE(banner != nullptr);
+    REQUIRE(load != nullptr);
+    CHECK(banner->isVisible());
+    CHECK_FALSE(htmlView->remoteContentEnabled());
+
+    load->trigger();
+    CHECK(htmlView->remoteContentEnabled());
+    CHECK_FALSE(banner->isVisible());
+
+    // A cache refresh of the same body must not re-block what the reader chose to load.
+    view.refresh(reader);
+    CHECK(htmlView->remoteContentEnabled());
+    processMessageViewEvents();
+    CHECK(htmlView->remoteContentEnabled());
+    CHECK_FALSE(banner->isVisible());
+
+    // Nor may a refresh that re-renders the body.
+    view.refresh(rerenderedReader);
+    processMessageViewEvents();
+    CHECK(htmlView->remoteContentEnabled());
+    CHECK_FALSE(banner->isVisible());
+
+    // The choice belongs to the displayed message only.
+    view.setSelection(otherReader, std::string{"account-1"}, std::string{"inbox"},
+                      std::string{"email-2"}, std::nullopt);
+    processMessageViewEvents();
+    CHECK_FALSE(htmlView->remoteContentEnabled());
+    CHECK(banner->isVisible());
+
+    view.setSelection(reader, std::string{"account-1"}, std::string{"inbox"},
+                      std::string{"email-1"}, std::nullopt);
+    processMessageViewEvents();
+    CHECK_FALSE(htmlView->remoteContentEnabled());
+    CHECK(banner->isVisible());
+
+    if (previousConfigHome.isNull())
+    {
+        qunsetenv("XDG_CONFIG_HOME");
+    }
+    else
+    {
+        qputenv("XDG_CONFIG_HOME", previousConfigHome);
+    }
+}
