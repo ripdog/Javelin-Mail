@@ -684,6 +684,31 @@ TEST_CASE("an ambiguous Sieve creation is correlated by its unique name",
     CHECK(javelin::jmap::sieve::applySieveMutation({}, record).size() == 1);
 }
 
+TEST_CASE("an ambiguous unnamed Sieve creation is not correlated with an unnamed server script",
+          "[jmap][sieve][service][consistency]")
+{
+    javelin::jmap::sieve::SieveMutationRecord record{
+        .mutationId = "m1",
+        .operationGroupId = std::nullopt,
+        .accountId = "sieve-account",
+        .objectId = "local-1",
+        .kind = javelin::jmap::sieve::SieveMutationKind::Create,
+        .status = javelin::jmap::sync::MutationStatus::Unknown,
+        .baseScripts = {},
+        .projectedScripts = {{.id = "local-1", .name = std::nullopt, .blobId = "upload-blob"}},
+        .baseState = std::nullopt,
+        .acceptedState = std::nullopt,
+        .errorJson = std::nullopt,
+    };
+    const std::vector<javelin::jmap::sieve::SieveScript> server{
+        {.id = "S1", .name = std::nullopt, .blobId = "other-blob", .isActive = false}};
+    CHECK(javelin::jmap::sieve::sieveMutationEvidence(server, record) ==
+          javelin::jmap::sieve::SieveMutationEvidence::Unresolved);
+    const auto projected = javelin::jmap::sieve::applySieveMutation(server, record);
+    REQUIRE(projected.size() == 2);
+    CHECK(std::ranges::contains(projected, "local-1", &javelin::jmap::sieve::SieveScript::id));
+}
+
 namespace
 {
     [[nodiscard]] std::vector<javelin::jmap::sieve::SieveScript>

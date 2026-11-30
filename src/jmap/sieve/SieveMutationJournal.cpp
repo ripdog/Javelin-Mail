@@ -130,8 +130,10 @@ namespace javelin::jmap::sieve
             if (projected == record.projectedScripts.end() || target != scripts.end())
                 break;
             // Script names are unique within an account, so a server script with the created name
-            // is the created script once the server has applied the creation.
-            if (std::ranges::find(scripts, projected->name, &SieveScript::name) == scripts.end())
+            // is the created script once the server has applied the creation. An unnamed creation
+            // takes a server-chosen name and so matches no server script.
+            if (!projected->name.has_value() ||
+                std::ranges::find(scripts, projected->name, &SieveScript::name) == scripts.end())
                 scripts.push_back(*projected);
             break;
         case SieveMutationKind::Update:
@@ -172,7 +174,10 @@ namespace javelin::jmap::sieve
             if (projected == record.projectedScripts.end())
                 return SieveMutationEvidence::Unresolved;
             // Script names are unique within an account (RFC 9661 §2.4). The server may store the
-            // content under its own blob id, so the name is the correlation key.
+            // content under its own blob id, so the name is the correlation key. A null name lets
+            // the server choose one, which leaves nothing to correlate the creation by.
+            if (!projected->name.has_value())
+                return SieveMutationEvidence::Unresolved;
             return std::ranges::contains(serverScripts, projected->name, &SieveScript::name)
                        ? SieveMutationEvidence::Reflected
                        : SieveMutationEvidence::Unresolved;
