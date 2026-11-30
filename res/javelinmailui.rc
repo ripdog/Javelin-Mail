@@ -1,5 +1,5 @@
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="javelinmail" version="28">
+<gui name="javelinmail" version="29">
   <MenuBar>
     <Menu name="file"><text>&amp;File</text>
       <Action name="compose_new_message"/>
@@ -24,6 +24,12 @@
       <Action name="find_in_message"/>
     </Menu>
     <Menu name="view"><text>&amp;View</text>
+      <Menu name="reading_pane_layout"><text>&amp;Layout</text>
+        <Action name="reading_pane_layout_wide"/>
+        <Action name="reading_pane_layout_classic"/>
+        <Action name="reading_pane_layout_list_only"/>
+      </Menu>
+      <Separator/>
       <Action name="message_zoom_in"/>
       <Action name="message_zoom_out"/>
       <Action name="message_zoom_reset"/>

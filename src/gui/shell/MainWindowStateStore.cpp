@@ -15,7 +15,10 @@ namespace javelin::gui::shell
     namespace
     {
         constexpr auto geometryKey = "geometry";
-        constexpr auto splitterKey = "splitterState";
+        constexpr auto navigationSplitterKey = "navigationSplitterState";
+        constexpr auto readingPaneLayoutKeyName = "readingPaneLayout";
+        constexpr auto readerSplitterKeyPrefix = "readerSplitterState/";
+        constexpr auto readerWindowSizeKey = "readerWindowSize";
         constexpr auto activeTabIndexKey = "activeTabIndex";
         constexpr auto emailListSortPropertyKey = "emailListSortProperty";
         constexpr auto emailListSortDirectionKey = "emailListSortDirection";
@@ -26,6 +29,11 @@ namespace javelin::gui::shell
         [[nodiscard]] QString settingKey(const QString& prefix, const QString& key)
         {
             return prefix + key;
+        }
+
+        [[nodiscard]] QString readerSplitterKey(const ReadingPaneLayout layout)
+        {
+            return QLatin1StringView{readerSplitterKeyPrefix} + readingPaneLayoutKey(layout);
         }
 
         [[nodiscard]] QString tabPrefix(const int index)
@@ -331,7 +339,13 @@ namespace javelin::gui::shell
     {
         QVariantMap settings;
         settings.insert(QLatin1StringView{geometryKey}, state.geometry);
-        settings.insert(QLatin1StringView{splitterKey}, state.splitterState);
+        settings.insert(QLatin1StringView{navigationSplitterKey}, state.navigationSplitterState);
+        settings.insert(QLatin1StringView{readingPaneLayoutKeyName},
+                        readingPaneLayoutKey(state.readingPaneLayout));
+        for (const auto& [layout, splitterState] : state.readerSplitterStates)
+            settings.insert(readerSplitterKey(layout), splitterState);
+        if (state.readerWindowSize.isValid())
+            settings.insert(QLatin1StringView{readerWindowSizeKey}, state.readerWindowSize);
         settings.insert(QLatin1StringView{activeTabIndexKey}, state.activeTabIndex);
         settings.insert(QLatin1StringView{emailListSortPropertyKey},
                         sortPropertyValue(state.emailListSort.property));
@@ -358,7 +372,14 @@ namespace javelin::gui::shell
         const auto settings = decodeSettings(encoded);
         PersistedMainWindowState state{
             .geometry = settings.value(QLatin1StringView{geometryKey}).toByteArray(),
-            .splitterState = settings.value(QLatin1StringView{splitterKey}).toByteArray(),
+            .navigationSplitterState =
+                settings.value(QLatin1StringView{navigationSplitterKey}).toByteArray(),
+            .readingPaneLayout =
+                readingPaneLayoutFromKey(
+                    settings.value(QLatin1StringView{readingPaneLayoutKeyName}).toString())
+                    .value_or(ReadingPaneLayout::Wide),
+            .readerSplitterStates = {},
+            .readerWindowSize = settings.value(QLatin1StringView{readerWindowSizeKey}).toSize(),
             .activeTabIndex = settings.value(QLatin1StringView{activeTabIndexKey}, 0).toInt(),
             .emailListSort =
                 {
@@ -374,6 +395,12 @@ namespace javelin::gui::shell
                 },
             .tabs = {},
         };
+        for (const auto layout : readingPaneLayouts)
+        {
+            const auto splitterState = settings.value(readerSplitterKey(layout)).toByteArray();
+            if (!splitterState.isEmpty())
+                state.readerSplitterStates.insert_or_assign(layout, splitterState);
+        }
         const auto tabCount =
             settings
                 .value(QStringLiteral("%1/%2").arg(QLatin1StringView{tabsKey},

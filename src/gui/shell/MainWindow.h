@@ -1,6 +1,8 @@
 #pragma once
 
+#include "gui/messageview/MessageReaderActions.h"
 #include "gui/shell/AccountActionPolicy.h"
+#include "gui/shell/ReadingPaneLayout.h"
 #include "gui/shell/TabWorkspace.h"
 #include "jmap/query/EmailListSort.h"
 #include "jmap/search/EmailSearch.h"
@@ -11,9 +13,11 @@
 #include <KXmlGuiWindow>
 #include <QModelIndex>
 #include <QPointer>
+#include <QSize>
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -112,8 +116,9 @@ namespace javelin::gui::shell
     class ComposeTabController;
     class ElidingLabel;
     class MessageCommandController;
-    class MessageContentController;
     class MessageFileController;
+    class MessageReaderContentBinding;
+    struct MessageReaderServices;
     class MessageListTabBindingPresenter;
     class MessageListTabPresenter;
     class MessageNavigationController;
@@ -315,6 +320,14 @@ namespace javelin::gui::shell
                                  bool favourite);
         void refreshMessageListPreservingSelection();
         void refreshSelectionFromModels();
+        [[nodiscard]] bool readingPaneVisible() const;
+        void setReadingPaneLayout(ReadingPaneLayout layout);
+        void presentReadingPaneLayout();
+        void rememberReaderSplitterState();
+        void openMessageReaderWindow(const QModelIndex& index);
+        [[nodiscard]] MessageReaderServices messageReaderServices() const;
+        [[nodiscard]] std::optional<std::string>
+        junkMailboxIdFor(const std::string& accountId) const;
         void setMessageViewSelection(std::optional<std::string> accountId,
                                      std::optional<std::string> mailboxId,
                                      std::optional<std::string> emailId);
@@ -368,7 +381,7 @@ namespace javelin::gui::shell
         ComposeTabController* m_composeTabController = nullptr;
         MailActionController* m_mailActionController = nullptr;
         MessageCommandController* m_messageCommandController = nullptr;
-        MessageContentController* m_messageContentController = nullptr;
+        MessageReaderContentBinding* m_messageReaderContent = nullptr;
         MessageFileController* m_messageFileController = nullptr;
         MailExportController* m_mailExportController = nullptr;
         MailImportController* m_mailImportController = nullptr;
@@ -381,7 +394,11 @@ namespace javelin::gui::shell
         std::unique_ptr<javelin::gui::messages::MessageListPanePresenter>
             m_messageListPanePresenter;
         std::unique_ptr<MessageListTabPresenter> m_messageListTabPresenter;
-        QSplitter* m_mainSplitter = nullptr;
+        QSplitter* m_navigationSplitter = nullptr;
+        QSplitter* m_readerSplitter = nullptr;
+        ReadingPaneLayout m_readingPaneLayout = ReadingPaneLayout::Wide;
+        std::map<ReadingPaneLayout, QByteArray> m_readerSplitterStates;
+        QSize m_readerWindowSize;
         QStackedWidget* m_contentStack = nullptr;
         QWidget* m_mailboxPane = nullptr;
         javelin::gui::mailboxes::MailboxTreeModel* m_mailboxModel = nullptr;
@@ -416,11 +433,8 @@ namespace javelin::gui::shell
         QAction* m_focusMailboxTreeAction = nullptr;
         QAction* m_focusMessageListAction = nullptr;
         QAction* m_focusMessageReaderAction = nullptr;
-        QAction* m_findInMessageAction = nullptr;
-        QAction* m_printMessageAction = nullptr;
-        QAction* m_zoomMessageInAction = nullptr;
-        QAction* m_zoomMessageOutAction = nullptr;
-        QAction* m_resetMessageZoomAction = nullptr;
+        javelin::gui::messageview::MessageReaderActions m_readerActions;
+        std::map<ReadingPaneLayout, QAction*> m_readingPaneLayoutActions;
         QAction* m_refreshAction = nullptr;
         QAction* m_saveCurrentAction = nullptr;
         QAction* m_exportMailboxAction = nullptr;

@@ -733,6 +733,8 @@ set(JAVELIN_FORMAT_FILES
     src/gui/shell/TabBarPresenter.h
     src/gui/shell/MainWindowStateStore.cpp
     src/gui/shell/MainWindowStateStore.h
+    src/gui/shell/ReadingPaneLayout.cpp
+    src/gui/shell/ReadingPaneLayout.h
     src/gui/shell/LayeredStatusBar.cpp
     src/gui/shell/LayeredStatusBar.h
     src/gui/shell/MainWindow.cpp
@@ -770,10 +772,10 @@ set(JAVELIN_FORMAT_FILES
     src/gui/shell/AuthenticationPromptCoordinator.h
     src/gui/shell/MessageContentController.cpp
     src/gui/shell/MessageContentController.h
-    src/gui/shell/MessageContentPolicy.cpp
-    src/gui/shell/MessageContentPolicy.h
     src/gui/shell/MessageReaderBinding.cpp
     src/gui/shell/MessageReaderBinding.h
+    src/gui/shell/MessageReaderWindow.cpp
+    src/gui/shell/MessageReaderWindow.h
     src/gui/shell/MessageSelectionController.cpp
     src/gui/shell/MessageSelectionController.h
     src/gui/shell/QuickFilterController.cpp
@@ -1582,6 +1584,8 @@ add_library(javelin_gui STATIC
     src/gui/shell/TabBarPresenter.h
     src/gui/shell/MainWindowStateStore.cpp
     src/gui/shell/MainWindowStateStore.h
+    src/gui/shell/ReadingPaneLayout.cpp
+    src/gui/shell/ReadingPaneLayout.h
     src/gui/shell/LayeredStatusBar.cpp
     src/gui/shell/LayeredStatusBar.h
     src/gui/shell/MainWindow.cpp
@@ -1619,10 +1623,10 @@ add_library(javelin_gui STATIC
     src/gui/shell/AuthenticationPromptCoordinator.h
     src/gui/shell/MessageContentController.cpp
     src/gui/shell/MessageContentController.h
-    src/gui/shell/MessageContentPolicy.cpp
-    src/gui/shell/MessageContentPolicy.h
     src/gui/shell/MessageReaderBinding.cpp
     src/gui/shell/MessageReaderBinding.h
+    src/gui/shell/MessageReaderWindow.cpp
+    src/gui/shell/MessageReaderWindow.h
     src/gui/shell/MessageSelectionController.cpp
     src/gui/shell/MessageSelectionController.h
     src/gui/shell/QuickFilterController.cpp

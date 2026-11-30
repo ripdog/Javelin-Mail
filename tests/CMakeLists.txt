@@ -337,7 +337,6 @@ add_executable(javelin_gui_policy_tests
     gui/MessageActionSelectionTest.cpp
     gui/MessageConfirmationPresentationTest.cpp
     gui/MessageTransferDestinationPresentationTest.cpp
-    gui/MessageContentPolicyTest.cpp
     gui/MessageSelectionRestorationTest.cpp
     gui/MessageListTabPolicyTest.cpp
     gui/MessageListTabPresenterTest.cpp
@@ -346,6 +345,7 @@ add_executable(javelin_gui_policy_tests
     gui/TabPersistenceTest.cpp
     gui/TabWorkspaceTest.cpp
     gui/MainWindowStateStoreTest.cpp
+    gui/ReadingPaneLayoutTest.cpp
     gui/MessageAppearanceTest.cpp
     gui/MessageViewPresentationTest.cpp
     gui/PaginationTest.cpp

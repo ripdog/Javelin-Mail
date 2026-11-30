@@ -152,7 +152,7 @@ Check off completed items as you commit.
 
 ## Medium difficulty
 
-### [ ] Add reading-pane layout modes
+### [x] Add reading-pane layout modes
 
 - Preserve the current three-column layout as Wide mode.
 - Add Classic mode (folders left, list above reader), List Only/no-reader mode, and optionally a

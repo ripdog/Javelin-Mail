@@ -26,7 +26,11 @@ TEST_CASE("main window state round-trips every tab type")
 {
     PersistedMainWindowState expected{
         .geometry = QByteArrayLiteral("geometry"),
-        .splitterState = QByteArrayLiteral("splitter"),
+        .navigationSplitterState = QByteArrayLiteral("navigation"),
+        .readingPaneLayout = ReadingPaneLayout::Classic,
+        .readerSplitterStates = {{ReadingPaneLayout::Wide, QByteArrayLiteral("wide")},
+                                 {ReadingPaneLayout::Classic, QByteArrayLiteral("classic")}},
+        .readerWindowSize = QSize{900, 720},
         .activeTabIndex = 3,
         .emailListSort =
             {
@@ -92,7 +96,10 @@ TEST_CASE("main window state round-trips every tab type")
     const auto actual = deserializeMainWindowState(serializeMainWindowState(expected), {});
 
     CHECK(actual.geometry == expected.geometry);
-    CHECK(actual.splitterState == expected.splitterState);
+    CHECK(actual.navigationSplitterState == expected.navigationSplitterState);
+    CHECK(actual.readingPaneLayout == ReadingPaneLayout::Classic);
+    CHECK(actual.readerSplitterStates == expected.readerSplitterStates);
+    CHECK(actual.readerWindowSize == expected.readerWindowSize);
     CHECK(actual.activeTabIndex == expected.activeTabIndex);
     CHECK(actual.emailListSort.property == expected.emailListSort.property);
     CHECK(actual.emailListSort.direction == expected.emailListSort.direction);
@@ -124,6 +131,20 @@ TEST_CASE("main window state round-trips every tab type")
     CHECK((contacts.view.selectedContactKeys == std::vector<std::string>{"one", "two"}));
     const auto& calendar = std::get<PersistedCalendarTab>(actual.tabs[4]);
     CHECK((calendar.displayedMonth == QDate{2026, 7, 1}));
+}
+
+TEST_CASE("main window state presents the wide layout when none is stored or it is unknown")
+{
+    CHECK(deserializeMainWindowState(encodeSettings({}), {}).readingPaneLayout ==
+          ReadingPaneLayout::Wide);
+
+    const QVariantMap settings{
+        {QStringLiteral("readingPaneLayout"), QStringLiteral("sideways")},
+    };
+    const auto state = deserializeMainWindowState(encodeSettings(settings), {});
+    CHECK(state.readingPaneLayout == ReadingPaneLayout::Wide);
+    CHECK(state.readerSplitterStates.empty());
+    CHECK_FALSE(state.readerWindowSize.isValid());
 }
 
 TEST_CASE("legacy compose workspace state defaults to no unsaved changes")

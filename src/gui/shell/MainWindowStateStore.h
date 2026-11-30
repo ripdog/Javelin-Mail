@@ -2,13 +2,16 @@
 
 #include "gui/contacts/ContactsViewState.h"
 #include "gui/search/SearchSessionPersistence.h"
+#include "gui/shell/ReadingPaneLayout.h"
 #include "jmap/query/EmailListSort.h"
 
 #include <QByteArray>
 #include <QDate>
+#include <QSize>
 #include <QString>
 
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <string>
 #include <variant>
@@ -70,7 +73,13 @@ namespace javelin::gui::shell
     struct PersistedMainWindowState
     {
         QByteArray geometry;
-        QByteArray splitterState;
+        /// Splitter between the mailbox tree and the message area, shared by every layout.
+        QByteArray navigationSplitterState;
+        ReadingPaneLayout readingPaneLayout = ReadingPaneLayout::Wide;
+        /// Splitter between the message list and the reader, kept per layout that shows one.
+        std::map<ReadingPaneLayout, QByteArray> readerSplitterStates;
+        /// Size of the last closed standalone reader window; invalid when none was closed yet.
+        QSize readerWindowSize;
         int activeTabIndex = 0;
         javelin::jmap::query::EmailListSort emailListSort;
         std::vector<PersistedTab> tabs;

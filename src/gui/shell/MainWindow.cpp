@@ -53,13 +53,13 @@
 #include "gui/shell/MailWorkspaceController.h"
 #include "gui/shell/MainWindowStateStore.h"
 #include "gui/shell/MessageCommandController.h"
-#include "gui/shell/MessageContentController.h"
-#include "gui/shell/MessageContentPolicy.h"
 #include "gui/shell/MessageFileController.h"
 #include "gui/shell/MessageListTabBindingPresenter.h"
 #include "gui/shell/MessageListTabController.h"
 #include "gui/shell/MessageListTabPresenter.h"
 #include "gui/shell/MessageNavigationController.h"
+#include "gui/shell/MessageReaderBinding.h"
+#include "gui/shell/MessageReaderWindow.h"
 #include "gui/shell/MessageSelectionController.h"
 #include "gui/shell/QuickFilterController.h"
 #include "gui/shell/TabActivationPolicy.h"
@@ -88,6 +88,7 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCoreApplication>
@@ -507,64 +508,23 @@ namespace javelin::gui::shell
             *m_mailboxModel, *m_mailboxView, *m_messageModel, *m_messageView);
         m_messageNavigationController = std::make_unique<MessageNavigationController>(
             m_messageNavigationPort, m_mailWorkspaceController->messageListTabs());
-        m_messageContentController = new MessageContentController(m_messageContentPort, this);
-        connect(m_messageViewContainer,
-                &javelin::gui::messageview::MessageViewContainer::contentRequired,
-                m_messageContentController,
-                [this](const QString& accountId, const QString& emailId)
-                {
-                    m_messageContentController->request(accountId.toStdString(),
-                                                        emailId.toStdString());
-                });
-        connect(m_messageContentController, &MessageContentController::contentUnavailable, this,
-                [this](const javelin::jmap::MessageContentUnavailable& unavailable)
-                {
-                    const auto message =
-                        i18n("%1 Refreshing the current view…", unavailable.message);
-                    m_messageViewContainer->setErrorState(message);
-                    m_statusBar->showMessage(message, 10000);
-                });
-        connect(m_messageContentController, &MessageContentController::operationFailed, this,
-                [this](const javelin::jmap::OperationError& error)
-                {
-                    m_messageViewContainer->setErrorState(error.message);
-                    presentError(error);
-                });
-        connect(m_messageContentController, &MessageContentController::contentRefreshed, this,
+        m_messageReaderContent = new MessageReaderContentBinding(
+            *m_messageViewContainer, m_messageViewReader, m_messageContentPort, m_mailEvents, this);
+        connect(m_messageReaderContent, &MessageReaderContentBinding::contentUnavailable, this,
+                [this](const QString& message) { m_statusBar->showMessage(message, 10000); });
+        connect(m_messageReaderContent, &MessageReaderContentBinding::operationFailed, this,
+                [this](const javelin::jmap::OperationError& error) { presentError(error); });
+        connect(m_messageReaderContent, &MessageReaderContentBinding::contentRefreshed, this,
                 [this](const javelin::jmap::MessageContentRefreshSummary& summary)
                 {
-                    const auto currentAccount = activeAccountId();
-                    const auto selectedEmails = m_messageSelectionController->selectedEmailIds();
-                    const auto* route = m_messageNavigationController->activeRoute(activeTab());
-                    const auto currentAccountView =
-                        currentAccount.has_value()
-                            ? std::optional<std::string_view>{*currentAccount}
-                            : std::optional<std::string_view>{std::nullopt};
-                    const auto routeAccountId =
-                        route != nullptr ? std::optional<std::string_view>{route->accountId}
-                                         : std::optional<std::string_view>{std::nullopt};
-                    const auto routeEmailId = route != nullptr
-                                                  ? std::optional<std::string_view>{route->emailId}
-                                                  : std::optional<std::string_view>{std::nullopt};
-                    if (!ownsMessageContentResult({
-                            .requestAccountId = summary.accountId,
-                            .requestEmailId = summary.emailId,
-                            .activeAccountId = currentAccountView,
-                            .selectedEmailIds = selectedEmails,
-                            .routeAccountId = routeAccountId,
-                            .routeEmailId = routeEmailId,
-                        }))
-                    {
-                        return;
-                    }
-
-                    m_messageViewContainer->refresh(m_messageViewReader);
                     updateEmptyStates();
                     updateMessageListHeader();
                     m_mailActionController->update();
                     if (!summary.usedCachedContent)
                         m_statusBar->showMessage(i18n("Message ready."), 5000);
                 });
+        connect(m_messageReaderContent, &MessageReaderContentBinding::contentChanged, this,
+                &MainWindow::updateEmptyStates);
         connect(m_mailWorkspaceController.get(), &MailWorkspaceController::stateChanged, this,
                 [this](javelin::app::MessageListSession* session)
                 {
@@ -653,44 +613,24 @@ namespace javelin::gui::shell
                 applyAccountStatus);
         for (const auto& [accountId, status] : m_mailEvents.accountStatuses())
             applyAccountStatus(QString::fromStdString(accountId), status);
-        connect(
-            &m_mailEvents, &javelin::app::MailApplicationEventsPort::cacheInvalidated, this,
-            [this](const javelin::app::MailCacheInvalidation& invalidation)
-            {
-                const auto& change = invalidation.change;
-                if (!change.messageContentEmailIds.empty() &&
-                    activeAccountId() == std::optional<std::string>{change.accountId.toStdString()})
+        connect(&m_mailEvents, &javelin::app::MailApplicationEventsPort::cacheInvalidated, this,
+                [this](const javelin::app::MailCacheInvalidation& invalidation)
                 {
-                    const auto selectedEmails = m_messageSelectionController->selectedEmailIds();
-                    const auto* route = m_messageNavigationController->activeRoute(activeTab());
-                    const bool hydratesSelection =
-                        std::ranges::any_of(change.messageContentEmailIds,
-                                            [&selectedEmails, route](const QString& emailId)
-                                            {
-                                                const auto id = emailId.toStdString();
-                                                return std::ranges::contains(selectedEmails, id) ||
-                                                       (route != nullptr && route->emailId == id);
-                                            });
-                    if (hydratesSelection)
+                    const auto& change = invalidation.change;
+                    if (change.mailboxTreeChanged)
                     {
-                        m_messageViewContainer->refresh(m_messageViewReader);
-                        updateEmptyStates();
+                        QSignalBlocker mailboxSelectionBlocker{m_mailboxView->selectionModel()};
+                        if (m_mailboxModel->refreshAccount(change.accountId))
+                            m_mailboxView->expandAll();
                     }
-                }
-                if (change.mailboxTreeChanged)
-                {
-                    QSignalBlocker mailboxSelectionBlocker{m_mailboxView->selectionModel()};
-                    if (m_mailboxModel->refreshAccount(change.accountId))
-                        m_mailboxView->expandAll();
-                }
-                if (change.mailTagsChanged)
-                {
-                    m_quickFilterController->rebuildTagsMenu();
-                    m_mailActionController->rebuildTagsMenu();
-                }
+                    if (change.mailTagsChanged)
+                    {
+                        m_quickFilterController->rebuildTagsMenu();
+                        m_mailActionController->rebuildTagsMenu();
+                    }
 
-                resolveOpenEmailRoute();
-            });
+                    resolveOpenEmailRoute();
+                });
         restorePersistentState();
 
         const auto accounts = m_settings.accounts();
@@ -904,42 +844,52 @@ namespace javelin::gui::shell
         actionCollection()->setDefaultShortcut(m_focusMessageReaderAction,
                                                QKeySequence{Qt::ALT | Qt::Key_3});
 
-        m_findInMessageAction = KStandardAction::find(
-            m_messageViewContainer, &javelin::gui::messageview::MessageViewContainer::showFindBar,
-            this);
-        m_findInMessageAction->setText(i18nc("@action", "Find in Message…"));
-        actionCollection()->addAction(QStringLiteral("find_in_message"), m_findInMessageAction);
-        actionCollection()->setDefaultShortcuts(m_findInMessageAction,
+        m_readerActions =
+            javelin::gui::messageview::createMessageReaderActions(*m_messageViewContainer, this);
+        actionCollection()->addAction(QStringLiteral("find_in_message"), m_readerActions.find);
+        actionCollection()->setDefaultShortcuts(m_readerActions.find,
                                                 QKeySequence::keyBindings(QKeySequence::Find));
-
-        m_printMessageAction = KStandardAction::print(
-            m_messageViewContainer, &javelin::gui::messageview::MessageViewContainer::printMessage,
-            this);
-        m_printMessageAction->setText(i18nc("@action", "Print Message…"));
-        actionCollection()->addAction(QStringLiteral("print_message"), m_printMessageAction);
-        actionCollection()->setDefaultShortcuts(m_printMessageAction,
+        actionCollection()->addAction(QStringLiteral("print_message"), m_readerActions.print);
+        actionCollection()->setDefaultShortcuts(m_readerActions.print,
                                                 QKeySequence::keyBindings(QKeySequence::Print));
-
-        m_zoomMessageInAction = KStandardAction::zoomIn(
-            m_messageViewContainer, &javelin::gui::messageview::MessageViewContainer::zoomIn, this);
-        actionCollection()->addAction(QStringLiteral("message_zoom_in"), m_zoomMessageInAction);
-        actionCollection()->setDefaultShortcuts(m_zoomMessageInAction,
+        actionCollection()->addAction(QStringLiteral("message_zoom_in"), m_readerActions.zoomIn);
+        actionCollection()->setDefaultShortcuts(m_readerActions.zoomIn,
                                                 QKeySequence::keyBindings(QKeySequence::ZoomIn));
-
-        m_zoomMessageOutAction = KStandardAction::zoomOut(
-            m_messageViewContainer, &javelin::gui::messageview::MessageViewContainer::zoomOut,
-            this);
-        actionCollection()->addAction(QStringLiteral("message_zoom_out"), m_zoomMessageOutAction);
-        actionCollection()->setDefaultShortcuts(m_zoomMessageOutAction,
+        actionCollection()->addAction(QStringLiteral("message_zoom_out"), m_readerActions.zoomOut);
+        actionCollection()->setDefaultShortcuts(m_readerActions.zoomOut,
                                                 QKeySequence::keyBindings(QKeySequence::ZoomOut));
-
-        m_resetMessageZoomAction = KStandardAction::actualSize(
-            m_messageViewContainer, &javelin::gui::messageview::MessageViewContainer::resetZoom,
-            this);
         actionCollection()->addAction(QStringLiteral("message_zoom_reset"),
-                                      m_resetMessageZoomAction);
-        actionCollection()->setDefaultShortcut(m_resetMessageZoomAction,
+                                      m_readerActions.resetZoom);
+        actionCollection()->setDefaultShortcut(m_readerActions.resetZoom,
                                                QKeySequence{Qt::CTRL | Qt::Key_0});
+
+        auto* readingPaneLayoutGroup = new QActionGroup(this);
+        readingPaneLayoutGroup->setExclusive(true);
+        const auto addReadingPaneLayoutAction =
+            [this, readingPaneLayoutGroup](const ReadingPaneLayout layout, const QString& name,
+                                           const QString& text, const QString& toolTip)
+        {
+            auto* action = new QAction(text, readingPaneLayoutGroup);
+            action->setCheckable(true);
+            action->setToolTip(toolTip);
+            action->setChecked(layout == m_readingPaneLayout);
+            connect(action, &QAction::triggered, this,
+                    [this, layout] { setReadingPaneLayout(layout); });
+            actionCollection()->addAction(name, action);
+            m_readingPaneLayoutActions.insert_or_assign(layout, action);
+        };
+        addReadingPaneLayoutAction(
+            ReadingPaneLayout::Wide, QStringLiteral("reading_pane_layout_wide"),
+            i18nc("@action:inmenu reading pane layout", "Wide"),
+            i18nc("@info:tooltip", "Show mailboxes, messages and the reader side by side"));
+        addReadingPaneLayoutAction(
+            ReadingPaneLayout::Classic, QStringLiteral("reading_pane_layout_classic"),
+            i18nc("@action:inmenu reading pane layout", "Classic"),
+            i18nc("@info:tooltip", "Show the reader below the message list"));
+        addReadingPaneLayoutAction(
+            ReadingPaneLayout::ListOnly, QStringLiteral("reading_pane_layout_list_only"),
+            i18nc("@action:inmenu reading pane layout", "List Only"),
+            i18nc("@info:tooltip", "Hide the reader and open messages in their own windows"));
 
         m_saveCurrentAction = new QAction(QIcon::fromTheme(QStringLiteral("document-save")),
                                           i18nc("@action", "Save"), this);
@@ -1906,50 +1856,8 @@ namespace javelin::gui::shell
 
         m_messageViewContainer = new javelin::gui::messageview::MessageViewContainer(
             m_settings, m_translationService, m_contactIdentityLookup, this);
-        connect(m_messageViewContainer,
-                &javelin::gui::messageview::MessageViewContainer::saveAttachmentRequested, this,
-                [this](const QString& accountId, const QString& emailId, const QString& partId)
-                {
-                    m_messageFileController->saveAttachment(
-                        accountId.toStdString(), emailId.toStdString(), partId.toStdString());
-                });
-        connect(m_messageViewContainer,
-                &javelin::gui::messageview::MessageViewContainer::saveAllAttachmentsRequested, this,
-                [this](const QString& accountId, const QString& emailId)
-                {
-                    m_messageFileController->saveAllAttachments(accountId.toStdString(),
-                                                                emailId.toStdString());
-                });
-        connect(m_messageViewContainer,
-                &javelin::gui::messageview::MessageViewContainer::openAttachmentRequested, this,
-                [this](const QString& accountId, const QString& emailId, const QString& partId)
-                {
-                    m_messageFileController->openAttachment(
-                        accountId.toStdString(), emailId.toStdString(), partId.toStdString());
-                });
-        connect(m_messageViewContainer,
-                &javelin::gui::messageview::MessageViewContainer::openAttachmentWithRequested, this,
-                [this](const QString& accountId, const QString& emailId, const QString& partId)
-                {
-                    m_messageFileController->openAttachmentWith(
-                        accountId.toStdString(), emailId.toStdString(), partId.toStdString());
-                });
-        connect(m_messageViewContainer,
-                &javelin::gui::messageview::MessageViewContainer::dragAttachmentRequested,
-                m_messageFileController, &MessageFileController::dragAttachment);
-        connect(m_messageViewContainer,
-                &javelin::gui::messageview::MessageViewContainer::viewSourceRequested, this,
-                &MainWindow::viewSelectedMessageSource);
-        connect(m_messageViewContainer,
-                &javelin::gui::messageview::MessageViewContainer::notJunkRequested, this,
-                [this](const QString& accountId, const QString& mailboxId, const QString& emailId)
-                {
-                    m_messageCommandController->setEmailJunk(
-                        accountId.toStdString(),
-                        mailboxId.isEmpty() ? std::optional<std::string>{std::nullopt}
-                                            : std::optional<std::string>{mailboxId.toStdString()},
-                        emailId.toStdString(), false);
-                });
+        connectMessageReaderCommands(*m_messageViewContainer, *m_messageFileController,
+                                     *m_messageCommandController);
         connect(m_messageViewContainer,
                 &javelin::gui::messageview::MessageViewContainer::messageActivated, this,
                 [this](const QString& emailId)
@@ -1977,6 +1885,13 @@ namespace javelin::gui::shell
                 });
         connect(m_mailboxView, &QTreeView::customContextMenuRequested, this,
                 &MainWindow::showMailboxContextMenu);
+        connect(m_messageView, &QAbstractItemView::activated, this,
+                [this](const QModelIndex& index)
+                {
+                    // With a reading pane the selection already shows the message.
+                    if (!readingPaneVisible())
+                        openMessageReaderWindow(index);
+                });
         connect(
             messageListDelegate,
             &javelin::gui::messages::MessageListDelegate::threadExpansionToggled, this,
@@ -2019,21 +1934,25 @@ namespace javelin::gui::shell
                 this, [this](const QModelIndex& index)
                 { m_messageCommandController->toggleFlagged(activeAccountId(), index); });
 
-        m_mainSplitter = new QSplitter(Qt::Horizontal, this);
-        m_mainSplitter->addWidget(m_mailboxPane);
-        m_mainSplitter->addWidget(messagePane);
-        m_mainSplitter->addWidget(m_messageViewContainer);
-        m_mainSplitter->setStretchFactor(0, 1);
-        m_mainSplitter->setStretchFactor(1, 2);
-        m_mainSplitter->setStretchFactor(2, 3);
-        m_mainSplitter->setSizes({240, 420, 780});
+        m_readerSplitter = new QSplitter(Qt::Horizontal, this);
+        m_readerSplitter->addWidget(messagePane);
+        m_readerSplitter->addWidget(m_messageViewContainer);
+        m_readerSplitter->setStretchFactor(0, 2);
+        m_readerSplitter->setStretchFactor(1, 3);
+        m_navigationSplitter = new QSplitter(Qt::Horizontal, this);
+        m_navigationSplitter->addWidget(m_mailboxPane);
+        m_navigationSplitter->addWidget(m_readerSplitter);
+        m_navigationSplitter->setStretchFactor(0, 1);
+        m_navigationSplitter->setStretchFactor(1, 5);
+        m_navigationSplitter->setSizes({240, 1200});
+        presentReadingPaneLayout();
 
         auto* centralContainer = new QWidget(this);
         auto* centralLayout = new QVBoxLayout(centralContainer);
         centralLayout->setContentsMargins(0, 0, 0, 0);
         centralLayout->setSpacing(0);
         m_contentStack = new QStackedWidget(centralContainer);
-        m_contentStack->addWidget(m_mainSplitter);
+        m_contentStack->addWidget(m_navigationSplitter);
         centralLayout->addWidget(m_tabBar);
         centralLayout->addWidget(m_contentStack);
 
@@ -2674,14 +2593,9 @@ namespace javelin::gui::shell
         m_nextUnreadMessageAction->setEnabled(canMoveMessageSelection(1, true));
         m_focusMailboxTreeAction->setEnabled(mailContext);
         m_focusMessageListAction->setEnabled(mailContext);
-        m_focusMessageReaderAction->setEnabled(mailContext);
-        const bool readerActionsAvailable =
-            mailContext && m_messageViewContainer->readerActionsAvailable();
-        m_findInMessageAction->setEnabled(readerActionsAvailable);
-        m_printMessageAction->setEnabled(readerActionsAvailable);
-        m_zoomMessageInAction->setEnabled(readerActionsAvailable);
-        m_zoomMessageOutAction->setEnabled(readerActionsAvailable);
-        m_resetMessageZoomAction->setEnabled(readerActionsAvailable);
+        m_focusMessageReaderAction->setEnabled(mailContext && readingPaneVisible());
+        m_readerActions.setEnabled(mailContext && readingPaneVisible() &&
+                                   m_messageViewContainer->readerActionsAvailable());
         m_contactsAction->setEnabled(contactsAvailable);
         m_calendarAction->setEnabled(calendarAvailable);
         m_newMessageAction->setEnabled(preferredSubmissionAccount.has_value());
@@ -3563,29 +3477,130 @@ namespace javelin::gui::shell
         loadActiveTabFromCache(true);
     }
 
+    std::optional<std::string> MainWindow::junkMailboxIdFor(const std::string& accountId) const
+    {
+        if (m_mailboxModel == nullptr)
+            return std::nullopt;
+        const auto junkIndex = javelin::gui::mailboxes::findMailboxIndexForRole(
+            *m_mailboxModel, QString::fromStdString(accountId), QStringLiteral("junk"));
+        const auto id =
+            junkIndex.data(javelin::gui::mailboxes::MailboxTreeModel::MailboxIdRole).toString();
+        return id.isEmpty() ? std::nullopt : std::optional<std::string>{id.toStdString()};
+    }
+
     void MainWindow::setMessageViewSelection(std::optional<std::string> accountId,
                                              std::optional<std::string> mailboxId,
                                              std::optional<std::string> emailId)
     {
-        std::optional<std::string> junkMailboxId;
-        if (accountId.has_value() && m_mailboxModel != nullptr)
+        // A hidden reading pane must not load or download the selected message.
+        if (!readingPaneVisible())
         {
-            const auto junkIndex = javelin::gui::mailboxes::findMailboxIndexForRole(
-                *m_mailboxModel, QString::fromStdString(*accountId), QStringLiteral("junk"));
-            if (junkIndex.isValid())
-            {
-                const auto id =
-                    junkIndex.data(javelin::gui::mailboxes::MailboxTreeModel::MailboxIdRole)
-                        .toString();
-                if (!id.isEmpty())
-                {
-                    junkMailboxId = id.toStdString();
-                }
-            }
+            accountId.reset();
+            mailboxId.reset();
+            emailId.reset();
         }
+        auto junkMailboxId =
+            accountId.has_value() ? junkMailboxIdFor(*accountId) : std::optional<std::string>{};
         m_messageViewContainer->setSelection(m_messageViewReader, std::move(accountId),
                                              std::move(mailboxId), std::move(emailId),
                                              std::move(junkMailboxId));
+    }
+
+    bool MainWindow::readingPaneVisible() const
+    {
+        return readingPaneArrangement(m_readingPaneLayout).readerVisible;
+    }
+
+    void MainWindow::presentReadingPaneLayout()
+    {
+        const auto arrangement = readingPaneArrangement(m_readingPaneLayout);
+        m_readerSplitter->setOrientation(arrangement.readerBesideList ? Qt::Horizontal
+                                                                      : Qt::Vertical);
+        m_messageViewContainer->setVisible(arrangement.readerVisible);
+        if (arrangement.readerVisible)
+        {
+            const auto saved = m_readerSplitterStates.find(m_readingPaneLayout);
+            if (saved == m_readerSplitterStates.end() ||
+                !m_readerSplitter->restoreState(saved->second))
+            {
+                m_readerSplitter->setSizes(arrangement.readerBesideList ? QList<int>{420, 780}
+                                                                        : QList<int>{280, 520});
+            }
+        }
+        if (const auto action = m_readingPaneLayoutActions.find(m_readingPaneLayout);
+            action != m_readingPaneLayoutActions.end())
+            action->second->setChecked(true);
+    }
+
+    void MainWindow::rememberReaderSplitterState()
+    {
+        if (readingPaneVisible())
+            m_readerSplitterStates.insert_or_assign(m_readingPaneLayout,
+                                                    m_readerSplitter->saveState());
+    }
+
+    void MainWindow::setReadingPaneLayout(const ReadingPaneLayout layout)
+    {
+        if (layout == m_readingPaneLayout)
+            return;
+        rememberReaderSplitterState();
+        m_readingPaneLayout = layout;
+        presentReadingPaneLayout();
+        refreshSelectionFromModels();
+        updateActiveContextUi();
+        savePersistentState();
+    }
+
+    MessageReaderServices MainWindow::messageReaderServices() const
+    {
+        return {
+            .settings = m_settings,
+            .translationService = m_translationService,
+            .contactIdentityLookup = m_contactIdentityLookup,
+            .messageViewReader = m_messageViewReader,
+            .contentPort = m_messageContentPort,
+            .mailEvents = m_mailEvents,
+            .files = *m_messageFileController,
+            .commands = *m_messageCommandController,
+        };
+    }
+
+    void MainWindow::openMessageReaderWindow(const QModelIndex& index)
+    {
+        const auto accountId = activeAccountId();
+        const auto emailId = index.data(javelin::gui::messages::MessageListModel::EmailIdRole)
+                                 .toString()
+                                 .toStdString();
+        if (!accountId.has_value() || emailId.empty())
+            return;
+
+        for (auto* window : findChildren<MessageReaderWindow*>(Qt::FindDirectChildrenOnly))
+        {
+            if (window->presents(*accountId, emailId))
+            {
+                window->raise();
+                window->activateWindow();
+                return;
+            }
+        }
+
+        auto* window = new MessageReaderWindow(messageReaderServices(),
+                                               {
+                                                   .accountId = *accountId,
+                                                   .mailboxId = activeMailboxId(),
+                                                   .emailId = emailId,
+                                                   .junkMailboxId = junkMailboxIdFor(*accountId),
+                                               },
+                                               this);
+        window->resize(m_readerWindowSize.isValid() ? m_readerWindowSize : QSize{900, 720});
+        connect(&window->reader(),
+                &javelin::gui::messageview::MessageViewContainer::mailtoActivated, this,
+                &MainWindow::openMailtoUri);
+        connect(&window->content(), &MessageReaderContentBinding::operationFailed, this,
+                [this](const javelin::jmap::OperationError& error) { presentError(error); });
+        connect(window, &MessageReaderWindow::closing, this,
+                [this](const QSize size) { m_readerWindowSize = size; });
+        window->show();
     }
 
     void MainWindow::refreshSelectionFromModels()
@@ -3602,7 +3617,7 @@ namespace javelin::gui::shell
             m_messageSelectionController->currentEmailId(),
             m_messageSelectionController->currentThreadId());
         auto selectedSummaries = m_messageSelectionController->selectedMessageSummaries();
-        if (selectedSummaries.size() > 1)
+        if (selectedSummaries.size() > 1 && readingPaneVisible())
         {
             m_messageViewContainer->setMultipleSelection(accountId, mailboxId,
                                                          std::move(selectedSummaries));
@@ -3903,8 +3918,12 @@ namespace javelin::gui::shell
         m_mailboxModel->refresh();
         if (accepted)
         {
-            m_messageViewContainer->appearanceSettingsChanged();
-            m_messageViewContainer->translationSettingsChanged();
+            // Standalone reader windows are children too, so this reaches every reader.
+            for (auto* reader : findChildren<javelin::gui::messageview::MessageViewContainer*>())
+            {
+                reader->appearanceSettingsChanged();
+                reader->translationSettingsChanged();
+            }
             m_statusBar->showMessage(i18n("Saved preferences."), 3000);
             const auto accountId = preferredMailAccountId();
             if (accountId.has_value())
@@ -4306,8 +4325,13 @@ namespace javelin::gui::shell
                                                 m_emailListSort);
         if (!state.geometry.isEmpty())
             restoreGeometry(state.geometry);
-        if (!state.splitterState.isEmpty())
-            m_mainSplitter->restoreState(state.splitterState);
+        if (!state.navigationSplitterState.isEmpty())
+            m_navigationSplitter->restoreState(state.navigationSplitterState);
+        m_readerSplitterStates = std::move(state.readerSplitterStates);
+        m_readerWindowSize = state.readerWindowSize;
+        m_readingPaneLayout = state.readingPaneLayout;
+        presentReadingPaneLayout();
+        updateActiveContextUi();
 
         m_mailWorkspaceController->setSort(state.emailListSort);
         updateSortButton();
@@ -4447,9 +4471,20 @@ namespace javelin::gui::shell
         // Saving before the restore finishes would drop the tabs that are not recreated yet.
         if (m_mailWorkspaceController->restoring())
             return;
+        auto readerSplitterStates = m_readerSplitterStates;
+        if (readingPaneVisible())
+            readerSplitterStates.insert_or_assign(m_readingPaneLayout,
+                                                  m_readerSplitter->saveState());
+        auto readerWindowSize = m_readerWindowSize;
+        if (const auto openWindows = findChildren<MessageReaderWindow*>(Qt::FindDirectChildrenOnly);
+            !openWindows.isEmpty())
+            readerWindowSize = openWindows.back()->size();
         PersistedMainWindowState state{
             .geometry = saveGeometry(),
-            .splitterState = m_mainSplitter->saveState(),
+            .navigationSplitterState = m_navigationSplitter->saveState(),
+            .readingPaneLayout = m_readingPaneLayout,
+            .readerSplitterStates = std::move(readerSplitterStates),
+            .readerWindowSize = readerWindowSize,
             .activeTabIndex = m_activeTabIndex.value_or(0),
             .emailListSort = m_emailListSort,
             .tabs = {},
