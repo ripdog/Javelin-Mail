@@ -98,8 +98,9 @@ namespace javelin::app
             }
             else
             {
-                // Name the destination host so the action never hides where the link leads.
-                const auto host = QUrl(authAction->value).host();
+                // Name the destination host so the action never hides where the link leads. The
+                // ASCII-compatible form keeps an internationalized host from imitating another.
+                const auto host = QUrl(authAction->value).host(QUrl::FullyEncoded);
                 actions.append({QString::fromLatin1(openAuthLinkActionKey),
                                 i18nc("@action:button desktop notification; %1 is a host name",
                                       "Open %1", host)});

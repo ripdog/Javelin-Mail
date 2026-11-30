@@ -24,6 +24,7 @@
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QUrl>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -1266,6 +1267,7 @@ TEST_CASE("new mail authentication actions invoke the matching intent once",
     javelin::app::MailNotificationAuthAction action;
     QString key;
     QString otherKey;
+    QString label;
     SECTION("copy code")
     {
         action = {.kind = javelin::app::MailNotificationAuthActionKind::CopyCode,
@@ -1279,6 +1281,18 @@ TEST_CASE("new mail authentication actions invoke the matching intent once",
                   .value = QStringLiteral("https://accounts.example.test/login?token=secret")};
         key = QStringLiteral("open-auth-link");
         otherKey = QStringLiteral("copy-code");
+        label = QStringLiteral("Open accounts.example.test");
+    }
+    SECTION("open link to an internationalized host")
+    {
+        // The first letter is CYRILLIC SMALL LETTER A, which renders like the Latin one.
+        action = {.kind = javelin::app::MailNotificationAuthActionKind::OpenLink,
+                  .value = QStringLiteral("https://\u0430ccounts.example.test/login")};
+        key = QStringLiteral("open-auth-link");
+        otherKey = QStringLiteral("copy-code");
+        label = QStringLiteral("Open ") +
+                QString::fromLatin1(QUrl::toAce(QStringLiteral("\u0430ccounts.example.test")));
+        REQUIRE(label.startsWith(QStringLiteral("Open xn--")));
     }
     REQUIRE(controller.notifyNewMail(QStringLiteral("account"), QStringLiteral("inbox"),
                                      QStringLiteral("thread"), QStringLiteral("email"),
@@ -1289,6 +1303,8 @@ TEST_CASE("new mail authentication actions invoke the matching intent once",
     CHECK(observer->request->actions.contains(key));
     CHECK_FALSE(observer->request->actions.contains(otherKey));
     CHECK_FALSE(observer->request->actions.contains(QStringLiteral("reply")));
+    if (!label.isEmpty())
+        CHECK(observer->request->actions.contains(label));
     REQUIRE(QMetaObject::invokeMethod(&controller, "onActivationToken", Qt::DirectConnection,
                                       Q_ARG(uint, observer->notificationId),
                                       Q_ARG(QString, QStringLiteral("token"))));
