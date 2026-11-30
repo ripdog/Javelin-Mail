@@ -1,5 +1,7 @@
 #pragma once
 
+#include "jmap/api/LiveConnectionSettings.h"
+
 #include <cstdint>
 #include <string>
 
@@ -27,5 +29,16 @@ namespace javelin::app
         friend bool operator==(const AccountConnectionSettings&,
                                const AccountConnectionSettings&) = default;
     };
+
+    // The subset of a configured connection that JMAP protocol services use to reach the server.
+    [[nodiscard]] inline javelin::jmap::LiveConnectionSettings
+    liveConnectionSettings(const AccountConnectionSettings& settings)
+    {
+        return {
+            .sessionUrl = settings.sessionUrl,
+            .loginEmail = settings.loginEmail,
+            .apiKey = settings.apiKey,
+        };
+    }
 
 } // namespace javelin::app

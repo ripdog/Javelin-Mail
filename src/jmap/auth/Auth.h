@@ -1,6 +1,7 @@
 #pragma once
 
 #include "jmap/api/Error.h"
+#include "jmap/api/LiveConnectionSettings.h"
 #include "jmap/api/Session.h"
 
 #include <QCoroTask>
@@ -36,6 +37,12 @@ namespace javelin::jmap::auth
         std::string sessionUrl;
         OAuthToken token;
     };
+
+    // Credentials for a configured connection whose access token is used as a bearer token without
+    // a refresh token.
+    [[nodiscard]] AccountCredentials
+    connectionCredentials(const javelin::jmap::LiveConnectionSettings& settings,
+                          std::string accountId);
 
     struct SessionRequestContext
     {

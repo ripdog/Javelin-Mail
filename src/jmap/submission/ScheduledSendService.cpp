@@ -120,17 +120,7 @@ namespace javelin::jmap::submission
                 .requestContext =
                     {
                         .credentials =
-                            {
-                                .accountId = ownerAccountId,
-                                .emailAddress = settings.loginEmail,
-                                .sessionUrl = settings.sessionUrl,
-                                .token =
-                                    {
-                                        .accessToken = settings.apiKey,
-                                        .refreshToken = std::nullopt,
-                                        .expiry = std::nullopt,
-                                    },
-                            },
+                            javelin::jmap::auth::connectionCredentials(settings, ownerAccountId),
                         .apiUrl = session->apiUrl,
                         .requestLimits = limits,
                     },

@@ -27,16 +27,6 @@ namespace javelin::app
                 qWarning().noquote() << operation << sendId << error->message;
         }
 
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        liveSettings(const AccountConnectionSettings& settings)
-        {
-            return {
-                .sessionUrl = settings.sessionUrl,
-                .loginEmail = settings.loginEmail,
-                .apiKey = settings.apiKey,
-            };
-        }
-
         [[nodiscard]] QString sendLabel(const std::optional<std::string>& subject)
         {
             return subject.has_value() && !subject->empty()
@@ -472,7 +462,7 @@ namespace javelin::app
 
         bool dispatched = false;
         auto submitted = co_await m_submitter.submit(
-            liveSettings(*settings),
+            liveConnectionSettings(*settings),
             {.draft =
                  {
                      .composeSessionId = send.composeSessionId,

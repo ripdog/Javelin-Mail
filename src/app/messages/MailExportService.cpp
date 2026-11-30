@@ -70,31 +70,14 @@ namespace javelin::app
             return std::string{jobId.substr(jobPrefix.size())};
         }
 
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        liveSettings(const AccountConnectionSettings& settings)
-        {
-            return {
-                .sessionUrl = settings.sessionUrl,
-                .loginEmail = settings.loginEmail,
-                .apiKey = settings.apiKey,
-            };
-        }
-
         [[nodiscard]] javelin::jmap::api::ApiRequestContext
         apiRequestContext(const AccountConnectionSettings& settings,
                           const std::string_view localAccountId,
                           const javelin::jmap::api::Session& session)
         {
             return {
-                .credentials =
-                    {
-                        .accountId = std::string{localAccountId},
-                        .emailAddress = settings.loginEmail,
-                        .sessionUrl = settings.sessionUrl,
-                        .token = {.accessToken = settings.apiKey,
-                                  .refreshToken = std::nullopt,
-                                  .expiry = std::nullopt},
-                    },
+                .credentials = javelin::jmap::auth::connectionCredentials(
+                    liveConnectionSettings(settings), std::string{localAccountId}),
                 .apiUrl = session.apiUrl,
                 .requestLimits = javelin::jmap::api::coreRequestLimits(session),
             };
@@ -1054,8 +1037,8 @@ namespace javelin::app
                         co_return std::nullopt;
                     }
                     auto pageResult = co_await m_mailQueryClient.fetchFullMailboxPage(
-                        liveSettings(*settings), operation.accountId, mailbox.mailboxId, position,
-                        manifestPageSize);
+                        liveConnectionSettings(*settings), operation.accountId, mailbox.mailboxId,
+                        position, manifestPageSize);
                     if (const auto* error = std::get_if<OperationError>(&pageResult))
                     {
                         if (retryable(*error))
@@ -1266,7 +1249,7 @@ namespace javelin::app
 
         RawMailMaterializer rawMailMaterializer{m_databaseConnection, m_messageContentClient};
         auto materializedResult = co_await rawMailMaterializer.materialize(
-            liveSettings(*settings), operation.accountId, next->emailId, next->blobId);
+            liveConnectionSettings(*settings), operation.accountId, next->emailId, next->blobId);
         if (const auto* error = std::get_if<OperationError>(&materializedResult))
         {
             if (retryable(*error))

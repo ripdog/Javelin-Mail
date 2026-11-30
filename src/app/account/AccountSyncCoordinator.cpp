@@ -1424,18 +1424,8 @@ namespace javelin::app
     AccountSyncCoordinator::requestContext(const RunConfiguration& configuration)
     {
         return {
-            .credentials =
-                {
-                    .accountId = configuration.accountId,
-                    .emailAddress = configuration.settings.loginEmail,
-                    .sessionUrl = configuration.settings.sessionUrl,
-                    .token =
-                        {
-                            .accessToken = configuration.settings.apiKey,
-                            .refreshToken = std::nullopt,
-                            .expiry = std::nullopt,
-                        },
-                },
+            .credentials = javelin::jmap::auth::connectionCredentials(
+                liveConnectionSettings(configuration.settings), configuration.accountId),
             .apiUrl = configuration.apiUrl,
             .requestLimits = configuration.requestLimits,
         };

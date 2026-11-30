@@ -47,16 +47,6 @@ namespace javelin::app
             return {.code = OperationErrorCode::Conflict, .message = std::move(message)};
         }
 
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        liveSettings(const AccountConnectionSettings& settings)
-        {
-            return {
-                .sessionUrl = settings.sessionUrl,
-                .loginEmail = settings.loginEmail,
-                .apiKey = settings.apiKey,
-            };
-        }
-
         [[nodiscard]] std::variant<javelin::jmap::cache::CachedAccount, OperationError>
         requireAccount(javelin::jmap::cache::AccountRepository& accounts,
                        const std::string& accountId)
@@ -92,15 +82,8 @@ namespace javelin::app
                        const javelin::jmap::api::Session& session)
         {
             return {
-                .credentials =
-                    {
-                        .accountId = localAccountId,
-                        .emailAddress = settings.loginEmail,
-                        .sessionUrl = settings.sessionUrl,
-                        .token = {.accessToken = settings.apiKey,
-                                  .refreshToken = std::nullopt,
-                                  .expiry = std::nullopt},
-                    },
+                .credentials = javelin::jmap::auth::connectionCredentials(
+                    liveConnectionSettings(settings), localAccountId),
                 .apiUrl = session.apiUrl,
                 .requestLimits = javelin::jmap::api::coreRequestLimits(session),
             };
@@ -763,8 +746,8 @@ namespace javelin::app
             if (item.phase == MailTransferItemPhase::AcquiringSource)
             {
                 auto materializedResult = co_await rawMailMaterializer.materialize(
-                    liveSettings(*sourceSettings), operation.sourceAccountId, item.sourceEmailId,
-                    item.sourceBlobId);
+                    liveConnectionSettings(*sourceSettings), operation.sourceAccountId,
+                    item.sourceEmailId, item.sourceBlobId);
                 if (const auto* error = std::get_if<OperationError>(&materializedResult))
                 {
                     if (retryable(*error))
@@ -1715,7 +1698,7 @@ namespace javelin::app
                 if (cleanupRecords.empty())
                 {
                     auto authoritativeResult = co_await sourceMutationEngine.getAuthoritative(
-                        liveSettings(*sourceSettings), operation.sourceAccountId,
+                        liveConnectionSettings(*sourceSettings), operation.sourceAccountId,
                         {item.sourceEmailId});
                     if (const auto* error = std::get_if<OperationError>(&authoritativeResult))
                     {
@@ -1824,7 +1807,7 @@ namespace javelin::app
                     if (actualDestroy && !item.rawContentHash.has_value())
                     {
                         auto refreshed = co_await m_messageContentClient.refresh(
-                            liveSettings(*sourceSettings), operation.sourceAccountId,
+                            liveConnectionSettings(*sourceSettings), operation.sourceAccountId,
                             item.sourceEmailId);
                         if (const auto* error = std::get_if<OperationError>(&refreshed))
                         {
@@ -1921,7 +1904,7 @@ namespace javelin::app
                 if (pendingCleanup)
                 {
                     auto submitted = co_await sourceMutationEngine.submitPending(
-                        liveSettings(*sourceSettings), operation.sourceAccountId,
+                        liveConnectionSettings(*sourceSettings), operation.sourceAccountId,
                         operation.operationId, 1);
                     if (const auto* submitError = std::get_if<OperationError>(&submitted))
                     {

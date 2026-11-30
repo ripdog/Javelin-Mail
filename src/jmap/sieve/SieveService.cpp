@@ -221,23 +221,13 @@ namespace javelin::jmap::sieve
                          QStringLiteral("The server omitted the Sieve response."));
         }
 
-        [[nodiscard]] auth::AccountCredentials credentials(const LiveConnectionSettings& settings,
-                                                           const std::string& ownerAccountId)
-        {
-            return {.accountId = ownerAccountId,
-                    .emailAddress = settings.loginEmail,
-                    .sessionUrl = settings.sessionUrl,
-                    .token = {.accessToken = settings.apiKey,
-                              .refreshToken = std::nullopt,
-                              .expiry = std::nullopt}};
-        }
-
         [[nodiscard]] QCoro::Task<detail::ContextResult>
         resolveContext(api::AbstractTransport& transport, LiveConnectionSettings settings,
                        std::string ownerAccountId)
         {
             api::SessionClient client{transport};
-            auto accountCredentials = credentials(settings, ownerAccountId);
+            auto accountCredentials =
+                javelin::jmap::auth::connectionCredentials(settings, ownerAccountId);
             auto result = co_await client.discover(
                 {.credentials = accountCredentials, .requiredCapabilities = {.sieve = true}});
             if (const auto* value = std::get_if<api::Session>(&result))

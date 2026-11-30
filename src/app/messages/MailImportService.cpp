@@ -82,31 +82,14 @@ namespace javelin::app
                     .toJson(QJsonDocument::Compact));
         }
 
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        liveSettings(const AccountConnectionSettings& settings)
-        {
-            return {
-                .sessionUrl = settings.sessionUrl,
-                .loginEmail = settings.loginEmail,
-                .apiKey = settings.apiKey,
-            };
-        }
-
         [[nodiscard]] javelin::jmap::api::ApiRequestContext
         requestContext(const AccountConnectionSettings& settings,
                        const std::string_view localAccountId,
                        const javelin::jmap::api::Session& session)
         {
             return {
-                .credentials =
-                    {
-                        .accountId = std::string{localAccountId},
-                        .emailAddress = settings.loginEmail,
-                        .sessionUrl = settings.sessionUrl,
-                        .token = {.accessToken = settings.apiKey,
-                                  .refreshToken = std::nullopt,
-                                  .expiry = std::nullopt},
-                    },
+                .credentials = javelin::jmap::auth::connectionCredentials(
+                    liveConnectionSettings(settings), std::string{localAccountId}),
                 .apiUrl = session.apiUrl,
                 .requestLimits = javelin::jmap::api::coreRequestLimits(session),
             };
@@ -926,8 +909,8 @@ namespace javelin::app
                                      .message = i18n("The mail account is no longer available.")};
 
         javelin::jmap::MailboxMutationEngine engine{m_databaseConnection, m_methodTransport};
-        auto reconciled =
-            co_await engine.reconcileCreate(liveSettings(*settings), operation.accountId, jobId);
+        auto reconciled = co_await engine.reconcileCreate(liveConnectionSettings(*settings),
+                                                          operation.accountId, jobId);
         if (const auto* error = std::get_if<OperationError>(&reconciled))
         {
             if (retryable(*error))
@@ -997,7 +980,7 @@ namespace javelin::app
         }
 
         auto create =
-            co_await engine.createInParent(liveSettings(*settings), operation.accountId,
+            co_await engine.createInParent(liveConnectionSettings(*settings), operation.accountId,
                                            next->displayName.toStdString(), parentId, jobId);
         if (const auto* error = std::get_if<OperationError>(&create))
         {
@@ -1377,7 +1360,7 @@ namespace javelin::app
         const auto existingId = *rejected->second.existingId;
         javelin::jmap::EmailMutationEngine mutationEngine{m_databaseConnection, m_methodTransport};
         auto authoritative = co_await mutationEngine.getAuthoritative(
-            liveSettings(*settings), operation.accountId, {existingId});
+            liveConnectionSettings(*settings), operation.accountId, {existingId});
         if (const auto* error = std::get_if<OperationError>(&authoritative))
         {
             if (retryable(*error))
@@ -1437,7 +1420,7 @@ namespace javelin::app
             co_return std::nullopt;
         }
         const auto submitted = co_await mutationEngine.submitPending(
-            liveSettings(*settings), operation.accountId, jobId, 1, existing.state);
+            liveConnectionSettings(*settings), operation.accountId, jobId, 1, existing.state);
         if (const auto* error = std::get_if<OperationError>(&submitted))
         {
             javelin::jmap::sync::EmailMutationJournal journal{m_databaseConnection};
@@ -1529,7 +1512,7 @@ namespace javelin::app
             }
             javelin::jmap::EmailMutationEngine engine{m_databaseConnection, m_methodTransport};
             const auto authoritative = co_await engine.getAuthoritative(
-                liveSettings(*settings), operation.accountId, {*item.existingEmailId});
+                liveConnectionSettings(*settings), operation.accountId, {*item.existingEmailId});
             if (const auto* error = std::get_if<OperationError>(&authoritative))
             {
                 if (retryable(*error))

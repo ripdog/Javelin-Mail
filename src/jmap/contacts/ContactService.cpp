@@ -160,22 +160,12 @@ namespace javelin::jmap::contacts
             return *session;
         }
 
-        [[nodiscard]] javelin::jmap::auth::AccountCredentials
-        credentials(const javelin::jmap::LiveConnectionSettings& settings, std::string accountId)
-        {
-            return {.accountId = std::move(accountId),
-                    .emailAddress = settings.loginEmail,
-                    .sessionUrl = settings.sessionUrl,
-                    .token = {.accessToken = settings.apiKey,
-                              .refreshToken = std::nullopt,
-                              .expiry = std::nullopt}};
-        }
-
         [[nodiscard]] javelin::jmap::api::ApiRequestContext
         context(const javelin::jmap::LiveConnectionSettings& settings,
                 const javelin::jmap::api::Session& session, std::string accountId)
         {
-            return {.credentials = credentials(settings, std::move(accountId)),
+            return {.credentials =
+                        javelin::jmap::auth::connectionCredentials(settings, std::move(accountId)),
                     .apiUrl = session.apiUrl,
                     .requestLimits = javelin::jmap::api::coreRequestLimits(session)};
         }

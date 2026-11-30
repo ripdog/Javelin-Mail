@@ -277,15 +277,6 @@ namespace javelin::app
 
     namespace
     {
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        toLiveConnectionSettings(const AccountConnectionSettings& settings)
-        {
-            return javelin::jmap::LiveConnectionSettings{
-                .sessionUrl = settings.sessionUrl,
-                .loginEmail = settings.loginEmail,
-                .apiKey = settings.apiKey,
-            };
-        }
 
         constexpr auto contactRefreshRetryDelay = std::chrono::seconds{30};
         constexpr unsigned int notificationBaselineRetryMaximumExponent = 5;
@@ -945,7 +936,7 @@ namespace javelin::app
             };
 
         auto result = co_await m_calendarSyncEngine.refreshReminderHorizon(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(interval), std::move(displayTimeZone));
         if (const auto* summary = std::get_if<javelin::jmap::calendar::RefreshedRange>(&result))
         {
@@ -1295,9 +1286,9 @@ namespace javelin::app
 
         m_workScheduler.beginForegroundWork();
         const auto appliedSettings = settings;
-        auto task = m_sessionRefreshClient.refresh(toLiveConnectionSettings(settings),
-                                                   settings.connectionId, ownerAccountId,
-                                                   account->remoteAccountId);
+        auto task =
+            m_sessionRefreshClient.refresh(liveConnectionSettings(settings), settings.connectionId,
+                                           ownerAccountId, account->remoteAccountId);
         QCoro::connect(
             std::move(task), this,
             [this, ownerAccountId, appliedSettings](javelin::jmap::SessionRefreshResult result)
@@ -1370,7 +1361,7 @@ namespace javelin::app
             m_mailboxMutationReconciliationsInFlight.erase(accountId);
             co_return;
         }
-        const auto settings = toLiveConnectionSettings(*configuration);
+        const auto settings = liveConnectionSettings(*configuration);
         bool changed = false;
         bool reconciliationFailed = false;
 
@@ -2131,7 +2122,7 @@ namespace javelin::app
         }
 
         auto result = co_await m_queryMaterializer.queryMailboxPage(
-            toLiveConnectionSettings(*configuration), intent.accountId, intent.mailboxId,
+            liveConnectionSettings(*configuration), intent.accountId, intent.mailboxId,
             intent.offset, intent.limit, intent.sort, intent.anchor, intent.anchorOffset);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
         {
@@ -2243,15 +2234,8 @@ namespace javelin::app
 
         javelin::jmap::api::MethodCaller caller{m_methodTransport};
         const javelin::jmap::api::ApiRequestContext context{
-            .credentials =
-                {
-                    .accountId = accountId,
-                    .emailAddress = configuration->loginEmail,
-                    .sessionUrl = configuration->sessionUrl,
-                    .token = {.accessToken = configuration->apiKey,
-                              .refreshToken = std::nullopt,
-                              .expiry = std::nullopt},
-                },
+            .credentials = javelin::jmap::auth::connectionCredentials(
+                liveConnectionSettings(*configuration), accountId),
             .apiUrl = session->apiUrl,
             .requestLimits = *limits,
         };
@@ -2721,7 +2705,7 @@ namespace javelin::app
         }
 
         auto result = co_await m_queryMaterializer.searchMessages(
-            toLiveConnectionSettings(*configuration), intent.accountId, intent.criteria,
+            liveConnectionSettings(*configuration), intent.accountId, intent.criteria,
             intent.offset, intent.limit, intent.sort, intent.anchor, queryKey, {},
             std::move(resolution));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
@@ -3614,8 +3598,8 @@ namespace javelin::app
             });
         };
         auto result = co_await m_mailboxMutationEngine.setSubscribed(
-            toLiveConnectionSettings(configuration->second.settings), accountId,
-            std::move(mailboxId), subscribed, [publishMailboxTree] { publishMailboxTree(true); });
+            liveConnectionSettings(configuration->second.settings), accountId, std::move(mailboxId),
+            subscribed, [publishMailboxTree] { publishMailboxTree(true); });
         javelin::jmap::sync::MutationJournalRepository mutations{m_databaseConnection};
         const auto active = mutations.listActive({.accountId = accountId, .dataType = "Mailbox"});
         const bool unresolved =
@@ -3654,7 +3638,7 @@ namespace javelin::app
             });
         };
         auto result = co_await m_mailboxMutationEngine.create(
-            toLiveConnectionSettings(configuration->second.settings), accountId, std::move(name),
+            liveConnectionSettings(configuration->second.settings), accountId, std::move(name),
             [publishMailboxTree] { publishMailboxTree(true); });
         javelin::jmap::sync::MutationJournalRepository mutations{m_databaseConnection};
         const auto active = mutations.listActive({.accountId = accountId, .dataType = "Mailbox"});
@@ -3694,8 +3678,8 @@ namespace javelin::app
             });
         };
         auto result = co_await m_mailboxMutationEngine.destroy(
-            toLiveConnectionSettings(configuration->second.settings), accountId,
-            std::move(mailboxId), [publishMailboxTree] { publishMailboxTree(true); });
+            liveConnectionSettings(configuration->second.settings), accountId, std::move(mailboxId),
+            [publishMailboxTree] { publishMailboxTree(true); });
         javelin::jmap::sync::MutationJournalRepository mutations{m_databaseConnection};
         const auto active = mutations.listActive({.accountId = accountId, .dataType = "Mailbox"});
         const bool unresolved =
@@ -3826,7 +3810,7 @@ namespace javelin::app
         {
             EmailMutationBatchSubmitter submitter{m_emailMutationEngine};
             groupedSubmission = co_await submitter.submit(
-                toLiveConnectionSettings(configuration->second.settings), accountId,
+                liveConnectionSettings(configuration->second.settings), accountId,
                 *operationGroupId, batchLimit,
                 [&]
                 {
@@ -3842,8 +3826,8 @@ namespace javelin::app
             affectedMailboxIds = affectedMailboxIdsForPendingMutations(
                 m_databaseConnection, accountId, operationGroupId, batchLimit);
             auto single = co_await m_emailMutationEngine.submitPending(
-                toLiveConnectionSettings(configuration->second.settings), accountId,
-                operationGroupId, batchLimit);
+                liveConnectionSettings(configuration->second.settings), accountId, operationGroupId,
+                batchLimit);
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&single))
                 groupedSubmission.error = *error;
             else
@@ -3952,7 +3936,7 @@ namespace javelin::app
                 .message = accountSynchronizationNotConfigured(),
             };
         co_return co_await m_emailMutationEngine.getAuthoritative(
-            toLiveConnectionSettings(configuration->second.settings), std::move(accountId),
+            liveConnectionSettings(configuration->second.settings), std::move(accountId),
             std::move(emailIds));
     }
 
@@ -4015,7 +3999,7 @@ namespace javelin::app
         auto result = observeResult(m_errorCoordinator, configuration->second.settings, accountId,
                                     QStringLiteral("Load message content"),
                                     co_await m_messageContentClient.refresh(
-                                        toLiveConnectionSettings(configuration->second.settings),
+                                        liveConnectionSettings(configuration->second.settings),
                                         accountId, std::move(emailId)));
         if (std::holds_alternative<javelin::jmap::MessageContentUnavailable>(result))
             static_cast<void>(m_accountRuntime.requestAccountSynchronization(accountId));
@@ -4050,7 +4034,7 @@ namespace javelin::app
             m_errorCoordinator, configuration->second.settings, accountId,
             QStringLiteral("Materialize attachment source"),
             co_await m_messageContentClient.refresh(
-                toLiveConnectionSettings(configuration->second.settings), accountId, emailId));
+                liveConnectionSettings(configuration->second.settings), accountId, emailId));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&refreshed))
             co_return *error;
         if (const auto* unavailable =
@@ -4220,7 +4204,7 @@ namespace javelin::app
                 observeResult(m_errorCoordinator, configuration->second.settings, intent.accountId,
                               QStringLiteral("Save message source"),
                               co_await rawMailMaterializer.materialize(
-                                  toLiveConnectionSettings(configuration->second.settings),
+                                  liveConnectionSettings(configuration->second.settings),
                                   intent.accountId, emailId, email->blobId));
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&materializedResult))
                 co_return partialFailure(*error);
@@ -4253,7 +4237,7 @@ namespace javelin::app
     AccountRuntimeManager::bootstrapAccount(AccountBootstrapIntent intent)
     {
         const ForegroundWorkScope foreground{m_workScheduler};
-        const auto liveSettings = toLiveConnectionSettings(intent.settings);
+        const auto liveSettings = liveConnectionSettings(intent.settings);
         auto result = co_await m_accountBootstrapClient.bootstrap(
             liveSettings, intent.settings.connectionId, {}, std::move(intent.mailboxIds));
         co_return observeResult(m_errorCoordinator, intent.settings, {},
@@ -4419,7 +4403,7 @@ namespace javelin::app
         auto result = observeResult(m_errorCoordinator, settings, ownerAccountId,
                                     QStringLiteral("Synchronize contacts after state change"),
                                     co_await m_contactSyncEngine.refreshAll(
-                                        toLiveConnectionSettings(settings), ownerAccountId));
+                                        liveConnectionSettings(settings), ownerAccountId));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
         {
             WorkStatus status = WorkStatus::Failed;
@@ -4576,7 +4560,7 @@ namespace javelin::app
 
             progress.detail = i18n("Finding messages with tag %1", QString::fromStdString(keyword));
             auto queryResult = co_await m_queryClient.queryEmailIdsByKeyword(
-                toLiveConnectionSettings(settings), accountId, keyword, batchSize);
+                liveConnectionSettings(settings), accountId, keyword, batchSize);
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&queryResult))
             {
                 fail(*error);
@@ -4734,7 +4718,7 @@ namespace javelin::app
                 .message = accountSynchronizationNotConfigured(),
             };
         auto result = co_await m_contactSyncEngine.refreshAll(
-            toLiveConnectionSettings(configuration->second.settings), accountId);
+            liveConnectionSettings(configuration->second.settings), accountId);
         if (const auto* summary =
                 std::get_if<javelin::jmap::contacts::ContactRefreshSummary>(&result))
         {
@@ -4907,10 +4891,10 @@ namespace javelin::app
         auto refreshTask =
             useIncrementalRefresh
                 ? m_calendarSyncEngine.refreshChanged(
-                      toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+                      liveConnectionSettings(configuration->second.settings), ownerAccountId,
                       interval, displayTimeZone)
                 : m_calendarSyncEngine.refresh(
-                      toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+                      liveConnectionSettings(configuration->second.settings), ownerAccountId,
                       interval, displayTimeZone, refreshCalendarMetadata);
         auto result = co_await std::move(refreshTask);
 
@@ -5049,7 +5033,7 @@ namespace javelin::app
                 .message = accountSynchronizationNotConfigured(),
             };
         auto result = co_await m_calendarSyncEngine.refreshMetadata(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId);
+            liveConnectionSettings(configuration->second.settings), ownerAccountId);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
         {
             m_errorCoordinator.reportFailure(configuration->second.settings, ownerAccountId,
@@ -5122,7 +5106,7 @@ namespace javelin::app
                 .code = javelin::jmap::OperationErrorCode::AuthenticationRequired,
                 .message = i18n("Calendar synchronization is not configured.")};
         auto result = co_await m_calendarSyncEngine.refreshChanged(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId,
             range->second.interval, range->second.displayTimeZone);
         if (const auto* summary = std::get_if<javelin::jmap::calendar::RefreshedRange>(&result);
             summary != nullptr)
@@ -5214,7 +5198,7 @@ namespace javelin::app
                 .message = accountSynchronizationNotConfigured(),
             };
         co_return co_await m_calendarProtocolClient.getAuthoritativeEvent(
-            toLiveConnectionSettings(configuration->second.settings), std::move(ownerAccountId),
+            liveConnectionSettings(configuration->second.settings), std::move(ownerAccountId),
             std::move(accountId), std::move(eventId), std::move(uid));
     }
 
@@ -5306,7 +5290,7 @@ namespace javelin::app
                                            .eventCount = 0});
         };
         auto result = co_await m_calendarMutationEngine.create(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(command), projectionCommitted);
         const bool repairRequired = noteCalendarEventMutation(ownerAccountId, result);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
@@ -5542,7 +5526,7 @@ namespace javelin::app
         auto prepared =
             std::get<std::optional<javelin::app::undo::HistoryEntry>>(std::move(preparedResult));
         auto result = co_await m_calendarMutationEngine.setCalendarSubscribed(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId, accountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId, accountId,
             std::move(calendarId), subscribed);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
         {
@@ -5614,7 +5598,7 @@ namespace javelin::app
         auto prepared =
             std::get<std::optional<javelin::app::undo::HistoryEntry>>(std::move(preparedResult));
         auto result = co_await m_calendarMutationEngine.setDefaultCalendar(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId, accountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId, accountId,
             std::move(calendarId));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
         {
@@ -5656,7 +5640,7 @@ namespace javelin::app
                 .message = accountSynchronizationNotConfigured(),
             };
         auto result = co_await m_calendarMutationEngine.setCalendarColor(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(accountId), std::move(calendarId), std::move(color));
         if (std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(result))
         {
@@ -5694,7 +5678,7 @@ namespace javelin::app
                 .message = accountSynchronizationNotConfigured(),
             };
         auto result = co_await m_calendarMutationEngine.setCalendarDefaultAlerts(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(accountId), std::move(calendarId), std::move(withTime),
             std::move(withoutTime));
         if (const auto* mutationError = std::get_if<javelin::jmap::OperationError>(&result);
@@ -5736,7 +5720,7 @@ namespace javelin::app
                 .message = accountSynchronizationNotConfigured(),
             };
         auto result = co_await m_calendarMutationEngine.createCalendar(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(command));
         Q_EMIT calendarCacheCommitted({.ownerAccountId = QString::fromStdString(ownerAccountId),
                                        .interval = {},
@@ -5759,7 +5743,7 @@ namespace javelin::app
                 .message = accountSynchronizationNotConfigured(),
             };
         auto result = co_await m_calendarMutationEngine.deleteCalendar(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(command));
         Q_EMIT calendarCacheCommitted({.ownerAccountId = QString::fromStdString(ownerAccountId),
                                        .interval = {},
@@ -5843,7 +5827,7 @@ namespace javelin::app
                                            .eventCount = 0});
         };
         auto result = co_await m_calendarMutationEngine.update(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(command), projectionCommitted);
         const bool repairRequired = noteCalendarEventMutation(ownerAccountId, result);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
@@ -5886,7 +5870,7 @@ namespace javelin::app
                                            .eventCount = 0});
         };
         auto result = co_await m_calendarMutationEngine.respond(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(command), projectionCommitted);
         const bool repairRequired = noteCalendarEventMutation(ownerAccountId, result);
         scheduleVisibleCalendarMaterialization(ownerAccountId, repairRequired);
@@ -5958,7 +5942,7 @@ namespace javelin::app
                                            .eventCount = 0});
         };
         auto result = co_await m_calendarMutationEngine.remove(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
+            liveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(command), projectionCommitted);
         const bool repairRequired = noteCalendarEventMutation(ownerAccountId, result);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
@@ -5989,7 +5973,7 @@ namespace javelin::app
                 .message = accountSynchronizationNotConfigured(),
             };
         auto listed = co_await m_sieveProtocolClient.list(
-            toLiveConnectionSettings(configuration->second.settings), ownerAccountId);
+            liveConnectionSettings(configuration->second.settings), ownerAccountId);
         // A refresh resolves ambiguous script mutations, which settles the history they blocked.
         if (std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(listed))
         {
@@ -6014,7 +5998,7 @@ namespace javelin::app
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Load Sieve script"),
                                 co_await m_sieveProtocolClient.load(
-                                    toLiveConnectionSettings(configuration->second.settings),
+                                    liveConnectionSettings(configuration->second.settings),
                                     ownerAccountId, std::move(script)));
     }
 
@@ -6031,7 +6015,7 @@ namespace javelin::app
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Validate Sieve script"),
                                 co_await m_sieveProtocolClient.validate(
-                                    toLiveConnectionSettings(configuration->second.settings),
+                                    liveConnectionSettings(configuration->second.settings),
                                     ownerAccountId, std::move(content)));
     }
 
@@ -6054,8 +6038,7 @@ namespace javelin::app
             if (!script.id.empty())
             {
                 auto loaded = co_await m_sieveProtocolClient.load(
-                    toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
-                    script);
+                    liveConnectionSettings(configuration->second.settings), ownerAccountId, script);
                 if (const auto* error = std::get_if<javelin::jmap::OperationError>(&loaded))
                     co_return *error;
                 beforeContent = std::get<QByteArray>(loaded).toStdString();
@@ -6088,7 +6071,7 @@ namespace javelin::app
         auto result = observeResult(m_errorCoordinator, configuration->second.settings,
                                     ownerAccountId, i18n("Save Sieve script"),
                                     co_await m_sieveMutationEngine.save(
-                                        toLiveConnectionSettings(configuration->second.settings),
+                                        liveConnectionSettings(configuration->second.settings),
                                         ownerAccountId, std::move(script), std::move(content),
                                         operationGroupId.toStdString()));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
@@ -6131,7 +6114,7 @@ namespace javelin::app
         if (origin == javelin::app::undo::CommandOrigin::User)
         {
             auto loaded = co_await m_sieveProtocolClient.load(
-                toLiveConnectionSettings(configuration->second.settings), ownerAccountId, script);
+                liveConnectionSettings(configuration->second.settings), ownerAccountId, script);
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&loaded))
                 co_return *error;
             javelin::app::undo::SieveHistory history{
@@ -6160,7 +6143,7 @@ namespace javelin::app
             observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                           i18n("Delete Sieve script"),
                           co_await m_sieveMutationEngine.remove(
-                              toLiveConnectionSettings(configuration->second.settings),
+                              liveConnectionSettings(configuration->second.settings),
                               ownerAccountId, std::move(script), operationGroupId.toStdString()));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
         {
@@ -6197,7 +6180,7 @@ namespace javelin::app
         if (origin == javelin::app::undo::CommandOrigin::User)
         {
             auto listed = co_await m_sieveProtocolClient.list(
-                toLiveConnectionSettings(configuration->second.settings), ownerAccountId);
+                liveConnectionSettings(configuration->second.settings), ownerAccountId);
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&listed))
                 co_return *error;
             const auto& scripts = std::get<std::vector<javelin::jmap::sieve::SieveScript>>(listed);
@@ -6237,7 +6220,7 @@ namespace javelin::app
         auto result = observeResult(m_errorCoordinator, configuration->second.settings,
                                     ownerAccountId, i18n("Change active Sieve script"),
                                     co_await m_sieveMutationEngine.setActive(
-                                        toLiveConnectionSettings(configuration->second.settings),
+                                        liveConnectionSettings(configuration->second.settings),
                                         ownerAccountId, std::move(script), active,
                                         operationGroupId.toStdString()));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))

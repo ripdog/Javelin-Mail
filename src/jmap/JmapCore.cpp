@@ -205,22 +205,6 @@ namespace javelin::jmap
             };
         }
 
-        [[nodiscard]] javelin::jmap::auth::AccountCredentials
-        buildAccountCredentials(const LiveConnectionSettings& settings, std::string accountId)
-        {
-            return javelin::jmap::auth::AccountCredentials{
-                .accountId = std::move(accountId),
-                .emailAddress = settings.loginEmail,
-                .sessionUrl = settings.sessionUrl,
-                .token =
-                    {
-                        .accessToken = settings.apiKey,
-                        .refreshToken = std::nullopt,
-                        .expiry = std::nullopt,
-                    },
-            };
-        }
-
         [[nodiscard]] std::optional<OperationError>
         validateLoginSettings(const LiveConnectionSettings& settings, const bool requireSessionUrl)
         {
@@ -319,7 +303,8 @@ namespace javelin::jmap
                 return *error;
             const auto& identity = std::get<CachedAccountIdentity>(identityResult);
 
-            auto credentials = buildAccountCredentials(settings, identity.localAccountId);
+            auto credentials =
+                javelin::jmap::auth::connectionCredentials(settings, identity.localAccountId);
             const auto sessionResult = loadCachedSession(connection, identity.localAccountId);
             if (const auto* error = std::get_if<OperationError>(&sessionResult))
             {
@@ -466,7 +451,8 @@ namespace javelin::jmap
                                const javelin::jmap::api::Session& session)
         {
             return javelin::jmap::api::ApiRequestContext{
-                .credentials = buildAccountCredentials(settings, std::move(accountId)),
+                .credentials =
+                    javelin::jmap::auth::connectionCredentials(settings, std::move(accountId)),
                 .apiUrl = session.apiUrl,
                 .requestLimits = javelin::jmap::api::coreRequestLimits(session),
             };
@@ -1280,7 +1266,7 @@ namespace javelin::jmap
 
         javelin::jmap::api::SessionClient sessionClient{*m_impl->resourceTransport};
         const javelin::jmap::auth::SessionRequestContext requestContext{
-            .credentials = buildAccountCredentials(settings, ownerAccountId),
+            .credentials = javelin::jmap::auth::connectionCredentials(settings, ownerAccountId),
             .requiredCapabilities =
                 {
                     .mail = true,
@@ -1366,7 +1352,7 @@ namespace javelin::jmap
         javelin::jmap::api::SessionClient sessionClient{*m_impl->resourceTransport};
 
         const javelin::jmap::auth::SessionRequestContext sessionRequestContext{
-            .credentials = buildAccountCredentials(settings, connectionId),
+            .credentials = javelin::jmap::auth::connectionCredentials(settings, connectionId),
             .requiredCapabilities =
                 {
                     .mail = true,
