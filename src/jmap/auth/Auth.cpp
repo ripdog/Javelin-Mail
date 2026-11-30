@@ -38,6 +38,7 @@ namespace javelin::jmap::auth
                     .refreshToken = std::nullopt,
                     .expiry = std::nullopt,
                 },
+            .transportSecurity = settings.transportSecurity,
         };
     }
 

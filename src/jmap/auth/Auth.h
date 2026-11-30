@@ -3,6 +3,7 @@
 #include "jmap/api/Error.h"
 #include "jmap/api/LiveConnectionSettings.h"
 #include "jmap/api/Session.h"
+#include "jmap/api/TransportSecurity.h"
 
 #include <QCoroTask>
 
@@ -36,6 +37,8 @@ namespace javelin::jmap::auth
         std::string emailAddress;
         std::string sessionUrl;
         OAuthToken token;
+        javelin::jmap::api::TransportSecurity transportSecurity =
+            javelin::jmap::api::TransportSecurity::RequireTls;
     };
 
     // Credentials for a configured connection whose access token is used as a bearer token without

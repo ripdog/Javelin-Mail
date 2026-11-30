@@ -672,8 +672,9 @@ namespace javelin::jmap::api
                     };
                 };
 
-                const auto connected = co_await ensureConnected(webSocketUrl, request.accessToken,
-                                                                request.cancellation);
+                const auto connected =
+                    co_await ensureConnected(webSocketUrl, request.accessToken,
+                                             request.transportSecurity, request.cancellation);
                 if (const auto* error = std::get_if<TransportError>(&connected))
                 {
                     co_return finish(*error, false, false);
@@ -788,14 +789,17 @@ namespace javelin::jmap::api
           private:
             [[nodiscard]] QCoro::Task<std::variant<std::monostate, TransportError>>
             ensureConnected(const std::string_view webSocketUrl, const std::string_view accessToken,
+                            const TransportSecurity transportSecurity,
                             const CancellationToken& cancellation)
             {
                 const QUrl url{QString::fromStdString(std::string{webSocketUrl})};
-                if (!url.isValid() ||
-                    url.scheme().compare(QStringLiteral("wss"), Qt::CaseInsensitive) != 0)
+                if (!permitsWebSocketEndpoint(transportSecurity, url))
                 {
                     co_return decodingError(
-                        "The advertised JMAP WebSocket endpoint is not a valid wss URL");
+                        transportSecurity == TransportSecurity::RequireTls
+                            ? "The advertised JMAP WebSocket endpoint is not a valid wss URL"
+                            : "The advertised JMAP WebSocket endpoint is not a valid ws or wss "
+                              "URL");
                 }
 
                 const std::string nextUrl{webSocketUrl};

@@ -637,8 +637,8 @@ namespace javelin::jmap::auth
     {
         javelin::app::AccountDiscoveryResult result;
         result.emailAddress = request.emailAddress.trimmed();
-        const auto sessionUrl =
-            co_await api::discoverSessionUrl({}, result.emailAddress.toStdString());
+        const auto sessionUrl = co_await api::discoverSessionUrl(
+            {}, result.emailAddress.toStdString(), api::TransportSecurity::RequireTls);
         if (!sessionUrl.has_value())
         {
             result.error =
@@ -1026,7 +1026,8 @@ namespace javelin::jmap::auth
         if (sessionUrl.isEmpty())
         {
             const auto discovered =
-                co_await api::discoverSessionUrl({}, request.emailAddress.trimmed().toStdString());
+                co_await api::discoverSessionUrl({}, request.emailAddress.trimmed().toStdString(),
+                                                 api::TransportSecurity::RequireTls);
             if (!discovered.has_value())
                 co_return authenticationError(
                     QStringLiteral("Javelin could not find the JMAP server."));

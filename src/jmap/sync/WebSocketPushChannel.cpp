@@ -9,7 +9,6 @@
 #include <QCoroTimer>
 
 #include <QElapsedTimer>
-#include <QHostAddress>
 #include <QLoggingCategory>
 #include <QNetworkRequest>
 #include <QScopeGuard>
@@ -65,11 +64,12 @@ namespace javelin::jmap::sync
         return encoded;
     }
 
-    WebSocketStateChangeSource::WebSocketStateChangeSource(std::string url, std::string accessToken,
-                                                           StateChangeStatusCallback statusCallback,
-                                                           const WebSocketEndpointSecurity security)
+    WebSocketStateChangeSource::WebSocketStateChangeSource(
+        std::string url, std::string accessToken,
+        const javelin::jmap::api::TransportSecurity transportSecurity,
+        StateChangeStatusCallback statusCallback)
         : m_url(std::move(url)), m_accessToken(std::move(accessToken)),
-          m_statusCallback(std::move(statusCallback)), m_security(security)
+          m_statusCallback(std::move(statusCallback)), m_transportSecurity(transportSecurity)
     {
     }
 
@@ -92,14 +92,9 @@ namespace javelin::jmap::sync
                                         StateChangeCancellation& cancellation)
     {
         const QUrl endpoint{QString::fromStdString(m_url)};
-        const bool tls = endpoint.scheme().compare(QStringLiteral("wss"), Qt::CaseInsensitive) == 0;
-        const bool testLoopback =
-            m_security == WebSocketEndpointSecurity::AllowCleartextLoopbackForTesting &&
-            endpoint.scheme().compare(QStringLiteral("ws"), Qt::CaseInsensitive) == 0 &&
-            QHostAddress{endpoint.host()}.isLoopback();
-        if (!endpoint.isValid() || (!tls && !testLoopback))
+        if (!javelin::jmap::api::permitsWebSocketEndpoint(m_transportSecurity, endpoint))
         {
-            // The bearer token must never be sent over a cleartext WebSocket.
+            // The bearer token is sent over a cleartext WebSocket only when the account allows it.
             qCWarning(logWebSocket) << "refusing a non-wss push endpoint" << endpoint.scheme();
             co_return javelin::jmap::api::TransportError{
                 .code = javelin::jmap::api::TransportErrorCode::ResponseDecodingFailed,

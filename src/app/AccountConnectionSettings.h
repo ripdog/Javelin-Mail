@@ -25,6 +25,8 @@ namespace javelin::app
         std::string revocationEndpoint = {};
         std::string registrationClientUri = {};
         std::string registrationAccessToken = {};
+        javelin::jmap::api::TransportSecurity transportSecurity =
+            javelin::jmap::api::TransportSecurity::RequireTls;
 
         friend bool operator==(const AccountConnectionSettings&,
                                const AccountConnectionSettings&) = default;
@@ -38,6 +40,7 @@ namespace javelin::app
             .sessionUrl = settings.sessionUrl,
             .loginEmail = settings.loginEmail,
             .apiKey = settings.apiKey,
+            .transportSecurity = settings.transportSecurity,
         };
     }
 

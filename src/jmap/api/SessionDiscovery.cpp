@@ -26,13 +26,13 @@ namespace javelin::jmap::api
     } // namespace
 
     QCoro::Task<std::optional<QUrl>> discoverSessionUrl(std::string configuredServer,
-                                                        std::string loginEmail)
+                                                        std::string loginEmail,
+                                                        const TransportSecurity security)
     {
         if (!configuredServer.empty())
         {
             const auto url = wellKnownUrl(QUrl{QString::fromStdString(configuredServer)});
-            co_return url.isValid() && url.scheme() == QStringLiteral("https") ? std::optional{url}
-                                                                               : std::nullopt;
+            co_return permitsHttpEndpoint(security, url) ? std::optional{url} : std::nullopt;
         }
 
         const auto email = QString::fromStdString(loginEmail);

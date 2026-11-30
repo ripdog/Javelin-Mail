@@ -1,5 +1,6 @@
 #pragma once
 
+#include "jmap/api/TransportSecurity.h"
 #include "jmap/sync/StateChangeSource.h"
 
 #include <optional>
@@ -11,20 +12,14 @@ namespace javelin::jmap::sync
     [[nodiscard]] std::optional<std::string>
     encodeWebSocketPushEnable(const StateChangeSubscription& subscription);
 
-    // RFC 8887 §4.2 requires a TLS (`wss`) endpoint. Cleartext loopback endpoints exist only for
-    // tests that run a local WebSocket server.
-    enum class WebSocketEndpointSecurity
-    {
-        RequireTls,
-        AllowCleartextLoopbackForTesting,
-    };
-
+    // RFC 8887 §4.2 requires a TLS (`wss`) endpoint; a `ws` endpoint is used only by a connection
+    // that explicitly allows unencrypted transport.
     class WebSocketStateChangeSource final : public StateChangeSource
     {
       public:
-        WebSocketStateChangeSource(
-            std::string url, std::string accessToken, StateChangeStatusCallback statusCallback = {},
-            WebSocketEndpointSecurity security = WebSocketEndpointSecurity::RequireTls);
+        WebSocketStateChangeSource(std::string url, std::string accessToken,
+                                   javelin::jmap::api::TransportSecurity transportSecurity,
+                                   StateChangeStatusCallback statusCallback = {});
         ~WebSocketStateChangeSource() override;
 
         [[nodiscard]] QCoro::Task<StateChangeSourceResult>
@@ -36,7 +31,7 @@ namespace javelin::jmap::sync
         std::string m_url;
         std::string m_accessToken;
         StateChangeStatusCallback m_statusCallback;
-        WebSocketEndpointSecurity m_security;
+        javelin::jmap::api::TransportSecurity m_transportSecurity;
         QWebSocket* m_activeSocket = nullptr;
     };
 } // namespace javelin::jmap::sync

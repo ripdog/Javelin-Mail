@@ -1262,7 +1262,7 @@ namespace javelin::app
             auto webSocketSource =
                 std::make_unique<javelin::jmap::sync::WebSocketStateChangeSource>(
                     nextConfiguration->websocket->url, nextConfiguration->settings.apiKey,
-                    stateChangeStatusCallback);
+                    nextConfiguration->settings.transportSecurity, stateChangeStatusCallback);
             std::unique_ptr<javelin::jmap::sync::StateChangeSource> httpFallbackSource;
             if (!nextConfiguration->eventSourceUrl.empty())
             {

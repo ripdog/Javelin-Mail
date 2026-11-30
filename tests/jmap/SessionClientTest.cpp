@@ -139,6 +139,31 @@ TEST_CASE("session client discovers a session through the transport abstraction"
     CHECK(transport.lastRequest.headers.front().value == "Bearer access-token");
 }
 
+TEST_CASE("session client sends a token over plain HTTP only when the account allows it",
+          "[jmap][transport]")
+{
+    ensureApplication();
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(
+            javelin::tests::loadFixture("jmap/session/basic_session.json")),
+    });
+    javelin::jmap::api::SessionClient sessionClient{transport};
+    auto context = makeRequestContext();
+    context.credentials.sessionUrl = "http://127.0.0.1:18080/jmap/session";
+
+    const auto refused = QCoro::waitFor(sessionClient.discover(context));
+    CHECK(std::holds_alternative<javelin::jmap::api::ProtocolError>(refused));
+    CHECK(transport.queuedResults.size() == 1);
+
+    context.credentials.transportSecurity = javelin::jmap::api::TransportSecurity::AllowUnencrypted;
+    const auto allowed = QCoro::waitFor(sessionClient.discover(context));
+    REQUIRE(std::holds_alternative<javelin::jmap::api::Session>(allowed));
+    CHECK(transport.lastRequest.url == QUrl{QStringLiteral("http://127.0.0.1:18080/jmap/session")});
+}
+
 TEST_CASE("session client refreshes expired tokens and persists them when configured",
           "[jmap][transport][auth]")
 {
