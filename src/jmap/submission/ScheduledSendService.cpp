@@ -361,6 +361,56 @@ namespace javelin::jmap::submission
             return *found;
         }
 
+        // The Email change that returns a cancelled message to Drafts.
+        [[nodiscard]] std::variant<javelin::jmap::sync::EmailPatchMutation, OperationError>
+        returnToDraftsChange(javelin::jmap::cache::DatabaseConnection& connection,
+                             const std::string_view accountId, std::string emailId)
+        {
+            const auto draftsMailbox = findMailboxByRole(connection, accountId, "drafts");
+            if (!draftsMailbox.has_value())
+                return OperationError{
+                    .code = OperationErrorCode::PreconditionFailed,
+                    .message = QStringLiteral(
+                        "A Drafts mailbox is required to return a cancelled message to Drafts."),
+                };
+            const auto sentMailbox = findMailboxByRole(connection, accountId, "sent");
+            return javelin::jmap::sync::EmailPatchMutation{
+                .emailId = std::move(emailId),
+                .addMailboxIds = {draftsMailbox->id},
+                .removeMailboxIds = sentMailbox.has_value()
+                                        ? std::vector<std::string>{sentMailbox->id}
+                                        : std::vector<std::string>{},
+                .addKeywords = {"$draft"},
+                .removeKeywords = {},
+                .destroy = false,
+            };
+        }
+
+        // RFC 8620 §5.3 PatchObject paths for an Email change, sent as onSuccessUpdateEmail.
+        [[nodiscard]] std::unordered_map<std::string, javelin::jmap::api::EmailSubmissionPatchValue>
+        emailPatchValues(const javelin::jmap::sync::EmailPatchMutation& change)
+        {
+            std::unordered_map<std::string, javelin::jmap::api::EmailSubmissionPatchValue> patch;
+            for (const auto& mailboxId : change.addMailboxIds)
+                patch.emplace(std::string{"mailboxIds/"} + mailboxId, true);
+            for (const auto& mailboxId : change.removeMailboxIds)
+                patch.emplace(std::string{"mailboxIds/"} + mailboxId, nullptr);
+            for (const auto& keyword : change.addKeywords)
+                patch.emplace(std::string{"keywords/"} + keyword, true);
+            for (const auto& keyword : change.removeKeywords)
+                patch.emplace(std::string{"keywords/"} + keyword, nullptr);
+            return patch;
+        }
+
+        [[nodiscard]] std::vector<std::string>
+        changedMailboxIds(const javelin::jmap::sync::EmailPatchMutation& change)
+        {
+            auto mailboxIds = change.addMailboxIds;
+            mailboxIds.insert(mailboxIds.end(), change.removeMailboxIds.begin(),
+                              change.removeMailboxIds.end());
+            return mailboxIds;
+        }
+
         // Removes a refused Email mutation and undoes only its own change over the current
         // cache row, so server state refreshed and other mutations projected while it was in
         // flight survive. The Email's remaining active mutations are projected again over the
@@ -428,6 +478,355 @@ namespace javelin::jmap::submission
                     emails.upsertMany(transaction.cacheTransaction(), accountId, {restored}))
                 return operationError(*error);
             return std::nullopt;
+        }
+
+        // A cancellation whose mutations the caller has already moved to in_flight.
+        struct CancelDispatch
+        {
+            std::string accountId;
+            std::string submissionId;
+            std::string cancelMutationId;
+            // Absent once the Email side of a lost cancellation has settled on its own.
+            std::optional<std::string> emailMutationId;
+            // Empty when the message cannot be returned to Drafts; the submission is still
+            // cancelled.
+            javelin::jmap::sync::EmailPatchMutation emailChange;
+        };
+
+        // Sends a claimed cancellation and settles its mutations from the response. An
+        // ambiguous outcome leaves them unknown for the next refresh.
+        [[nodiscard]] QCoro::Task<std::optional<OperationError>>
+        dispatchCancel(javelin::jmap::cache::DatabaseConnection& connection,
+                       javelin::jmap::api::JmapMethodTransport& transport,
+                       const ResolvedContext context, const CancelDispatch dispatch)
+        {
+            const auto& accountId = dispatch.accountId;
+            const auto& submissionId = dispatch.submissionId;
+            const auto& emailId = dispatch.emailChange.emailId;
+            std::vector<std::string> mutationIds{dispatch.cancelMutationId};
+            if (dispatch.emailMutationId.has_value())
+                mutationIds.push_back(*dispatch.emailMutationId);
+
+            const auto transitionGroup =
+                [&connection, &mutationIds](const javelin::jmap::sync::MutationStatus status)
+                -> std::optional<OperationError>
+            {
+                auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
+                    connection, QStringLiteral("Transition scheduled send cancellation"));
+                if (const auto* error =
+                        std::get_if<javelin::jmap::cache::DatabaseError>(&transactionResult))
+                    return operationError(*error);
+                auto transaction = std::get<javelin::jmap::sync::MutationProjectionTransaction>(
+                    std::move(transactionResult));
+                for (const auto& mutationId : mutationIds)
+                {
+                    if (const auto error = transaction.transition(mutationId, status))
+                        return operationError(*error);
+                }
+                if (const auto error = transaction.commit())
+                    return operationError(*error);
+                return std::nullopt;
+            };
+            // A definitive refusal undoes the Email change and keeps the message scheduled. A
+            // cannotUnsend refusal also proves the submission has been released, so it leaves
+            // the scheduled list.
+            const auto rejectGroup = [&connection, &dispatch, &accountId, &submissionId,
+                                      &emailId](const bool released =
+                                                    false) -> std::optional<OperationError>
+            {
+                auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
+                    connection, QStringLiteral("Reject scheduled send cancellation"));
+                if (const auto* error =
+                        std::get_if<javelin::jmap::cache::DatabaseError>(&transactionResult))
+                    return operationError(*error);
+                auto transaction = std::get<javelin::jmap::sync::MutationProjectionTransaction>(
+                    std::move(transactionResult));
+                if (dispatch.emailMutationId.has_value())
+                {
+                    if (const auto error = rejectEmailMutation(connection, transaction, accountId,
+                                                               emailId, *dispatch.emailMutationId))
+                        return error;
+                }
+                if (released)
+                {
+                    javelin::jmap::cache::SubmissionRepository releasedSubmissions{connection};
+                    if (const auto error = releasedSubmissions.setUndoStatus(
+                            transaction.cacheTransaction(), accountId, submissionId,
+                            javelin::jmap::cache::SubmissionUndoStatus::Final))
+                        return operationError(*error);
+                }
+                if (const auto error = transaction.remove(dispatch.cancelMutationId))
+                    return operationError(*error);
+                if (const auto error = transaction.commit())
+                    return operationError(*error);
+                return std::nullopt;
+            };
+
+            auto emailPatch = emailPatchValues(dispatch.emailChange);
+            const bool updatesEmail = !emailPatch.empty();
+            std::unordered_map<
+                std::string,
+                std::unordered_map<std::string, javelin::jmap::api::EmailSubmissionPatchValue>>
+                onSuccessUpdateEmail;
+            if (updatesEmail)
+                onSuccessUpdateEmail.emplace(submissionId, std::move(emailPatch));
+            auto builder = submissionRequestBuilder();
+            const auto setRequest = javelin::jmap::api::emailSubmissionSet({
+                .accountId = accountId,
+                .create = {},
+                .cancel = {{submissionId, javelin::jmap::api::EmailSubmissionCancel{}}},
+                .onSuccessUpdateEmail = std::move(onSuccessUpdateEmail),
+            });
+            if (!setRequest.has_value())
+            {
+                if (const auto rejection = rejectGroup())
+                    co_return rejection;
+                co_return OperationError{
+                    .message = QStringLiteral("Failed to encode the EmailSubmission/set request."),
+                };
+            }
+            const auto handle = builder.call(*setRequest, "cancel-send");
+            javelin::jmap::api::MethodCaller caller{transport};
+            const auto result = co_await caller.call(context.requestContext, builder);
+            if (const auto* error = std::get_if<javelin::jmap::api::AuthError>(&result))
+            {
+                // Authentication fails before the request is dispatched.
+                if (const auto rejection = rejectGroup())
+                    co_return rejection;
+                co_return operationError(*error);
+            }
+            if (!std::holds_alternative<javelin::jmap::api::ResponseEnvelope>(result))
+            {
+                if (const auto transitionError =
+                        transitionGroup(javelin::jmap::sync::MutationStatus::Unknown))
+                    co_return transitionError;
+                if (const auto* error = std::get_if<javelin::jmap::api::TransportError>(&result))
+                    co_return operationError(*error);
+                co_return operationError(std::get<javelin::jmap::api::ProtocolError>(result));
+            }
+
+            const javelin::jmap::api::ResponseReader reader{
+                std::get<javelin::jmap::api::ResponseEnvelope>(result)};
+            const auto setResult = reader.require(handle);
+            if (const auto* error =
+                    std::get_if<javelin::jmap::api::ResponseReaderError>(&setResult))
+            {
+                if (javelin::jmap::api::isDefinitiveMethodError(*error))
+                {
+                    if (const auto rejection = rejectGroup())
+                        co_return rejection;
+                }
+                else if (const auto transitionError =
+                             transitionGroup(javelin::jmap::sync::MutationStatus::Unknown))
+                    co_return transitionError;
+                co_return operationError(*error);
+            }
+            const auto& setResponse =
+                std::get<javelin::jmap::api::EmailSubmissionSetResponse>(setResult);
+            if (const auto refused = setResponse.notUpdated.find(submissionId);
+                refused != setResponse.notUpdated.end())
+            {
+                // RFC 8621 §7.5: cannotUnsend means the message has already been released.
+                const bool released = refused->second.type == "cannotUnsend";
+                if (const auto rejection = rejectGroup(released))
+                    co_return rejection;
+                if (released)
+                    co_return OperationError{
+                        .code = OperationErrorCode::Conflict,
+                        .message = QStringLiteral(
+                            "The message can no longer be cancelled; it has already been sent."),
+                    };
+                const auto& setError = refused->second;
+                co_return OperationError{
+                    .code = OperationErrorCode::Conflict,
+                    .message =
+                        setError.description.has_value() && !setError.description->empty()
+                            ? QStringLiteral("The server refused to cancel the message: %1")
+                                  .arg(QString::fromStdString(*setError.description))
+                            : QStringLiteral("The server refused to cancel the message (%1).")
+                                  .arg(QString::fromStdString(setError.type)),
+                };
+            }
+            if (!std::ranges::contains(setResponse.updated, submissionId))
+            {
+                // RFC 8620 §5.3 reports every update in updated or notUpdated.
+                if (const auto transitionError =
+                        transitionGroup(javelin::jmap::sync::MutationStatus::Unknown))
+                    co_return transitionError;
+                co_return OperationError{
+                    .code = OperationErrorCode::ProtocolViolation,
+                    .message = QStringLiteral(
+                        "The server did not report whether the message was cancelled."),
+                };
+            }
+
+            // RFC 8621 §7.5: the implicit Email/set response shares the EmailSubmission/set
+            // call id.
+            bool emailAccepted = false;
+            bool emailRejected = false;
+            if (updatesEmail)
+            {
+                const auto implicitEmailResult = reader.require(
+                    javelin::jmap::api::CallHandle<javelin::jmap::api::EmailSetResponse>{
+                        .callId = handle.callId,
+                    });
+                const auto* implicitEmail =
+                    std::get_if<javelin::jmap::api::EmailSetResponse>(&implicitEmailResult);
+                const auto* implicitError =
+                    std::get_if<javelin::jmap::api::ResponseReaderError>(&implicitEmailResult);
+                emailAccepted = implicitEmail != nullptr &&
+                                std::ranges::contains(implicitEmail->updated, emailId);
+                emailRejected =
+                    (implicitEmail != nullptr && implicitEmail->notUpdated.contains(emailId)) ||
+                    (implicitError != nullptr &&
+                     javelin::jmap::api::isDefinitiveMethodError(*implicitError));
+            }
+
+            auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
+                connection, QStringLiteral("Accept scheduled send cancellation"));
+            if (const auto* error =
+                    std::get_if<javelin::jmap::cache::DatabaseError>(&transactionResult))
+                co_return operationError(*error);
+            auto transaction = std::get<javelin::jmap::sync::MutationProjectionTransaction>(
+                std::move(transactionResult));
+            javelin::jmap::cache::SubmissionRepository submissions{connection};
+            if (const auto error = submissions.setUndoStatus(
+                    transaction.cacheTransaction(), accountId, submissionId,
+                    javelin::jmap::cache::SubmissionUndoStatus::Canceled))
+                co_return operationError(*error);
+            javelin::jmap::cache::SyncStateRepository states{connection};
+            if (const auto error =
+                    states.upsert(transaction.cacheTransaction(), submissionStateKey(accountId),
+                                  setResponse.newState))
+                co_return operationError(*error);
+            if (const auto error = transaction.remove(dispatch.cancelMutationId))
+                co_return operationError(*error);
+            std::vector<javelin::jmap::sync::ConsistencyDomain> acceptedDomains{
+                submissionDomain(accountId)};
+            if (emailAccepted)
+                acceptedDomains.push_back({.accountId = accountId, .dataType = "Email"});
+            if (dispatch.emailMutationId.has_value())
+            {
+                if (emailAccepted)
+                {
+                    if (const auto error = transaction.remove(*dispatch.emailMutationId))
+                        co_return operationError(*error);
+                }
+                else if (emailRejected)
+                {
+                    if (const auto error = rejectEmailMutation(connection, transaction, accountId,
+                                                               emailId, *dispatch.emailMutationId))
+                        co_return error;
+                }
+                else if (const auto error =
+                             transaction.transition(*dispatch.emailMutationId,
+                                                    javelin::jmap::sync::MutationStatus::Unknown))
+                    co_return operationError(*error);
+            }
+            if (const auto error = transaction.advance(acceptedDomains))
+                co_return operationError(*error);
+            if (const auto error = transaction.commit())
+                co_return operationError(*error);
+            co_return std::nullopt;
+        }
+
+        // Moves an unknown mutation back to in_flight for a resubmission. Returns false when
+        // another dispatch has already claimed it.
+        [[nodiscard]] std::variant<bool, OperationError>
+        reclaimUnknown(javelin::jmap::sync::MutationJournalRepository& journal,
+                       javelin::jmap::sync::MutationProjectionTransaction& transaction,
+                       const std::string_view mutationId)
+        {
+            const auto currentResult = journal.find(mutationId);
+            if (const auto* error =
+                    std::get_if<javelin::jmap::cache::DatabaseError>(&currentResult))
+                return operationError(*error);
+            const auto& current =
+                std::get<std::optional<javelin::jmap::sync::MutationRecord>>(currentResult);
+            if (!current.has_value() ||
+                current->status != javelin::jmap::sync::MutationStatus::Unknown)
+                return false;
+            // in_flight is entered only from pending.
+            for (const auto status : {javelin::jmap::sync::MutationStatus::Pending,
+                                      javelin::jmap::sync::MutationStatus::InFlight})
+            {
+                if (const auto error = transaction.transition(mutationId, status))
+                    return operationError(*error);
+            }
+            return true;
+        }
+
+        // Claims an unknown cancellation of a still-pending submission, with the unknown Email
+        // change of its operation group, for resubmission. Returns nullopt when another dispatch
+        // already holds it.
+        [[nodiscard]] std::variant<std::optional<CancelDispatch>, OperationError>
+        claimLostCancel(javelin::jmap::cache::DatabaseConnection& connection,
+                        javelin::jmap::sync::MutationJournalRepository& journal,
+                        javelin::jmap::sync::EmailMutationJournal& emailJournal,
+                        javelin::jmap::sync::MutationProjectionTransaction& transaction,
+                        const std::string_view accountId,
+                        const javelin::jmap::sync::MutationRecord& record)
+        {
+            const auto claimed = reclaimUnknown(journal, transaction, record.mutationId);
+            if (const auto* error = std::get_if<OperationError>(&claimed))
+                return *error;
+            if (!std::get<bool>(claimed))
+                return std::nullopt;
+            CancelDispatch dispatch{
+                .accountId = std::string{accountId},
+                .submissionId = record.objectId,
+                .cancelMutationId = record.mutationId,
+                .emailMutationId = std::nullopt,
+                .emailChange =
+                    {
+                        .emailId = payloadEmailId(record).value_or(std::string{}),
+                        .addMailboxIds = {},
+                        .removeMailboxIds = {},
+                        .addKeywords = {},
+                        .removeKeywords = {},
+                        .destroy = false,
+                    },
+            };
+            const auto emailId = dispatch.emailChange.emailId;
+            if (emailId.empty())
+                return dispatch;
+            if (record.operationGroupId.has_value())
+            {
+                const auto groupResult =
+                    emailJournal.listForOperationGroup(accountId, *record.operationGroupId);
+                if (const auto* error =
+                        std::get_if<javelin::jmap::cache::DatabaseError>(&groupResult))
+                    return operationError(*error);
+                const auto& group =
+                    std::get<std::vector<javelin::jmap::sync::EmailMutationRecord>>(groupResult);
+                const auto email = std::ranges::find_if(
+                    group,
+                    [&emailId](const auto& candidate)
+                    {
+                        return candidate.patch.emailId == emailId &&
+                               candidate.status == javelin::jmap::sync::MutationStatus::Unknown;
+                    });
+                if (email != group.end())
+                {
+                    const auto emailClaimed =
+                        reclaimUnknown(journal, transaction, email->mutationId);
+                    if (const auto* error = std::get_if<OperationError>(&emailClaimed))
+                        return *error;
+                    if (std::get<bool>(emailClaimed))
+                    {
+                        dispatch.emailMutationId = email->mutationId;
+                        dispatch.emailChange = email->patch;
+                        return dispatch;
+                    }
+                }
+            }
+            // The Email side settled on its own; the cancelled message still returns to Drafts
+            // when the account has one.
+            if (auto change = returnToDraftsChange(connection, accountId, emailId);
+                std::holds_alternative<javelin::jmap::sync::EmailPatchMutation>(change))
+                dispatch.emailChange =
+                    std::get<javelin::jmap::sync::EmailPatchMutation>(std::move(change));
+            return dispatch;
         }
     } // namespace
 
@@ -522,6 +921,7 @@ namespace javelin::jmap::submission
 
             javelin::jmap::sync::EmailMutationJournal emailJournal{m_connection};
             std::size_t settled = 0;
+            std::vector<CancelDispatch> resubmissions;
             for (const auto& record : unknown)
             {
                 bool settle = false;
@@ -530,9 +930,22 @@ namespace javelin::jmap::submission
                     // A submission that is no longer pending can no longer be cancelled, and
                     // leaves the scheduled list whatever the lost request did; the Email side
                     // of the cancellation reconciles through its own mutation.
-                    const bool stillPending = pendingIds.contains(record.objectId);
-                    settle = !stillPending ||
-                             (record.baseState.has_value() && *record.baseState != pending.state);
+                    if (!pendingIds.contains(record.objectId))
+                    {
+                        settle = true;
+                    }
+                    else
+                    {
+                        // Still pending after the lost request, so the server will send the
+                        // message the user cancelled. Setting undoStatus to canceled again is
+                        // idempotent, so the cancellation is resubmitted.
+                        auto claimed = claimLostCancel(m_connection, journal, emailJournal,
+                                                       transaction, accountId, record);
+                        if (auto* error = std::get_if<OperationError>(&claimed))
+                            co_return std::move(*error);
+                        if (auto& dispatch = std::get<std::optional<CancelDispatch>>(claimed))
+                            resubmissions.push_back(std::move(*dispatch));
+                    }
                 }
                 else if (record.mutationKind == createMutationKind)
                 {
@@ -579,10 +992,34 @@ namespace javelin::jmap::submission
             }
             if (const auto error = transaction.commit())
                 co_return operationError(*error);
+
+            // The refresh is committed; a resubmission that fails or stays ambiguous is left to
+            // its mutations and the next refresh.
+            std::vector<std::string> affectedMailboxIds;
+            std::size_t scheduledCount = pending.submissions.size();
+            for (auto& dispatch : resubmissions)
+            {
+                for (auto& mailboxId : changedMailboxIds(dispatch.emailChange))
+                {
+                    if (!std::ranges::contains(affectedMailboxIds, mailboxId))
+                        affectedMailboxIds.push_back(std::move(mailboxId));
+                }
+                if (const auto error = co_await dispatchCancel(m_connection, m_methodTransport,
+                                                               context, std::move(dispatch)))
+                {
+                    if (error->code == OperationErrorCode::LocalStorageFailure ||
+                        error->code == OperationErrorCode::LocalStorageBusy)
+                        co_return *error;
+                    continue;
+                }
+                if (scheduledCount > 0)
+                    --scheduledCount;
+            }
             co_return ScheduledSendRefreshSummary{
                 .accountId = accountId,
-                .scheduledCount = pending.submissions.size(),
+                .scheduledCount = scheduledCount,
                 .settledUnknownCount = settled,
+                .affectedMailboxIds = std::move(affectedMailboxIds),
             };
         }
         co_return OperationError{
@@ -631,14 +1068,11 @@ namespace javelin::jmap::submission
                 .message = QStringLiteral("The scheduled message is already being cancelled."),
             };
 
-        const auto draftsMailbox = findMailboxByRole(m_connection, accountId, "drafts");
-        if (!draftsMailbox.has_value())
-            co_return OperationError{
-                .code = OperationErrorCode::PreconditionFailed,
-                .message = QStringLiteral(
-                    "A Drafts mailbox is required to return a cancelled message to Drafts."),
-            };
-        const auto sentMailbox = findMailboxByRole(m_connection, accountId, "sent");
+        auto changeResult = returnToDraftsChange(m_connection, accountId, submission->emailId);
+        if (auto* error = std::get_if<OperationError>(&changeResult))
+            co_return std::move(*error);
+        auto emailChange =
+            std::get<javelin::jmap::sync::EmailPatchMutation>(std::move(changeResult));
         javelin::jmap::cache::EmailRepository emails{m_connection};
         const auto emailResult = emails.find(accountId, submission->emailId);
         if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&emailResult))
@@ -671,17 +1105,7 @@ namespace javelin::jmap::submission
             .operationGroupId = operationGroupId,
             .accountId = accountId,
             .status = javelin::jmap::sync::MutationStatus::Pending,
-            .patch =
-                {
-                    .emailId = submission->emailId,
-                    .addMailboxIds = {draftsMailbox->id},
-                    .removeMailboxIds = sentMailbox.has_value()
-                                            ? std::vector<std::string>{sentMailbox->id}
-                                            : std::vector<std::string>{},
-                    .addKeywords = {"$draft"},
-                    .removeKeywords = {},
-                    .destroy = false,
-                },
+            .patch = emailChange,
             .baseMailboxIds = cachedEmail->mailboxIds,
             .baseKeywords = cachedEmail->keywords,
             .baseState = std::nullopt,
@@ -710,211 +1134,34 @@ namespace javelin::jmap::submission
                 emailJournal.queueGroup(emailMutation, projectedEmail, companionRecords))
             co_return operationError(*error);
 
-        const auto transitionGroup =
-            [this, &emailMutationId, &cancelMutationId](
-                const javelin::jmap::sync::MutationStatus status) -> std::optional<OperationError>
         {
             auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
-                m_connection, QStringLiteral("Transition scheduled send cancellation"));
+                m_connection, QStringLiteral("Dispatch scheduled send cancellation"));
             if (const auto* error =
                     std::get_if<javelin::jmap::cache::DatabaseError>(&transactionResult))
-                return operationError(*error);
+                co_return operationError(*error);
             auto transaction = std::get<javelin::jmap::sync::MutationProjectionTransaction>(
                 std::move(transactionResult));
             for (const auto& mutationId : {emailMutationId, cancelMutationId})
             {
-                if (const auto error = transaction.transition(mutationId, status))
-                    return operationError(*error);
+                if (const auto error = transaction.transition(
+                        mutationId, javelin::jmap::sync::MutationStatus::InFlight))
+                    co_return operationError(*error);
             }
             if (const auto error = transaction.commit())
-                return operationError(*error);
-            return std::nullopt;
-        };
-        // A definitive refusal undoes the Email change and keeps the message scheduled. A
-        // cannotUnsend refusal also proves the submission has been released, so it leaves the
-        // scheduled list.
-        const auto rejectGroup =
-            [this, &emailMutationId, &cancelMutationId, &accountId, &submissionId,
-             &submission](const bool released = false) -> std::optional<OperationError>
-        {
-            auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
-                m_connection, QStringLiteral("Reject scheduled send cancellation"));
-            if (const auto* error =
-                    std::get_if<javelin::jmap::cache::DatabaseError>(&transactionResult))
-                return operationError(*error);
-            auto transaction = std::get<javelin::jmap::sync::MutationProjectionTransaction>(
-                std::move(transactionResult));
-            if (const auto error = rejectEmailMutation(m_connection, transaction, accountId,
-                                                       submission->emailId, emailMutationId))
-                return error;
-            if (released)
-            {
-                javelin::jmap::cache::SubmissionRepository releasedSubmissions{m_connection};
-                if (const auto error = releasedSubmissions.setUndoStatus(
-                        transaction.cacheTransaction(), accountId, submissionId,
-                        javelin::jmap::cache::SubmissionUndoStatus::Final))
-                    return operationError(*error);
-            }
-            if (const auto error = transaction.remove(cancelMutationId))
-                return operationError(*error);
-            if (const auto error = transaction.commit())
-                return operationError(*error);
-            return std::nullopt;
-        };
+                co_return operationError(*error);
+        }
 
-        if (const auto error = transitionGroup(javelin::jmap::sync::MutationStatus::InFlight))
+        auto affectedMailboxIds = changedMailboxIds(emailChange);
+        if (const auto error = co_await dispatchCancel(m_connection, m_methodTransport, context,
+                                                       {
+                                                           .accountId = accountId,
+                                                           .submissionId = submissionId,
+                                                           .cancelMutationId = cancelMutationId,
+                                                           .emailMutationId = emailMutationId,
+                                                           .emailChange = std::move(emailChange),
+                                                       }))
             co_return *error;
-
-        std::unordered_map<std::string, javelin::jmap::api::EmailSubmissionPatchValue> emailPatch{
-            {std::string{"mailboxIds/"} + draftsMailbox->id, true},
-            {"keywords/$draft", true},
-        };
-        if (sentMailbox.has_value())
-            emailPatch.emplace(std::string{"mailboxIds/"} + sentMailbox->id, nullptr);
-        auto builder = submissionRequestBuilder();
-        const auto setRequest = javelin::jmap::api::emailSubmissionSet({
-            .accountId = accountId,
-            .create = {},
-            .cancel = {{submissionId, javelin::jmap::api::EmailSubmissionCancel{}}},
-            .onSuccessUpdateEmail = {{submissionId, std::move(emailPatch)}},
-        });
-        if (!setRequest.has_value())
-        {
-            if (const auto rejection = rejectGroup())
-                co_return *rejection;
-            co_return OperationError{
-                .message = QStringLiteral("Failed to encode the EmailSubmission/set request."),
-            };
-        }
-        const auto handle = builder.call(*setRequest, "cancel-send");
-        javelin::jmap::api::MethodCaller caller{m_methodTransport};
-        const auto result = co_await caller.call(context.requestContext, builder);
-        if (const auto* error = std::get_if<javelin::jmap::api::AuthError>(&result))
-        {
-            // Authentication fails before the request is dispatched.
-            if (const auto rejection = rejectGroup())
-                co_return *rejection;
-            co_return operationError(*error);
-        }
-        if (!std::holds_alternative<javelin::jmap::api::ResponseEnvelope>(result))
-        {
-            if (const auto transitionError =
-                    transitionGroup(javelin::jmap::sync::MutationStatus::Unknown))
-                co_return *transitionError;
-            if (const auto* error = std::get_if<javelin::jmap::api::TransportError>(&result))
-                co_return operationError(*error);
-            co_return operationError(std::get<javelin::jmap::api::ProtocolError>(result));
-        }
-
-        const javelin::jmap::api::ResponseReader reader{
-            std::get<javelin::jmap::api::ResponseEnvelope>(result)};
-        const auto setResult = reader.require(handle);
-        if (const auto* error = std::get_if<javelin::jmap::api::ResponseReaderError>(&setResult))
-        {
-            if (javelin::jmap::api::isDefinitiveMethodError(*error))
-            {
-                if (const auto rejection = rejectGroup())
-                    co_return *rejection;
-            }
-            else if (const auto transitionError =
-                         transitionGroup(javelin::jmap::sync::MutationStatus::Unknown))
-                co_return *transitionError;
-            co_return operationError(*error);
-        }
-        const auto& setResponse =
-            std::get<javelin::jmap::api::EmailSubmissionSetResponse>(setResult);
-        if (const auto refused = setResponse.notUpdated.find(submissionId);
-            refused != setResponse.notUpdated.end())
-        {
-            // RFC 8621 §7.5: cannotUnsend means the message has already been released.
-            const bool released = refused->second.type == "cannotUnsend";
-            if (const auto rejection = rejectGroup(released))
-                co_return *rejection;
-            if (released)
-                co_return OperationError{
-                    .code = OperationErrorCode::Conflict,
-                    .message = QStringLiteral(
-                        "The message can no longer be cancelled; it has already been sent."),
-                };
-            const auto& setError = refused->second;
-            co_return OperationError{
-                .code = OperationErrorCode::Conflict,
-                .message = setError.description.has_value() && !setError.description->empty()
-                               ? QStringLiteral("The server refused to cancel the message: %1")
-                                     .arg(QString::fromStdString(*setError.description))
-                               : QStringLiteral("The server refused to cancel the message (%1).")
-                                     .arg(QString::fromStdString(setError.type)),
-            };
-        }
-        if (!std::ranges::contains(setResponse.updated, submissionId))
-        {
-            // RFC 8620 §5.3 reports every update in updated or notUpdated.
-            if (const auto transitionError =
-                    transitionGroup(javelin::jmap::sync::MutationStatus::Unknown))
-                co_return *transitionError;
-            co_return OperationError{
-                .code = OperationErrorCode::ProtocolViolation,
-                .message =
-                    QStringLiteral("The server did not report whether the message was cancelled."),
-            };
-        }
-
-        // RFC 8621 §7.5: the implicit Email/set response shares the EmailSubmission/set call id.
-        const auto implicitEmailResult =
-            reader.require(javelin::jmap::api::CallHandle<javelin::jmap::api::EmailSetResponse>{
-                .callId = handle.callId,
-            });
-        const auto* implicitEmail =
-            std::get_if<javelin::jmap::api::EmailSetResponse>(&implicitEmailResult);
-        const auto* implicitError =
-            std::get_if<javelin::jmap::api::ResponseReaderError>(&implicitEmailResult);
-        const bool emailAccepted =
-            implicitEmail != nullptr &&
-            std::ranges::contains(implicitEmail->updated, submission->emailId);
-        const bool emailRejected =
-            (implicitEmail != nullptr && implicitEmail->notUpdated.contains(submission->emailId)) ||
-            (implicitError != nullptr &&
-             javelin::jmap::api::isDefinitiveMethodError(*implicitError));
-
-        auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
-            m_connection, QStringLiteral("Accept scheduled send cancellation"));
-        if (const auto* error =
-                std::get_if<javelin::jmap::cache::DatabaseError>(&transactionResult))
-            co_return operationError(*error);
-        auto transaction = std::get<javelin::jmap::sync::MutationProjectionTransaction>(
-            std::move(transactionResult));
-        if (const auto error =
-                submissions.setUndoStatus(transaction.cacheTransaction(), accountId, submissionId,
-                                          javelin::jmap::cache::SubmissionUndoStatus::Canceled))
-            co_return operationError(*error);
-        if (const auto error = states.upsert(transaction.cacheTransaction(),
-                                             submissionStateKey(accountId), setResponse.newState))
-            co_return operationError(*error);
-        if (const auto error = transaction.remove(cancelMutationId))
-            co_return operationError(*error);
-        std::vector<javelin::jmap::sync::ConsistencyDomain> acceptedDomains{domain};
-        if (emailAccepted)
-        {
-            if (const auto error = transaction.remove(emailMutationId))
-                co_return operationError(*error);
-            acceptedDomains.push_back({.accountId = accountId, .dataType = "Email"});
-        }
-        else if (emailRejected)
-        {
-            if (const auto error = rejectEmailMutation(m_connection, transaction, accountId,
-                                                       submission->emailId, emailMutationId))
-                co_return *error;
-        }
-        else if (const auto error = transaction.transition(
-                     emailMutationId, javelin::jmap::sync::MutationStatus::Unknown))
-            co_return operationError(*error);
-        if (const auto error = transaction.advance(acceptedDomains))
-            co_return operationError(*error);
-        if (const auto error = transaction.commit())
-            co_return operationError(*error);
-        std::vector<std::string> affectedMailboxIds{draftsMailbox->id};
-        if (sentMailbox.has_value())
-            affectedMailboxIds.push_back(sentMailbox->id);
         co_return CancelScheduledSendSummary{
             .accountId = accountId,
             .submissionId = submissionId,

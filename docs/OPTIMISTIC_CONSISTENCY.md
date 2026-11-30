@@ -198,6 +198,7 @@ to decide product behavior.
 | `Identity/set` | Updates and destroys project into confirmed Identity rows; creates use separate pending projections until a server ID exists | Full or incremental Identity refreshes reconcile exact updates and destroys; uncertain creates remain visibly pending rather than masquerading as confirmed identities |
 | Draft `Email/set` replacement | New local draft is projected before dispatch; old draft remains hidden | Lost creates remain unknown and duplicate saves for that compose session are blocked |
 | `EmailSubmission/set` send | Draft moves to the Sent projection before dispatch | Submission and implicit Email changes are tracked as dependent mutations; ambiguity preserves the Sent projection |
+| `EmailSubmission/set` scheduled-send cancel | The submission leaves the scheduled list and its Email returns to the Drafts projection before dispatch | The cancel and its `onSuccessUpdateEmail` change are one operation group. A refresh that no longer lists the submission as pending settles the cancel; one that still lists it pending proves the cancel has not taken effect, and because setting `undoStatus` to `canceled` is idempotent the adapter resubmits it rather than let the server send a message the user cancelled. A refusal undoes only the Email change over the current cache row and re-projects the Email's other active mutations |
 
 Uploads, downloads, Sieve validation, Identity reads, and other procedural calls do not own
 persistent JMAP object state and therefore do not create optimistic records. Identity create,

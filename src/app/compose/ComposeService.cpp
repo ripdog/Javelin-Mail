@@ -406,9 +406,14 @@ namespace javelin::app
             co_return result;
         }
         m_errorCoordinator.reportSuccess(settings.connectionId);
+        QStringList affectedMailboxIds;
+        for (const auto& mailboxId :
+             std::get<javelin::jmap::submission::ScheduledSendRefreshSummary>(result)
+                 .affectedMailboxIds)
+            affectedMailboxIds.push_back(QString::fromStdString(mailboxId));
         m_cacheChangePublisher.publishCacheChange({
             .accountId = QString::fromStdString(accountId),
-            .mailboxIds = {},
+            .mailboxIds = std::move(affectedMailboxIds),
             .queryWindows = {},
             .searchWindows = {},
             .mailboxTreeChanged = false,

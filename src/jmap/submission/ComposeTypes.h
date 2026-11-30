@@ -152,6 +152,8 @@ namespace javelin::jmap::submission
         std::size_t scheduledCount = 0;
         // Submission creates and cancellations whose lost outcome this refresh settled.
         std::size_t settledUnknownCount = 0;
+        // Mailboxes whose messages a resubmitted cancellation moved or restored.
+        std::vector<std::string> affectedMailboxIds;
     };
 
     struct PreparedSend

@@ -396,6 +396,14 @@ namespace
             type + R"("}}},"cancel-send"])");
     }
 
+    [[nodiscard]] javelin::jmap::api::TransportError lostResponse()
+    {
+        return {
+            .code = javelin::jmap::api::TransportErrorCode::NetworkFailure,
+            .message = "Connection closed after dispatch",
+        };
+    }
+
     [[nodiscard]] javelin::jmap::submission::CancelScheduledSendRequest cancelRequest()
     {
         return {.accountId = accountId, .submissionId = "submission-1"};
@@ -709,12 +717,7 @@ TEST_CASE("an ambiguous cancellation stays projected until refresh settles it",
     Fixture fixture;
     fixture.storeSubmissions(
         {pendingSubmission("submission-1", "email-1", "2026-12-02T09:00:00Z")});
-    fixture.transport.results = {
-        javelin::jmap::api::TransportError{
-            .code = javelin::jmap::api::TransportErrorCode::NetworkFailure,
-            .message = "Connection closed after dispatch",
-        },
-    };
+    fixture.transport.results = {lostResponse()};
 
     const auto result = QCoro::waitFor(fixture.service->cancel(liveSettings(), cancelRequest()));
 
@@ -729,20 +732,86 @@ TEST_CASE("an ambiguous cancellation stays projected until refresh settles it",
     REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(again));
     CHECK(std::get<javelin::jmap::OperationError>(again).code ==
           javelin::jmap::OperationErrorCode::Conflict);
+    REQUIRE(fixture.transport.requests.size() == 1);
 
-    SECTION("the server still holds the submission at the same state")
+    SECTION("a submission still pending at the same state is cancelled again")
     {
         fixture.transport.results = {
             singlePendingPage("submission-1", {"submission-1"},
                               {submissionJson("submission-1", "email-1", "2026-12-02T09:00:00Z")}),
+            cancelAccepted(),
+        };
+        fixture.transport.beforeReturn = [&fixture]
+        {
+            if (fixture.transport.requests.size() != 3)
+                return;
+            // The resubmission keeps the cancellation projected while it is in flight.
+            CHECK(fixture.scheduledEmailIds().empty());
+            CHECK(fixture.submissionMutations(MutationStatus::InFlight).size() == 1);
+            CHECK(fixture.cachedEmail("email-1").mailboxIds == std::vector<std::string>{"drafts"});
         };
         const auto refreshed =
             QCoro::waitFor(fixture.service->refresh(liveSettings(), std::string{accountId}));
         REQUIRE(std::holds_alternative<javelin::jmap::submission::ScheduledSendRefreshSummary>(
             refreshed));
-        // The lost cancellation is unresolved: it stays projected and unsettled.
+        const auto& summary =
+            std::get<javelin::jmap::submission::ScheduledSendRefreshSummary>(refreshed);
+        CHECK(summary.scheduledCount == 0);
+        CHECK(summary.affectedMailboxIds == std::vector<std::string>{"drafts", "sent"});
+        REQUIRE(fixture.transport.requests.size() == 3);
+        const auto& body = fixture.transport.requests.back().body;
+        CHECK(body.contains(R"("update":{"submission-1":{"undoStatus":"canceled"}})"));
+        CHECK(body.contains(R"("mailboxIds/drafts":true)"));
+        CHECK(body.contains(R"("mailboxIds/sent":null)"));
+        CHECK(body.contains(R"("keywords/$draft":true)"));
+        const auto canceled = fixture.submission("submission-1");
+        REQUIRE(canceled.has_value());
+        CHECK(canceled->undoStatus == javelin::jmap::cache::SubmissionUndoStatus::Canceled);
+        CHECK(fixture.scheduledEmailIds().empty());
+        CHECK(fixture.cachedEmail("email-1").mailboxIds == std::vector<std::string>{"drafts"});
+        CHECK(fixture.emailMutations("email-1").empty());
+        for (const auto status :
+             {MutationStatus::Pending, MutationStatus::InFlight, MutationStatus::Unknown})
+            CHECK(fixture.submissionMutations(status).empty());
+    }
+
+    SECTION("a resubmission whose outcome is lost again stays projected")
+    {
+        fixture.transport.results = {
+            singlePendingPage("submission-3", {"submission-1"},
+                              {submissionJson("submission-1", "email-1", "2026-12-02T09:00:00Z")}),
+            lostResponse(),
+        };
+        const auto refreshed =
+            QCoro::waitFor(fixture.service->refresh(liveSettings(), std::string{accountId}));
+        REQUIRE(std::holds_alternative<javelin::jmap::submission::ScheduledSendRefreshSummary>(
+            refreshed));
+        CHECK(fixture.transport.requests.size() == 3);
         CHECK(fixture.submissionMutations(MutationStatus::Unknown).size() == 1);
         CHECK(fixture.scheduledEmailIds().empty());
+        REQUIRE(fixture.emailMutations("email-1").size() == 1);
+        CHECK(fixture.emailMutations("email-1").front().status == MutationStatus::Unknown);
+        CHECK(fixture.cachedEmail("email-1").mailboxIds == std::vector<std::string>{"drafts"});
+    }
+
+    SECTION("a resubmission refused with cannotUnsend releases the message")
+    {
+        fixture.transport.results = {
+            singlePendingPage("submission-1", {"submission-1"},
+                              {submissionJson("submission-1", "email-1", "2026-12-02T09:00:00Z")}),
+            cancelRefused(),
+        };
+        const auto refreshed =
+            QCoro::waitFor(fixture.service->refresh(liveSettings(), std::string{accountId}));
+        REQUIRE(std::holds_alternative<javelin::jmap::submission::ScheduledSendRefreshSummary>(
+            refreshed));
+        CHECK(fixture.scheduledEmailIds().empty());
+        const auto released = fixture.submission("submission-1");
+        REQUIRE(released.has_value());
+        CHECK(released->undoStatus == javelin::jmap::cache::SubmissionUndoStatus::Final);
+        CHECK(fixture.cachedEmail("email-1").mailboxIds == std::vector<std::string>{"sent"});
+        CHECK(fixture.emailMutations("email-1").empty());
+        CHECK(fixture.submissionMutations(MutationStatus::Unknown).empty());
     }
 
     SECTION("the server no longer holds it pending")
@@ -754,25 +823,47 @@ TEST_CASE("an ambiguous cancellation stays projected until refresh settles it",
             refreshed));
         CHECK(std::get<javelin::jmap::submission::ScheduledSendRefreshSummary>(refreshed)
                   .settledUnknownCount == 1);
+        CHECK(fixture.transport.requests.size() == 2);
         CHECK(fixture.submissionMutations(MutationStatus::Unknown).empty());
         CHECK_FALSE(fixture.submission("submission-1").has_value());
         CHECK(fixture.scheduledEmailIds().empty());
     }
+}
 
-    SECTION("the server state moved on while it stayed pending")
+TEST_CASE("a cancellation lost in a crash is resubmitted by refresh",
+          "[jmap][submission][scheduled][consistency]")
+{
+    Fixture fixture;
+    fixture.storeSubmissions(
+        {pendingSubmission("submission-1", "email-1", "2026-12-02T09:00:00Z")});
+    fixture.transport.results = {lostResponse()};
+    fixture.transport.beforeReturn = [&fixture]
     {
-        fixture.transport.results = {
-            singlePendingPage("submission-3", {"submission-1"},
-                              {submissionJson("submission-1", "email-1", "2026-12-02T09:00:00Z")}),
-        };
-        const auto refreshed =
-            QCoro::waitFor(fixture.service->refresh(liveSettings(), std::string{accountId}));
-        REQUIRE(std::holds_alternative<javelin::jmap::submission::ScheduledSendRefreshSummary>(
-            refreshed));
-        // The cancellation was not applied; the message is scheduled again.
-        CHECK(fixture.submissionMutations(MutationStatus::Unknown).empty());
-        CHECK(fixture.scheduledEmailIds() == std::vector<std::string>{"email-1"});
-    }
+        // The daemon stops while the request is in flight.
+        javelin::jmap::sync::MutationJournalRepository journal{*fixture.connection};
+        REQUIRE(std::holds_alternative<std::size_t>(journal.recoverInFlight()));
+    };
+    const auto result = QCoro::waitFor(fixture.service->cancel(liveSettings(), cancelRequest()));
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+    REQUIRE(fixture.submissionMutations(MutationStatus::Unknown).size() == 1);
+
+    fixture.transport.beforeReturn = nullptr;
+    fixture.transport.results = {
+        singlePendingPage("submission-1", {"submission-1"},
+                          {submissionJson("submission-1", "email-1", "2026-12-02T09:00:00Z")}),
+        cancelAccepted(),
+    };
+    const auto refreshed =
+        QCoro::waitFor(fixture.service->refresh(liveSettings(), std::string{accountId}));
+
+    REQUIRE(
+        std::holds_alternative<javelin::jmap::submission::ScheduledSendRefreshSummary>(refreshed));
+    REQUIRE(fixture.transport.requests.size() == 3);
+    const auto canceled = fixture.submission("submission-1");
+    REQUIRE(canceled.has_value());
+    CHECK(canceled->undoStatus == javelin::jmap::cache::SubmissionUndoStatus::Canceled);
+    CHECK(fixture.emailMutations("email-1").empty());
+    CHECK(fixture.submissionMutations(MutationStatus::Unknown).empty());
 }
 
 TEST_CASE("a send lost in a crash is reconciled into the scheduled list",
