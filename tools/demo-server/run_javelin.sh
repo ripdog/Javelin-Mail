@@ -42,6 +42,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Follow the desktop's look: colour scheme, fonts, icons and widget style. The theme configuration is
+# copied rather than linked, so nothing the demo profile writes can reach the real files.
+real_config="${XDG_CONFIG_HOME:-$HOME/.config}"
+real_data="${XDG_DATA_HOME:-$HOME/.local/share}"
+for item in kdeglobals kcminputrc Trolltech.conf breezerc klassy Kvantum darklyrc lightlyrc; do
+    rm -rf "${profile:?}/config/$item"
+    if [[ -e "$real_config/$item" ]]; then
+        cp -a "$real_config/$item" "$profile/config/$item"
+    fi
+done
+# Icon themes, colour schemes and styles installed per user stay readable. Javelin writes only to
+# its own data directory, which remains the profile's.
+export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:$real_data"
+
 export XDG_CONFIG_HOME="$profile/config"
 export XDG_DATA_HOME="$profile/data"
 export XDG_CACHE_HOME="$profile/cache"
