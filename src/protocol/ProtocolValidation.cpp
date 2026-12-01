@@ -506,7 +506,7 @@ namespace javelin::protocol
                                 stringSize(account.oauthResource) + stringSize(account.oauthScope) +
                                 stringSize(account.revocationEndpoint) +
                                 stringSize(account.registrationClientUri) +
-                                stringSize(account.credentialHandle) + 2;
+                                stringSize(account.credentialHandle) + 3;
                             for (const auto& accountId : account.cachedAccountIds)
                                 size += stringSize(accountId);
                         }

@@ -8,6 +8,7 @@
 #include <KLocalizedString>
 
 #include <QAbstractSocket>
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFormLayout>
@@ -19,6 +20,7 @@
 #include <QLoggingCategory>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QToolButton>
@@ -162,6 +164,10 @@ namespace javelin::gui::onboarding
                 m_nameEdit->setText(account->displayName);
                 m_emailEdit->setText(account->loginEmail);
                 m_emailEdit->setReadOnly(true);
+                const QSignalBlocker blocker{m_allowUnencryptedCheck};
+                m_allowUnencryptedCheck->setChecked(
+                    account->transportSecurity ==
+                    javelin::jmap::api::TransportSecurity::AllowUnencrypted);
             }
             setStartId(discoveryPageId);
         }
@@ -289,9 +295,15 @@ namespace javelin::gui::onboarding
         m_tokenEdit = new QLineEdit(m_manualPanel);
         m_tokenEdit->setEchoMode(QLineEdit::Password);
         m_tokenEdit->setPlaceholderText(i18n("API token or access token"));
+        m_allowUnencryptedCheck =
+            new QCheckBox(i18n("Allow unencrypted HTTP (insecure)"), m_manualPanel);
+        m_allowUnencryptedCheck->setToolTip(
+            i18n("Connect to this server without TLS. Only for servers on this computer or on a "
+                 "fully trusted network."));
         m_manualButton = new QPushButton(i18n("Verify details"), m_manualPanel);
         manualLayout->addRow(i18n("JMAP server"), m_serverEdit);
         manualLayout->addRow(i18n("Access token"), m_tokenEdit);
+        manualLayout->addRow(QString{}, m_allowUnencryptedCheck);
         manualLayout->addRow(QString{}, m_manualButton);
         m_manualPanel->hide();
         layout->addWidget(m_manualPanel);
@@ -302,6 +314,8 @@ namespace javelin::gui::onboarding
                     m_manualToggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
                     m_manualPanel->setVisible(expanded);
                 });
+        connect(m_allowUnencryptedCheck, &QCheckBox::toggled, this,
+                &FirstRunWizard::confirmUnencryptedTransport);
         connect(m_manualButton, &QPushButton::clicked, this,
                 &FirstRunWizard::beginManualAuthentication);
         setPage(authenticationPageId, m_authenticationPage);
@@ -610,6 +624,7 @@ namespace javelin::gui::onboarding
             .emailAddress = m_emailEdit->text().trimmed(),
             .sessionUrl = m_serverEdit->text().trimmed(),
             .accessToken = m_tokenEdit->text().trimmed(),
+            .transportSecurity = selectedTransportSecurity(),
         });
         QCoro::connect(
             std::move(task), this,
@@ -681,6 +696,31 @@ namespace javelin::gui::onboarding
         }
     }
 
+    javelin::jmap::api::TransportSecurity FirstRunWizard::selectedTransportSecurity() const
+    {
+        return m_allowUnencryptedCheck->isChecked()
+                   ? javelin::jmap::api::TransportSecurity::AllowUnencrypted
+                   : javelin::jmap::api::TransportSecurity::RequireTls;
+    }
+
+    void FirstRunWizard::confirmUnencryptedTransport(const bool allowed)
+    {
+        if (!allowed)
+            return;
+        const auto answer = QMessageBox::warning(
+            this, i18n("Allow unencrypted HTTP?"),
+            i18n("Without TLS, your access token and all of this account’s mail, contacts and "
+                 "calendars travel across the network unprotected. Anyone who can observe or "
+                 "intercept that traffic can read them and take over the account.\n\n"
+                 "Only allow this for a server on this computer, or one reached over a network "
+                 "you fully trust, such as a VPN like Tailscale."),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer == QMessageBox::Yes)
+            return;
+        const QSignalBlocker blocker{m_allowUnencryptedCheck};
+        m_allowUnencryptedCheck->setChecked(false);
+    }
+
     void FirstRunWizard::accept()
     {
         if (!m_authentication.has_value())
@@ -703,6 +743,7 @@ namespace javelin::gui::onboarding
                 .oauthScope = m_authentication->scope,
                 .revocationEndpoint = m_authentication->revocationEndpoint,
                 .registrationClientUri = m_authentication->registrationClientUri,
+                .transportSecurity = m_authentication->transportSecurity,
                 .hasCredentials = true,
                 .credentialHandle = m_authentication->credentialHandle,
                 .tokenExpiresAtEpochSeconds = m_authentication->expiresAtEpochSeconds,
@@ -732,6 +773,7 @@ namespace javelin::gui::onboarding
             account->oauthScope = m_authentication->scope;
             account->revocationEndpoint = m_authentication->revocationEndpoint;
             account->registrationClientUri = m_authentication->registrationClientUri;
+            account->transportSecurity = m_authentication->transportSecurity;
             account->hasCredentials = true;
             account->credentialHandle = m_authentication->credentialHandle;
             account->tokenExpiresAtEpochSeconds = m_authentication->expiresAtEpochSeconds;

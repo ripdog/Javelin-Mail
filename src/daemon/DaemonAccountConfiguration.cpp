@@ -31,7 +31,8 @@ namespace javelin::app
                     .oauthScope = settings.oauthScope.toStdString(),
                     .revocationEndpoint = settings.revocationEndpoint.toStdString(),
                     .registrationClientUri = settings.registrationClientUri.toStdString(),
-                    .registrationAccessToken = credentials.registrationAccessToken.toStdString()};
+                    .registrationAccessToken = credentials.registrationAccessToken.toStdString(),
+                    .transportSecurity = settings.transportSecurity};
         }
 
         [[nodiscard]] const javelin::protocol::MailboxSelectionSettings*

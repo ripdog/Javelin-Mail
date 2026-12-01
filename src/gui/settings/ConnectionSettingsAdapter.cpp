@@ -29,6 +29,7 @@ namespace javelin::gui::settings
             .revocationEndpoint = settings.revocationEndpoint.toStdString(),
             .registrationClientUri = settings.registrationClientUri.toStdString(),
             .registrationAccessToken = {},
+            .transportSecurity = settings.transportSecurity,
         };
     }
 

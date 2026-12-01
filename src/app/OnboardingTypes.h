@@ -1,5 +1,7 @@
 #pragma once
 
+#include "jmap/api/TransportSecurity.h"
+
 #include <QString>
 #include <QStringList>
 
@@ -121,6 +123,8 @@ namespace javelin::app
         QString credentialHandle = {};
         qint64 expiresAtEpochSeconds = 0;
         std::vector<OnboardingFeature> features;
+        javelin::jmap::api::TransportSecurity transportSecurity =
+            javelin::jmap::api::TransportSecurity::RequireTls;
     };
 
     struct OAuthRevocationRequest
@@ -157,5 +161,7 @@ namespace javelin::app
         QString emailAddress;
         QString sessionUrl;
         QString accessToken;
+        javelin::jmap::api::TransportSecurity transportSecurity =
+            javelin::jmap::api::TransportSecurity::RequireTls;
     };
 } // namespace javelin::app

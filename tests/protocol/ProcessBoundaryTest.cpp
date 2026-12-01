@@ -300,6 +300,7 @@ namespace
                      .revocationEndpoint = QStringLiteral("https://auth.example.com/revoke"),
                      .registrationClientUri =
                          QStringLiteral("https://auth.example.com/register/client-id"),
+                     .transportSecurity = javelin::jmap::api::TransportSecurity::AllowUnencrypted,
                      .hasCredentials = true,
                      .credentialHandle = QStringLiteral("one-time-handle"),
                      .tokenExpiresAtEpochSeconds = 1'785'784'100,
@@ -344,6 +345,7 @@ namespace
         CHECK(account.revocationEndpoint == QStringLiteral("https://auth.example.com/revoke"));
         CHECK(account.registrationClientUri ==
               QStringLiteral("https://auth.example.com/register/client-id"));
+        CHECK(account.transportSecurity == javelin::jmap::api::TransportSecurity::AllowUnencrypted);
         CHECK(account.hasCredentials);
         CHECK(account.credentialHandle == QStringLiteral("one-time-handle"));
         CHECK(account.tokenExpiresAtEpochSeconds == 1'785'784'100);

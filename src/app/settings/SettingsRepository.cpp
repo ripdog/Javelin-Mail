@@ -35,6 +35,7 @@ namespace javelin::app
         constexpr auto accountRegistrationAccessTokenKey = "registrationAccessToken";
         constexpr auto accountTokenExpiresAtKey = "tokenExpiresAt";
         constexpr auto accountReauthenticationRequiredKey = "reauthenticationRequired";
+        constexpr auto accountAllowUnencryptedTransportKey = "allowUnencryptedTransport";
         constexpr auto accountCachedIdsKey = "cachedAccountIds";
         constexpr auto mailboxIdsKey = "mailboxIds";
         constexpr auto syncedMailboxGroup = "mailboxSync";
@@ -611,6 +612,10 @@ namespace javelin::app
                 .registrationClientUri = settings.value(settingKey(accountRegistrationClientUriKey))
                                              .toString()
                                              .trimmed(),
+                .transportSecurity =
+                    settings.value(settingKey(accountAllowUnencryptedTransportKey), false).toBool()
+                        ? javelin::jmap::api::TransportSecurity::AllowUnencrypted
+                        : javelin::jmap::api::TransportSecurity::RequireTls,
                 .hasCredentials = false,
                 .credentialHandle = {},
                 .tokenExpiresAtEpochSeconds = tokenExpiresAtEpochSeconds,
@@ -708,6 +713,9 @@ namespace javelin::app
                               account.tokenExpiresAtEpochSeconds);
             settings.setValue(settingKey(accountReauthenticationRequiredKey),
                               account.reauthenticationRequired);
+            settings.setValue(settingKey(accountAllowUnencryptedTransportKey),
+                              account.transportSecurity ==
+                                  javelin::jmap::api::TransportSecurity::AllowUnencrypted);
             settings.setValue(settingKey(accountCachedIdsKey),
                               toStringList(account.cachedAccountIds));
         }

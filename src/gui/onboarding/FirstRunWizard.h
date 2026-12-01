@@ -6,6 +6,7 @@
 
 #include <optional>
 
+class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -59,6 +60,8 @@ namespace javelin::gui::onboarding
         void showFeatures(QListWidget& list,
                           const std::vector<javelin::app::OnboardingFeature>& features) const;
         void setBusy(bool busy, const QString& message = {});
+        void confirmUnencryptedTransport(bool allowed);
+        [[nodiscard]] javelin::jmap::api::TransportSecurity selectedTransportSecurity() const;
 
         javelin::app::OnboardingPort& m_onboarding;
         javelin::gui::settings::GuiSettings& m_settings;
@@ -74,6 +77,7 @@ namespace javelin::gui::onboarding
         QWidget* m_manualPanel = nullptr;
         QLineEdit* m_serverEdit = nullptr;
         QLineEdit* m_tokenEdit = nullptr;
+        QCheckBox* m_allowUnencryptedCheck = nullptr;
         QPushButton* m_manualButton = nullptr;
         QListWidget* m_finishedFeatures = nullptr;
         QTcpServer* m_callbackServer = nullptr;
