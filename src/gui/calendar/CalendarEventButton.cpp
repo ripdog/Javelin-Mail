@@ -5,17 +5,79 @@
 #include <QAccessible>
 #include <QAccessibleWidget>
 #include <QContextMenuEvent>
+#include <QPaintEvent>
 #include <QPalette>
 #include <QResizeEvent>
+#include <QStyleOptionToolButton>
+#include <QStylePainter>
+#include <QTextLayout>
+#include <QTextOption>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace javelin::gui::calendar
 {
     namespace
     {
+        // Matches the horizontal padding and border allowance of the button style sheet.
+        constexpr int TextHorizontalInset = 4;
+        constexpr int TextVerticalInset = 1;
+
+        /// Draws `text` word-wrapped into `area`, eliding the last line that fits when the
+        /// whole text does not. At least one line is drawn however short the area is.
+        void drawWrappedText(QPainter& painter, const QRect& area, const QString& text,
+                             const QFont& font)
+        {
+            if (area.width() <= 0 || text.isEmpty())
+                return;
+            QTextLayout layout{text, font, painter.device()};
+            QTextOption option;
+            option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+            layout.setTextOption(option);
+            std::vector<QTextLine> lines;
+            qreal y = 0;
+            layout.beginLayout();
+            for (auto line = layout.createLine(); line.isValid(); line = layout.createLine())
+            {
+                line.setLineWidth(area.width());
+                line.setPosition(QPointF{0, y});
+                y += line.height();
+                lines.push_back(line);
+            }
+            layout.endLayout();
+            if (lines.empty())
+                return;
+
+            std::size_t visible = 1;
+            while (visible < lines.size() &&
+                   lines[visible].position().y() + lines[visible].height() <= area.height())
+                ++visible;
+
+            painter.save();
+            painter.setClipRect(area);
+            const QPointF origin = area.topLeft();
+            for (std::size_t index = 0; index + 1 < visible; ++index)
+                lines[index].draw(&painter, origin);
+            const auto& last = lines[visible - 1];
+            if (visible == lines.size())
+            {
+                last.draw(&painter, origin);
+            }
+            else
+            {
+                const QFontMetrics metrics{font, painter.device()};
+                const auto remainder = text.mid(last.textStart());
+                const QRectF lastArea{origin + last.position(),
+                                      QSizeF{static_cast<qreal>(area.width()), last.height()}};
+                painter.drawText(lastArea, Qt::AlignLeft | Qt::AlignTop,
+                                 metrics.elidedText(remainder, Qt::ElideRight, area.width()));
+            }
+            painter.restore();
+        }
+
         [[nodiscard]] double relativeLuminance(const QColor& color)
         {
             const auto channel = [](const double value)
@@ -170,6 +232,20 @@ namespace javelin::gui::calendar
                              segment.ends);
     }
 
+    void CalendarEventButton::setTextFlow(const CalendarEventTextFlow flow)
+    {
+        if (flow == m_textFlow)
+            return;
+        m_textFlow = flow;
+        updateText();
+        update();
+    }
+
+    CalendarEventTextFlow CalendarEventButton::textFlow() const
+    {
+        return m_textFlow;
+    }
+
     void CalendarEventButton::setControlledWidget(QWidget* widget)
     {
         m_controlledWidget = widget;
@@ -188,10 +264,40 @@ namespace javelin::gui::calendar
         event->accept();
     }
 
+    void CalendarEventButton::paintEvent(QPaintEvent* event)
+    {
+        if (m_textFlow == CalendarEventTextFlow::SingleLine)
+        {
+            QToolButton::paintEvent(event);
+            return;
+        }
+        // The style draws the event's panel; the label is laid out over the full height.
+        QStylePainter painter{this};
+        QStyleOptionToolButton option;
+        initStyleOption(&option);
+        option.text.clear();
+        painter.drawComplexControl(QStyle::CC_ToolButton, option);
+        painter.setPen(m_foreground);
+        drawWrappedText(painter,
+                        rect().adjusted(TextHorizontalInset, TextVerticalInset,
+                                        -TextHorizontalInset, -TextVerticalInset),
+                        m_fullText, font());
+    }
+
     void CalendarEventButton::resizeEvent(QResizeEvent* event)
     {
         QToolButton::resizeEvent(event);
-        setText(fontMetrics().elidedText(m_fullText, Qt::ElideRight, std::max(0, width() - 8)));
+        updateText();
+    }
+
+    void CalendarEventButton::updateText()
+    {
+        // A wrapped button paints its own label, so its text stays whole for accessibility and
+        // tests; a single-line button lets the style draw an elided copy.
+        setText(m_textFlow == CalendarEventTextFlow::Wrapped
+                    ? m_fullText
+                    : fontMetrics().elidedText(m_fullText, Qt::ElideRight,
+                                               std::max(0, width() - 2 * TextHorizontalInset)));
     }
 
     void CalendarEventButton::applyPresentation()
@@ -202,6 +308,7 @@ namespace javelin::gui::calendar
         const auto base = palette().color(QPalette::Active, QPalette::Base);
         const auto foreground =
             contrastRatio(color, text) >= contrastRatio(color, base) ? text : base;
+        m_foreground = foreground;
         const auto selectionBorder = selectionBorderColor(palette(), color);
 
         setAutoRaise(true);
@@ -215,6 +322,6 @@ namespace javelin::gui::calendar
                                      "QToolButton:checked { border: 2px solid %5; }")
                           .arg(color.name(QColor::HexArgb), foreground.name(QColor::HexArgb),
                                leftRadius, rightRadius, selectionBorder.name(QColor::HexArgb)));
-        setText(fontMetrics().elidedText(m_fullText, Qt::ElideRight, std::max(0, width() - 8)));
+        updateText();
     }
 } // namespace javelin::gui::calendar
