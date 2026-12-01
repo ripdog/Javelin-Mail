@@ -37,7 +37,9 @@ tools/demo-server/run_javelin.sh
 
 It starts a development build (default `out/build/debug`) with separate settings, mail cache and
 runtime socket, kept in `$XDG_STATE_HOME/javelin-demo-server/javelin-profile`. Pass a build
-directory as an argument to use another build.
+directory as an argument to use another build. It copies your desktop theme settings (colour scheme,
+fonts, icons and widget style) into the profile at each start, so Javelin looks the way it does in
+your normal session.
 
 In the setup wizard, use the printed email address. Automatic discovery fails for the reserved
 `example.com` domain, so continue to manual sign-in. Enter the session URL and access token, tick
@@ -92,6 +94,10 @@ endpoints and a `ws://` WebSocket endpoint. Those work only with the per-account
 transport option.
 
 ## Data
+
+The mailbox holds plain-text conversations with attachments, and HTML mail: receipts, a bank
+statement, a CI report, an airline itinerary and a bookshop newsletter, the last two with inline
+`cid:` images. Those images are drawn by `seed_data.py` itself.
 
 All people and organisations are invented. Addresses use only the reserved `example.com`,
 `example.org` and `example.net` domains, so screenshots never show a real mailbox. To change the

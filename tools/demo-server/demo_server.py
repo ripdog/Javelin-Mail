@@ -310,6 +310,11 @@ def build_message(thread: seed.Thread, index: int, sent_at: datetime,
     mime.set_content(message.text)
     if message.html is not None:
         mime.add_alternative(message.html, subtype="html")
+        html_part = mime.get_payload()[-1]
+        for image in message.inline_images:
+            # Turns the HTML part into multipart/related holding the images it refers to.
+            html_part.add_related(image.content, maintype="image", subtype="png",
+                                  cid=f"<{image.content_id}>", filename=image.filename)
     for attachment in message.attachments:
         main_type, sub_type = attachment.content_type.split("/", 1)
         mime.add_attachment(attachment.content, maintype=main_type, subtype=sub_type,

@@ -9,6 +9,9 @@ current.
 from __future__ import annotations
 
 import dataclasses
+import math
+import struct
+import zlib
 from datetime import timedelta
 
 OWNER_NAME = "Alex Rivera"
@@ -64,6 +67,7 @@ SERVICES = {
     "airline": ("Skyward Air", "itinerary@skyward.example.org"),
     "newsletter": ("The Weekly Compiler", "editor@compiler.example.org"),
     "store": ("Acme Outdoor", "orders@acme-outdoor.example.com"),
+    "bookshop": ("Harbour Street Books", "events@harbourstreet.example.org"),
 }
 
 MAILBOXES = [
@@ -85,6 +89,15 @@ class Attachment:
 
 
 @dataclasses.dataclass(frozen=True)
+class InlineImage:
+    """An image the HTML body shows through a `cid:` URL (RFC 2392)."""
+
+    content_id: str
+    filename: str
+    content: bytes
+
+
+@dataclasses.dataclass(frozen=True)
 class Message:
     """One message of a thread. `sender` is a PEOPLE/SERVICES key or "me"."""
 
@@ -94,6 +107,7 @@ class Message:
     to: tuple[str, ...] = ("me",)
     cc: tuple[str, ...] = ()
     html: str | None = None
+    inline_images: tuple[InlineImage, ...] = ()
     attachments: tuple[Attachment, ...] = ()
     seen: bool = True
     flagged: bool = False
@@ -147,6 +161,241 @@ def _newsletter_html(issue: int, headline: str) -> str:
     )
 
 
+# --------------------------------------------------------------------------------------------
+# Generated images. Drawn here rather than shipped as files, so every pixel is known to be ours.
+
+
+def _png(width: int, height: int, pixel) -> bytes:
+    """Encodes an RGB image; `pixel(x, y)` returns an (r, g, b) tuple."""
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            rows.extend(pixel(x, y))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
+
+
+def _mix(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    t = min(max(t, 0.0), 1.0)
+    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def _sunset_banner() -> bytes:
+    width, height = 600, 160
+    horizon = 112
+
+    def pixel(x: int, y: int) -> tuple[int, int, int]:
+        if y >= horizon:
+            # Sea: darker towards the bottom, with a band reflecting the sun.
+            sea = _mix((233, 120, 95), (38, 52, 99), (y - horizon) / (height - horizon) * 1.6)
+            if abs(x - 420) < 46 - (y - horizon) * 0.6 and (y // 4) % 2 == 0:
+                return _mix(sea, (255, 214, 150), 0.55)
+            return sea
+        if math.hypot(x - 420, y - 96) < 34:
+            return (255, 222, 160)
+        return _mix((52, 61, 120), (246, 150, 104), y / horizon)
+
+    return _png(width, height, pixel)
+
+
+def _bookshelf_banner() -> bytes:
+    width, height = 600, 140
+    palette = [(122, 46, 50), (37, 78, 112), (207, 160, 72), (61, 104, 77), (162, 87, 48),
+               (88, 70, 124), (196, 186, 160)]
+    spines: list[tuple[int, int, int, tuple[int, int, int]]] = []
+    x, index = 24, 0
+    while x < width - 24:
+        spine_width = 14 + (index * 7) % 19
+        top = 28 + (index * 13) % 34
+        spines.append((x, x + spine_width, top, palette[index % len(palette)]))
+        x += spine_width + 2
+        index += 1
+
+    def pixel(px: int, py: int) -> tuple[int, int, int]:
+        if py >= 118:
+            return (92, 62, 40) if py < 128 else (60, 40, 27)
+        for left, right, top, colour in spines:
+            if left <= px < right and py >= top:
+                if py - top in (10, 11) or py in (104, 105):
+                    return _mix(colour, (240, 220, 170), 0.6)
+                return colour
+        return (243, 236, 222)
+
+    return _png(width, height, pixel)
+
+
+SUNSET_BANNER = InlineImage("sunset-banner@skyward.example.org", "skyward.png", _sunset_banner())
+BOOKSHELF_BANNER = InlineImage("bookshelf@harbourstreet.example.org", "harbour-street.png",
+                               _bookshelf_banner())
+
+
+# --------------------------------------------------------------------------------------------
+# HTML bodies, written the way real senders write them: table layouts and inline styles.
+
+
+def _itinerary_html() -> str:
+    return f"""<html><body style="margin:0;background:#eef1f6;font-family:Helvetica,Arial,sans-serif">
+<table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px">
+<table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:8px">
+<tr><td><img src="cid:{SUNSET_BANNER.content_id}" width="600" height="160" alt="Skyward Air"
+  style="display:block;border-radius:8px 8px 0 0"></td></tr>
+<tr><td style="padding:24px 32px 8px;color:#1d2540">
+  <p style="margin:0;font-size:13px;color:#6b7393;letter-spacing:1px">BOOKING REFERENCE</p>
+  <p style="margin:4px 0 16px;font-size:28px;font-weight:bold;letter-spacing:4px">XK7Q2P</p>
+  <p style="margin:0 0 20px">Kia ora Alex, your trip is confirmed. Online check-in opens
+  24 hours before departure.</p>
+</td></tr>
+<tr><td style="padding:0 32px">
+<table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #dde2ee;border-radius:6px">
+<tr>
+  <td style="padding:16px;width:40%"><p style="margin:0;font-size:30px;font-weight:bold;color:#1d2540">AKL</p>
+  <p style="margin:0;color:#6b7393">Auckland · 09:40</p></td>
+  <td style="padding:16px;text-align:center;color:#e2774f;font-size:22px">✈</td>
+  <td style="padding:16px;width:40%;text-align:right"><p style="margin:0;font-size:30px;font-weight:bold;color:#1d2540">KIX</p>
+  <p style="margin:0;color:#6b7393">Osaka Kansai · 18:15</p></td>
+</tr>
+<tr><td colspan="3" style="padding:12px 16px;background:#f6f8fc;border-top:1px solid #dde2ee;color:#1d2540;font-size:14px">
+  Flight <b>SA 412</b> &nbsp;·&nbsp; Seat <b>23A</b> &nbsp;·&nbsp; 1 checked bag &nbsp;·&nbsp; Economy</td></tr>
+</table></td></tr>
+<tr><td style="padding:24px 32px" align="center">
+  <a href="https://skyward.example.org/manage/XK7Q2P" style="display:inline-block;background:#e2774f;color:#ffffff;
+  text-decoration:none;font-weight:bold;padding:12px 28px;border-radius:24px">Manage booking</a></td></tr>
+<tr><td style="padding:0 32px 24px;font-size:12px;color:#8a90a8">Skyward Air · This is a demonstration
+  message; Skyward Air is a fictional airline.</td></tr>
+</table></td></tr></table></body></html>"""
+
+
+def _statement_html() -> str:
+    rows = [("Opening balance", "", "$4,182.40"), ("Salary — Javelin Labs", "+$6,250.00", ""),
+            ("Acme Outdoor", "−$129.00", ""), ("Harbour Street Books", "−$46.50", ""),
+            ("Rent", "−$2,100.00", ""), ("Closing balance", "", "$8,156.90")]
+    body = "".join(
+        f'<tr><td style="padding:8px 12px;border-bottom:1px solid #e6e9ef">{label}</td>'
+        f'<td style="padding:8px 12px;border-bottom:1px solid #e6e9ef;text-align:right;'
+        f'color:{"#2b7a4b" if amount.startswith("+") else "#333"}">{amount}</td>'
+        f'<td style="padding:8px 12px;border-bottom:1px solid #e6e9ef;text-align:right;'
+        f'font-weight:bold">{balance}</td></tr>'
+        for label, amount, balance in rows)
+    return f"""<html><body style="font-family:Arial,sans-serif;color:#222;max-width:620px">
+<div style="background:#16324f;color:#fff;padding:18px 24px;font-size:20px;font-weight:bold">Example Bank</div>
+<div style="padding:20px 24px">
+<p>Hello Alex,</p>
+<p>Your <b>November statement</b> for Everyday Account ··· 4821 is ready.</p>
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:14px">
+<tr style="background:#f1f4f8"><th style="padding:8px 12px;text-align:left">Summary</th>
+<th style="padding:8px 12px;text-align:right">Amount</th><th style="padding:8px 12px;text-align:right">Balance</th></tr>
+{body}</table>
+<p style="font-size:12px;color:#777;margin-top:24px">We will never ask for your password by email.
+Example Bank is fictional.</p></div></body></html>"""
+
+
+def _build_report_html() -> str:
+    jobs = [("Linux · GCC · Debug", "412 passed", "6m 12s"), ("Linux · Clang · ASan+UBSan", "412 passed", "9m 48s"),
+            ("clang-format", "clean", "14s"), ("clang-tidy", "0 warnings", "4m 02s")]
+    body = "".join(
+        f'<tr><td style="padding:6px 10px"><span style="color:#1f9d55">●</span> {name}</td>'
+        f'<td style="padding:6px 10px">{result}</td>'
+        f'<td style="padding:6px 10px;color:#888;text-align:right">{duration}</td></tr>'
+        for name, result, duration in jobs)
+    return f"""<html><body style="font-family:-apple-system,Segoe UI,sans-serif;font-size:14px">
+<div style="border-left:4px solid #1f9d55;padding:4px 14px;margin-bottom:12px">
+<div style="font-size:18px;font-weight:600">Build #1482 passed</div>
+<div style="color:#666">master · <code style="background:#f2f2f2;padding:1px 4px">3f9c2e1</code>
+· “Keep message translation state across cache refreshes”</div></div>
+<table cellspacing="0" style="border-collapse:collapse;min-width:420px">{body}</table>
+<p style="color:#888;font-size:12px">Total duration 6m 12s ·
+<a href="https://ci.example.com/javelin/builds/1482">View build</a></p></body></html>"""
+
+
+def _shipping_html() -> str:
+    steps = ["Ordered", "Packed", "Shipped", "Delivered"]
+    progress = "".join(
+        f'<td style="text-align:center;padding:8px;font-size:12px;'
+        f'color:{"#2b6e4f" if index <= 2 else "#999"}">'
+        f'<div style="font-size:18px">{"●" if index <= 2 else "○"}</div>{step}</td>'
+        for index, step in enumerate(steps))
+    return f"""<html><body style="font-family:Verdana,sans-serif;background:#f4f1ea;margin:0">
+<table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:20px">
+<table width="560" cellpadding="0" cellspacing="0" style="background:#fff;border:1px solid #e2dccd">
+<tr><td style="background:#2b6e4f;color:#fff;padding:16px 24px;font-size:18px;font-weight:bold">
+Acme Outdoor</td></tr>
+<tr><td style="padding:24px">
+<h2 style="margin:0 0 8px;color:#2b6e4f">Your backpack is on its way</h2>
+<p style="margin:0 0 16px;color:#444">Order #A-30417 left our warehouse this morning and should
+arrive in 2–3 business days.</p>
+<table width="100%" cellpadding="0" cellspacing="0" style="border-top:2px solid #2b6e4f">
+<tr>{progress}</tr></table>
+<table width="100%" cellpadding="0" cellspacing="0" style="margin-top:16px;font-size:14px;color:#333">
+<tr><td style="padding:6px 0">Trail backpack 35L · Slate</td><td style="text-align:right">$129.00</td></tr>
+<tr><td style="padding:6px 0">Carrier</td><td style="text-align:right">Example Freight</td></tr>
+<tr><td style="padding:6px 0">Tracking number</td><td style="text-align:right"><b>EF 4471 9902 31</b></td></tr>
+</table>
+<p style="text-align:center;margin:24px 0 0"><a href="https://acme-outdoor.example.com/track/A-30417"
+style="background:#e0a63a;color:#1e1e1e;text-decoration:none;padding:10px 24px;font-weight:bold">
+Track parcel</a></p>
+</td></tr></table></td></tr></table></body></html>"""
+
+
+def _bookshop_html() -> str:
+    events = [("Thu 11 Dec, 6:30pm", "Author evening: <i>The Lighthouse Keeper’s Ledger</i>",
+               "A reading and Q&amp;A with the author, with mulled wine."),
+              ("Sat 13 Dec, 10am", "Children’s story morning", "Winter tales for ages 4–8."),
+              ("Wed 17 Dec, 7pm", "Book club: cosy mysteries", "This month’s pick is chosen by you!")]
+    rows = "".join(
+        f'<tr><td style="padding:12px 0;border-bottom:1px dashed #d8cdb8;vertical-align:top;'
+        f'width:150px;color:#7a2e32;font-weight:bold">{when}</td>'
+        f'<td style="padding:12px 0 12px 12px;border-bottom:1px dashed #d8cdb8">'
+        f'<div style="font-size:16px">{title}</div><div style="color:#6d6250">{detail}</div></td></tr>'
+        for when, title, detail in events)
+    return f"""<html><body style="margin:0;background:#f3ecde;font-family:Georgia,serif;color:#2e2a24">
+<table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:20px">
+<table width="600" cellpadding="0" cellspacing="0" style="background:#fffaf0">
+<tr><td><img src="cid:{BOOKSHELF_BANNER.content_id}" width="600" height="140"
+  alt="Harbour Street Books" style="display:block"></td></tr>
+<tr><td style="padding:20px 32px">
+<h1 style="margin:0;font-weight:normal;font-size:28px">December at Harbour Street</h1>
+<p style="color:#6d6250">Long evenings, good books, and a warm shop. Here’s what’s on this month.</p>
+<table width="100%" cellpadding="0" cellspacing="0">{rows}</table>
+<blockquote style="margin:24px 0;padding:8px 16px;border-left:3px solid #7a2e32;font-style:italic;color:#5a5040">
+“A bookshop is the best kind of shelter on a winter night.”</blockquote>
+<p>See you soon,<br>Sofia &amp; the Harbour Street team</p>
+<p style="font-size:11px;color:#9a8f7c">Harbour Street Books · 12 Example Quay ·
+<a href="https://harbourstreet.example.org/unsubscribe" style="color:#9a8f7c">Unsubscribe</a></p>
+</td></tr></table></td></tr></table></body></html>"""
+
+
+def _mockup_notes_html() -> str:
+    swatches = "".join(
+        f'<td style="padding:4px 8px 4px 0"><div style="width:72px;height:40px;background:{colour};'
+        f'border-radius:4px"></div><div style="font-size:12px;color:#555;font-family:monospace">'
+        f'{colour}</div></td>'
+        for colour in ("#1e1e2e", "#313244", "#89b4fa", "#f5c2e7", "#a6e3a1"))
+    return f"""<html><body style="font-family:sans-serif;font-size:14px">
+<p>Hi Alex,</p>
+<p>I tried a few directions for the <b>reading pane</b> after yesterday’s review:</p>
+<ol>
+<li><b>Denser list</b> — 4px less padding per row, which fits two extra conversations.</li>
+<li><b>Accent colour</b> — the darker blue reads better on both themes.</li>
+<li><b>Thread badges</b> — reply counts move next to the subject.</li>
+</ol>
+<p>Proposed palette:</p>
+<table cellspacing="0" cellpadding="0"><tr>{swatches}</tr></table>
+<p>Prototype is here: <a href="https://design.example.com/javelin/reading-pane">reading pane
+prototype</a>. Let me know which one you prefer and I’ll polish it.</p>
+<p>Cheers,<br>Leo</p>
+<blockquote style="margin:16px 0 0;padding-left:12px;border-left:2px solid #89b4fa;color:#666">
+On Monday, Alex Rivera wrote:<br>Keep the reading pane at 60% and try the darker accent.
+</blockquote>
+</body></html>"""
+
+
 def hours(value: float) -> timedelta:
     return timedelta(hours=value)
 
@@ -191,7 +440,7 @@ THREADS: tuple[Thread, ...] = (
     )),
     Thread("Build #1482 passed", "javelin", (
         Message("builds", hours(1), "All 412 tests passed on master.\n\nDuration: 6m 12s",
-                seen=False),
+                html=_build_report_html(), seen=False),
     )),
     Thread("Book club: next pick?", "inbox", (
         Message("sofia", days(3) + hours(4),
@@ -211,7 +460,27 @@ THREADS: tuple[Thread, ...] = (
     Thread("Itinerary: AKL → KIX", "travel", (
         Message("airline", days(4),
                 "Booking reference XK7Q2P\n\nFlight SA 412, departs 09:40, arrives 18:15.\n"
-                "Seat 23A · 1 checked bag"),
+                "Seat 23A · 1 checked bag",
+                html=_itinerary_html(), inline_images=(SUNSET_BANNER,)),
+    )),
+    Thread("Reading pane mockups", "inbox", (
+        Message("leo", hours(2),
+                "Hi Alex,\n\nI tried a few directions for the reading pane: a denser list, a "
+                "darker accent, and reply counts next to the subject. Prototype: "
+                "https://design.example.com/javelin/reading-pane\n\nCheers,\nLeo",
+                html=_mockup_notes_html(), seen=False),
+    )),
+    Thread("Your order has shipped", "inbox", (
+        Message("store", hours(6),
+                "Your backpack is on its way. Order #A-30417, tracking number EF 4471 9902 31.",
+                html=_shipping_html(), seen=False),
+    )),
+    Thread("December at Harbour Street Books", "inbox", (
+        Message("bookshop", hours(26),
+                "December at Harbour Street: an author evening on Thursday 11 December, a "
+                "children's story morning on Saturday 13 December, and book club on Wednesday "
+                "17 December.",
+                html=_bookshop_html(), inline_images=(BOOKSHELF_BANNER,)),
     )),
     Thread("Climbing night moved to Wednesday", "inbox", (
         Message("amara", hours(30),
@@ -231,7 +500,7 @@ THREADS: tuple[Thread, ...] = (
     )),
     Thread("Your November statement is ready", "receipts", (
         Message("bank", days(1) + hours(1), "Your November statement is available in online banking.",
-                seen=False),
+                html=_statement_html(), seen=False),
     )),
     Thread("Issue 87: Linking faster", "newsletters", (
         Message("newsletter", days(5), "Issue 87 — Linking faster.",
