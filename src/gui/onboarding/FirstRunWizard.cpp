@@ -180,7 +180,8 @@ namespace javelin::gui::onboarding
                         beginDiscovery();
                     else if (pageId == authenticationPageId && m_discovery.has_value())
                     {
-                        m_serverEdit->setText(m_discovery->sessionUrl);
+                        if (m_discovery->succeeded)
+                            m_serverEdit->setText(m_discovery->sessionUrl);
                         updateDiscovery();
                     }
                 });
@@ -373,8 +374,14 @@ namespace javelin::gui::onboarding
         showFeatures(*m_discoveryFeatures, m_discovery->features);
         if (!m_discovery->succeeded)
         {
-            m_discoveryStatus->setText(m_discovery->error);
-            m_discoveryPage->setComplete(false);
+            m_discoveryStatus->setText(
+                i18n("%1\n\nYou can continue and enter the server details manually.",
+                     m_discovery->error));
+            m_discoveryPage->setComplete(true);
+            m_oauthButton->setVisible(false);
+            m_authenticationStatus->setText(
+                i18n("Enter the JMAP session URL and an access token for this account."));
+            m_manualToggle->setChecked(true);
             return;
         }
         m_discoveryStatus->setText(
