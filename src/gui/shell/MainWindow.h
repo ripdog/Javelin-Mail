@@ -522,9 +522,17 @@ namespace javelin::gui::shell
         std::optional<std::string> m_pendingInitialMailboxAccountId;
         struct MailboxTreeHighlight
         {
+            /// Which presentation of the account or mailbox the highlighted row is.
+            enum class Row
+            {
+                Canonical,
+                FavouriteShortcut,
+                Outbox,
+            };
+
             QString accountId;
             std::optional<QString> mailboxId;
-            bool favouriteShortcut = false;
+            Row row = Row::Canonical;
         };
         // The highlighted mailbox tree row captured before a model reset, restored afterwards.
         std::optional<MailboxTreeHighlight> m_mailboxTreeHighlightBeforeReset;

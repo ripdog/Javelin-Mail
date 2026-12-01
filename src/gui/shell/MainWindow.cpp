@@ -1609,11 +1609,15 @@ namespace javelin::gui::shell
                         return;
                     }
                     const auto mailboxId = current.data(Model::MailboxIdRole).toString();
+                    using Row = MailboxTreeHighlight::Row;
                     m_mailboxTreeHighlightBeforeReset = MailboxTreeHighlight{
                         .accountId = accountId,
                         .mailboxId =
                             mailboxId.isEmpty() ? std::nullopt : std::optional<QString>{mailboxId},
-                        .favouriteShortcut = current.data(Model::FavouriteShortcutRole).toBool(),
+                        .row = current.data(Model::OutboxRole).toBool() ? Row::Outbox
+                               : current.data(Model::FavouriteShortcutRole).toBool()
+                                   ? Row::FavouriteShortcut
+                                   : Row::Canonical,
                     };
                 });
         connect(m_mailboxModel, &QAbstractItemModel::modelReset, this,
@@ -3795,7 +3799,12 @@ namespace javelin::gui::shell
 
         // A reset only re-presents the same selection, so it must not activate the mailbox again.
         QModelIndex index;
-        if (highlight->favouriteShortcut && highlight->mailboxId.has_value())
+        if (highlight->row == MailboxTreeHighlight::Row::Outbox)
+        {
+            index = javelin::gui::mailboxes::findOutboxIndex(*m_mailboxModel, highlight->accountId);
+        }
+        else if (highlight->row == MailboxTreeHighlight::Row::FavouriteShortcut &&
+                 highlight->mailboxId.has_value())
         {
             index = javelin::gui::mailboxes::findFavouriteShortcutIndex(
                 *m_mailboxModel, highlight->accountId, *highlight->mailboxId);
