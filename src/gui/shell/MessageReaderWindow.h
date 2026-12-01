@@ -1,5 +1,8 @@
 #pragma once
 
+#include "gui/shell/MessageResponseActions.h"
+#include "jmap/submission/ComposeTypes.h"
+
 #include <QMainWindow>
 #include <QSize>
 
@@ -8,6 +11,7 @@
 #include <string_view>
 
 class QCloseEvent;
+class QEvent;
 
 namespace javelin::app
 {
@@ -75,14 +79,20 @@ namespace javelin::gui::shell
         [[nodiscard]] bool presents(std::string_view accountId, std::string_view emailId) const;
         [[nodiscard]] javelin::gui::messageview::MessageViewContainer& reader() const;
         [[nodiscard]] MessageReaderContentBinding& content() const;
+        /// Whether the presented message's account can send the response.
+        void setResponsesEnabled(bool enabled);
 
       Q_SIGNALS:
         void closing(QSize size);
+        /// Reply, Reply All or Forward to the presented message.
+        void responseRequested(javelin::jmap::submission::ComposeMode mode);
 
       private:
         void closeEvent(QCloseEvent* event) override;
+        void changeEvent(QEvent* event) override;
 
         javelin::gui::messageview::MessageViewContainer* m_reader = nullptr;
         MessageReaderContentBinding* m_content = nullptr;
+        MessageResponseActions m_responseActions;
     };
 } // namespace javelin::gui::shell

@@ -2,6 +2,7 @@
 
 #include "gui/messageview/MessageReaderActions.h"
 #include "gui/shell/AccountActionPolicy.h"
+#include "gui/shell/MessageResponseActions.h"
 #include "gui/shell/ReadingPaneLayout.h"
 #include "gui/shell/TabWorkspace.h"
 #include "jmap/query/EmailListSort.h"
@@ -245,9 +246,9 @@ namespace javelin::gui::shell
         void openSieveEditor();
         void openSendingIdentities();
         void openSendingIdentitiesFor(QString accountId, QString identityId);
-        void composeReply();
-        void composeReplyAll();
-        void composeForward();
+        void composeResponseToSelection(javelin::jmap::submission::ComposeMode mode);
+        void composeResponse(std::string accountId, std::string emailId,
+                             javelin::jmap::submission::ComposeMode mode);
         void editSelectedDraft();
         void activateMailboxSelection(bool refreshRemote);
         void activateMailboxInHomeTab(std::string accountId, std::string mailboxId, QString title,
@@ -451,9 +452,7 @@ namespace javelin::gui::shell
         QAction* m_calendarAction = nullptr;
         QAction* m_sieveAction = nullptr;
         QAction* m_sendingIdentitiesAction = nullptr;
-        QAction* m_replyAction = nullptr;
-        QAction* m_replyAllAction = nullptr;
-        QAction* m_forwardAction = nullptr;
+        MessageResponseActions m_responseActions;
         QAction* m_editDraftAction = nullptr;
         QAction* m_archiveAction = nullptr;
         QAction* m_markUnreadAction = nullptr;

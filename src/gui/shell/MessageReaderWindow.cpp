@@ -9,7 +9,10 @@
 
 #include <QAction>
 #include <QCloseEvent>
+#include <QEvent>
+#include <QPalette>
 #include <QStatusBar>
+#include <QToolBar>
 
 #include <utility>
 
@@ -39,6 +42,18 @@ namespace javelin::gui::shell
                 [actions](const bool available) { actions.setEnabled(available); });
         addAction(KStandardAction::close(this, &QWidget::close, this));
 
+        m_responseActions = createMessageResponseActions(
+            palette().color(QPalette::Active, QPalette::Text),
+            [this](const javelin::jmap::submission::ComposeMode mode)
+            { Q_EMIT responseRequested(mode); }, this);
+        m_responseActions.setEnabled(false);
+        auto* toolBar = addToolBar(i18nc("@title:window", "Message Actions"));
+        toolBar->setObjectName(QStringLiteral("messageReaderToolBar"));
+        toolBar->setMovable(false);
+        toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        for (auto* action : m_responseActions.all())
+            toolBar->addAction(action);
+
         connect(m_reader, &MessageViewContainer::titleChanged, this,
                 [this](const QString& title) { setWindowTitle(title); });
         connect(m_reader, &MessageViewContainer::hoveredLinkChanged, this,
@@ -63,6 +78,18 @@ namespace javelin::gui::shell
     MessageReaderContentBinding& MessageReaderWindow::content() const
     {
         return *m_content;
+    }
+
+    void MessageReaderWindow::setResponsesEnabled(const bool enabled)
+    {
+        m_responseActions.setEnabled(enabled);
+    }
+
+    void MessageReaderWindow::changeEvent(QEvent* event)
+    {
+        if (event->type() == QEvent::PaletteChange)
+            m_responseActions.updateIcons(palette().color(QPalette::Active, QPalette::Text));
+        QMainWindow::changeEvent(event);
     }
 
     void MessageReaderWindow::closeEvent(QCloseEvent* event)

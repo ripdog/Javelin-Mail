@@ -60,6 +60,7 @@
 #include "gui/shell/MessageNavigationController.h"
 #include "gui/shell/MessageReaderBinding.h"
 #include "gui/shell/MessageReaderWindow.h"
+#include "gui/shell/MessageResponseActions.h"
 #include "gui/shell/MessageSelectionController.h"
 #include "gui/shell/QuickFilterController.h"
 #include "gui/shell/TabActivationPolicy.h"
@@ -131,6 +132,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -1014,25 +1016,14 @@ namespace javelin::gui::shell
         actionCollection()->addAction(QStringLiteral("compose_new_message"), m_newMessageAction);
         actionCollection()->setDefaultShortcut(m_newMessageAction, QKeySequence::New);
 
-        m_replyAction =
-            new QAction(thunderbirdIcon(QStringLiteral(":/icons/thunderbird-icons/reply.svg")),
-                        i18nc("@action", "&Reply"), this);
-        m_replyAction->setShortcut(QKeySequence{Qt::Key_R});
-        connect(m_replyAction, &QAction::triggered, this, &MainWindow::composeReply);
-        actionCollection()->addAction(QStringLiteral("compose_reply"), m_replyAction);
-        actionCollection()->setDefaultShortcut(m_replyAction, QKeySequence{Qt::Key_R});
-
-        m_replyAllAction =
-            new QAction(thunderbirdIcon(QStringLiteral(":/icons/thunderbird-icons/reply-all.svg")),
-                        i18nc("@action", "Reply &All"), this);
-        connect(m_replyAllAction, &QAction::triggered, this, &MainWindow::composeReplyAll);
-        actionCollection()->addAction(QStringLiteral("compose_reply_all"), m_replyAllAction);
-
-        m_forwardAction =
-            new QAction(thunderbirdIcon(QStringLiteral(":/icons/thunderbird-icons/forward.svg")),
-                        i18nc("@action", "&Forward"), this);
-        connect(m_forwardAction, &QAction::triggered, this, &MainWindow::composeForward);
-        actionCollection()->addAction(QStringLiteral("compose_forward"), m_forwardAction);
+        m_responseActions = createMessageResponseActions(
+            iconColor, [this](const javelin::jmap::submission::ComposeMode mode)
+            { composeResponseToSelection(mode); }, this);
+        actionCollection()->addAction(QStringLiteral("compose_reply"), m_responseActions.reply);
+        actionCollection()->setDefaultShortcut(m_responseActions.reply, QKeySequence{Qt::Key_R});
+        actionCollection()->addAction(QStringLiteral("compose_reply_all"),
+                                      m_responseActions.replyAll);
+        actionCollection()->addAction(QStringLiteral("compose_forward"), m_responseActions.forward);
 
         m_editDraftAction =
             new QAction(thunderbirdIcon(QStringLiteral(":/icons/thunderbird-icons/draft.svg")),
@@ -1342,9 +1333,9 @@ namespace javelin::gui::shell
             *m_messageCommandController, *m_quickFilterController, *m_messageView, *m_tagsMenu,
             *this,
             {.newMessage = *m_newMessageAction,
-             .reply = *m_replyAction,
-             .replyAll = *m_replyAllAction,
-             .forward = *m_forwardAction,
+             .reply = *m_responseActions.reply,
+             .replyAll = *m_responseActions.replyAll,
+             .forward = *m_responseActions.forward,
              .editDraft = *m_editDraftAction,
              .archive = *m_archiveAction,
              .markUnread = *m_markUnreadAction,
@@ -1363,13 +1354,10 @@ namespace javelin::gui::shell
             [this](const javelin::jmap::OperationError& error) { presentError(error); }, this);
         m_mailActionController->activate(activeTab());
 
-        m_themeController->setThemedActions({
+        std::vector<ThemedAction> themedActions{
             {m_refreshAction, QStringLiteral(":/icons/thunderbird-icons/cloud-download.svg")},
             {m_preferencesAction, QStringLiteral(":/icons/thunderbird-icons/settings.svg")},
             {m_newMessageAction, QStringLiteral(":/icons/thunderbird-icons/new-mail.svg")},
-            {m_replyAction, QStringLiteral(":/icons/thunderbird-icons/reply.svg")},
-            {m_replyAllAction, QStringLiteral(":/icons/thunderbird-icons/reply-all.svg")},
-            {m_forwardAction, QStringLiteral(":/icons/thunderbird-icons/forward.svg")},
             {m_editDraftAction, QStringLiteral(":/icons/thunderbird-icons/draft.svg")},
             {m_archiveAction, QStringLiteral(":/icons/thunderbird-icons/archive.svg")},
             {m_markUnreadAction, QStringLiteral(":/icons/thunderbird-icons/unread.svg")},
@@ -1378,7 +1366,9 @@ namespace javelin::gui::shell
             {m_tagsAction, QStringLiteral(":/icons/thunderbird-icons/tag.svg")},
             {m_deleteAction, QStringLiteral(":/icons/thunderbird-icons/delete.svg")},
             {m_searchAction, QStringLiteral(":/icons/thunderbird-icons/search.svg")},
-        });
+        };
+        std::ranges::copy(m_responseActions.themedActions(), std::back_inserter(themedActions));
+        m_themeController->setThemedActions(std::move(themedActions));
     }
 
     void MainWindow::routeUndo()
@@ -2263,71 +2253,35 @@ namespace javelin::gui::shell
     {
         if (accountId.isEmpty() || emailId.isEmpty())
             return;
+        composeResponse(accountId.toStdString(), emailId.toStdString(),
+                        javelin::jmap::submission::ComposeMode::Reply);
+    }
 
+    void MainWindow::composeResponse(std::string accountId, std::string emailId,
+                                     const javelin::jmap::submission::ComposeMode mode)
+    {
         openComposeForRequest({
-            .accountId = accountId.toStdString(),
-            .mode = javelin::jmap::submission::ComposeMode::Reply,
-            .referenceEmailId = emailId.toStdString(),
+            .accountId = std::move(accountId),
+            .mode = mode,
+            .referenceEmailId = std::move(emailId),
             .draftEmailId = std::nullopt,
             .initialTo = {},
         });
     }
 
-    void MainWindow::composeReply()
+    void MainWindow::composeResponseToSelection(const javelin::jmap::submission::ComposeMode mode)
     {
         const auto accountId = activeAccountId();
         const auto emailId = m_messageSelectionController->currentEmailId();
         if (!accountId.has_value() || !emailId.has_value())
         {
-            m_statusBar->showMessage(i18n("Select a message to reply to."), 5000);
+            m_statusBar->showMessage(mode == javelin::jmap::submission::ComposeMode::Forward
+                                         ? i18n("Select a message to forward.")
+                                         : i18n("Select a message to reply to."),
+                                     5000);
             return;
         }
-
-        openComposeForRequest({
-            .accountId = *accountId,
-            .mode = javelin::jmap::submission::ComposeMode::Reply,
-            .referenceEmailId = *emailId,
-            .draftEmailId = std::nullopt,
-            .initialTo = {},
-        });
-    }
-
-    void MainWindow::composeReplyAll()
-    {
-        const auto accountId = activeAccountId();
-        const auto emailId = m_messageSelectionController->currentEmailId();
-        if (!accountId.has_value() || !emailId.has_value())
-        {
-            m_statusBar->showMessage(i18n("Select a message to reply to."), 5000);
-            return;
-        }
-
-        openComposeForRequest({
-            .accountId = *accountId,
-            .mode = javelin::jmap::submission::ComposeMode::ReplyAll,
-            .referenceEmailId = *emailId,
-            .draftEmailId = std::nullopt,
-            .initialTo = {},
-        });
-    }
-
-    void MainWindow::composeForward()
-    {
-        const auto accountId = activeAccountId();
-        const auto emailId = m_messageSelectionController->currentEmailId();
-        if (!accountId.has_value() || !emailId.has_value())
-        {
-            m_statusBar->showMessage(i18n("Select a message to forward."), 5000);
-            return;
-        }
-
-        openComposeForRequest({
-            .accountId = *accountId,
-            .mode = javelin::jmap::submission::ComposeMode::Forward,
-            .referenceEmailId = *emailId,
-            .draftEmailId = std::nullopt,
-            .initialTo = {},
-        });
+        composeResponse(*accountId, *emailId, mode);
     }
 
     void MainWindow::editSelectedDraft()
@@ -2651,9 +2605,13 @@ namespace javelin::gui::shell
             m_newMessageAction->setEnabled(preferredSubmissionAccount.has_value());
             const bool activeAccountCanSubmit =
                 selectedAccount.has_value() && preferredSubmissionAccount == selectedAccount;
-            m_replyAction->setEnabled(m_replyAction->isEnabled() && activeAccountCanSubmit);
-            m_replyAllAction->setEnabled(m_replyAllAction->isEnabled() && activeAccountCanSubmit);
-            m_forwardAction->setEnabled(m_forwardAction->isEnabled() && activeAccountCanSubmit);
+            for (auto* action : m_responseActions.all())
+                action->setEnabled(action->isEnabled() && activeAccountCanSubmit);
+        }
+        for (auto* window : findChildren<MessageReaderWindow*>(Qt::FindDirectChildrenOnly))
+        {
+            window->setResponsesEnabled(window->reader().accountId().has_value() &&
+                                        window->reader().accountId() == preferredSubmissionAccount);
         }
         if (context == ToolbarContext::Compose)
         {
@@ -3600,7 +3558,19 @@ namespace javelin::gui::shell
                 [this](const javelin::jmap::OperationError& error) { presentError(error); });
         connect(window, &MessageReaderWindow::closing, this,
                 [this](const QSize size) { m_readerWindowSize = size; });
+        connect(window, &MessageReaderWindow::responseRequested, this,
+                [this, window](const javelin::jmap::submission::ComposeMode mode)
+                {
+                    const auto& presentedAccountId = window->reader().accountId();
+                    const auto& presentedEmailId = window->reader().emailId();
+                    if (!presentedAccountId.has_value() || !presentedEmailId.has_value())
+                        return;
+                    composeResponse(*presentedAccountId, *presentedEmailId, mode);
+                    raise();
+                    activateWindow();
+                });
         window->show();
+        updateActiveContextUi();
     }
 
     void MainWindow::refreshSelectionFromModels()
