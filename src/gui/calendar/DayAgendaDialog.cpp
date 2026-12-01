@@ -1,6 +1,7 @@
 #include "gui/calendar/DayAgendaDialog.h"
 #include "gui/accessibility/AccessibleFactory.h"
 #include "gui/calendar/CalendarEventButton.h"
+#include "gui/calendar/CalendarTimeline.h"
 
 #include <KLocalizedString>
 
@@ -13,8 +14,6 @@
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMouseEvent>
-#include <QPainter>
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
@@ -28,104 +27,12 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <functional>
-#include <limits>
 #include <utility>
 
 namespace javelin::gui::calendar
 {
     namespace
     {
-        constexpr int PixelsPerHour = 64;
-        constexpr int QuarterHourPixels = PixelsPerHour / 4;
-        constexpr int TimelineHeight = 24 * PixelsPerHour + 1;
-        constexpr int TimeGutterHorizontalPadding = 12;
-        constexpr int EventGap = 3;
-
-        [[nodiscard]] int timeGutterWidth(const QFontMetrics& metrics)
-        {
-            const QLocale locale;
-            int widest = 0;
-            for (int hour = 0; hour < 24; ++hour)
-            {
-                widest = std::max(widest, metrics.horizontalAdvance(locale.toString(
-                                              QTime{hour, 0}, QLocale::ShortFormat)));
-            }
-            return widest + TimeGutterHorizontalPadding;
-        }
-
-        [[nodiscard]] int minuteOfDay(const QDateTime& value, const QDate& day, const bool end)
-        {
-            if (value.date() < day)
-                return 0;
-            if (value.date() > day)
-                return 24 * 60;
-            if (end && value.time() == QTime{0, 0})
-                return 0;
-            return value.time().hour() * 60 + value.time().minute();
-        }
-
-        struct TimedPlacement
-        {
-            const DayAgendaEvent* event = nullptr;
-            int column = 0;
-            int columns = 1;
-        };
-
-        [[nodiscard]] std::vector<TimedPlacement>
-        timedPlacements(const std::vector<const DayAgendaEvent*>& source, const QDate& day)
-        {
-            auto events = source;
-            std::ranges::sort(events,
-                              [](const auto* left, const auto* right)
-                              {
-                                  if (left->start != right->start)
-                                      return left->start < right->start;
-                                  if (left->end != right->end)
-                                      return left->end < right->end;
-                                  return left->title.localeAwareCompare(right->title) < 0;
-                              });
-
-            std::vector<TimedPlacement> result;
-            result.reserve(events.size());
-            std::size_t first = 0;
-            while (first < events.size())
-            {
-                auto clusterEnd = events[first]->end;
-                std::size_t last = first + 1;
-                while (last < events.size() && events[last]->start < clusterEnd)
-                {
-                    clusterEnd = std::max(clusterEnd, events[last]->end);
-                    ++last;
-                }
-
-                std::vector<int> columnEnds;
-                const auto resultStart = result.size();
-                for (std::size_t index = first; index < last; ++index)
-                {
-                    const auto startMinute = minuteOfDay(events[index]->start, day, false);
-                    auto endMinute = minuteOfDay(events[index]->end, day, true);
-                    endMinute = std::max(endMinute, startMinute + 1);
-                    int column = 0;
-                    for (; column < static_cast<int>(columnEnds.size()); ++column)
-                    {
-                        if (columnEnds[static_cast<std::size_t>(column)] <= startMinute)
-                            break;
-                    }
-                    if (column == static_cast<int>(columnEnds.size()))
-                        columnEnds.push_back(endMinute);
-                    else
-                        columnEnds[static_cast<std::size_t>(column)] = endMinute;
-                    result.push_back({.event = events[index], .column = column, .columns = 1});
-                }
-                const auto columns = std::max(1, static_cast<int>(columnEnds.size()));
-                for (auto index = resultStart; index < result.size(); ++index)
-                    result[index].columns = columns;
-                first = last;
-            }
-            return result;
-        }
-
         [[nodiscard]] QString eventAccessibleName(const DayAgendaEvent& event, const QDate& day)
         {
             QString name;
@@ -209,241 +116,10 @@ namespace javelin::gui::calendar
             return button;
         }
 
-        class DayTimelineWidget final : public QWidget
-        {
-          public:
-            explicit DayTimelineWidget(QWidget* parent = nullptr) : QWidget(parent)
-            {
-                setObjectName(QStringLiteral("dayAgendaTimeline"));
-                setMinimumHeight(TimelineHeight);
-                setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            }
-
-            void setEvents(
-                const QDate& date, const std::vector<DayAgendaEvent>& events,
-                QWidget* detailsTarget, std::function<void(const DayAgendaEventKey&)> selected,
-                std::function<void(const QDateTime&, const QDateTime&)> create,
-                std::function<void(const QPoint&, const DayAgendaEventKey&)> contextMenuRequested)
-            {
-                m_date = date;
-                m_selected = std::move(selected);
-                m_create = std::move(create);
-                delete std::exchange(m_newEventPreview, nullptr);
-                m_pressedBlock.reset();
-                for (auto* button : std::exchange(m_buttons, {}))
-                    delete button;
-
-                std::vector<const DayAgendaEvent*> timed;
-                for (const auto& event : events)
-                    if (!event.allDay)
-                        timed.push_back(&event);
-                setAccessibleName(
-                    i18n("Timed schedule for %1", QLocale{}.toString(date, QLocale::LongFormat)));
-                setAccessibleDescription(i18ncp("accessible timed calendar event count",
-                                                "%1 timed event from midnight to midnight",
-                                                "%1 timed events from midnight to midnight",
-                                                static_cast<int>(timed.size())));
-                if (QAccessible::isActive())
-                {
-                    QAccessibleEvent nameChanged{this, QAccessible::NameChanged};
-                    QAccessible::updateAccessibility(&nameChanged);
-                    QAccessibleEvent descriptionChanged{this, QAccessible::DescriptionChanged};
-                    QAccessible::updateAccessibility(&descriptionChanged);
-                }
-                for (const auto& placement : timedPlacements(timed, date))
-                {
-                    auto* button =
-                        createAgendaEventButton(*placement.event, date, detailsTarget, this);
-                    button->setProperty("agendaColumn", placement.column);
-                    button->setProperty("agendaColumns", placement.columns);
-                    button->setProperty("agendaStartMinute",
-                                        minuteOfDay(placement.event->start, date, false));
-                    const auto endMinute = minuteOfDay(placement.event->end, date, true);
-                    button->setProperty("agendaEndMinute", endMinute);
-                    QObject::connect(button, &QToolButton::clicked, button,
-                                     [this, key = placement.event->key]
-                                     {
-                                         if (m_selected)
-                                             m_selected(key);
-                                     });
-                    QObject::connect(
-                        button, &CalendarEventButton::contextMenuRequested, button,
-                        [key = placement.event->key, contextMenuRequested](const QPoint& globalPos)
-                        { contextMenuRequested(globalPos, key); });
-                    m_buttons.push_back(button);
-                }
-                layoutButtons();
-                update();
-            }
-
-            [[nodiscard]] const std::vector<CalendarEventButton*>& buttons() const
-            {
-                return m_buttons;
-            }
-
-          protected:
-            void paintEvent(QPaintEvent* event) override
-            {
-                Q_UNUSED(event);
-                QPainter painter{this};
-                painter.fillRect(rect(), palette().color(QPalette::Base));
-                const auto pale = palette().color(QPalette::Midlight);
-                const auto dark = palette().color(QPalette::Mid);
-                const auto text = palette().color(QPalette::Text);
-                const auto gutterWidth = timeGutterWidth(fontMetrics());
-                for (int quarter = 0; quarter <= 24 * 4; ++quarter)
-                {
-                    const auto y = quarter * QuarterHourPixels;
-                    painter.setPen(quarter % 4 == 0 ? dark : pale);
-                    painter.drawLine(gutterWidth, y, width(), y);
-                    if (quarter < 24 * 4 && quarter % 4 == 0)
-                    {
-                        painter.setPen(text);
-                        const auto hour = quarter / 4;
-                        painter.drawText(QRect{4, y + 2, gutterWidth - TimeGutterHorizontalPadding,
-                                               fontMetrics().height()},
-                                         Qt::AlignRight | Qt::AlignTop,
-                                         QLocale{}.toString(QTime{hour, 0}, QLocale::ShortFormat));
-                    }
-                }
-            }
-
-            void resizeEvent(QResizeEvent* event) override
-            {
-                QWidget::resizeEvent(event);
-                layoutButtons();
-                layoutNewEventPreview();
-            }
-
-            void mousePressEvent(QMouseEvent* event) override
-            {
-                if (event->button() != Qt::LeftButton ||
-                    event->position().x() < timeGutterWidth(fontMetrics()))
-                {
-                    QWidget::mousePressEvent(event);
-                    return;
-                }
-
-                m_pressedBlock = blockAt(event->position().y());
-                m_dragged = false;
-                showNewEventPreview(*m_pressedBlock, *m_pressedBlock + 3);
-                event->accept();
-            }
-
-            void mouseMoveEvent(QMouseEvent* event) override
-            {
-                if (!m_pressedBlock || !event->buttons().testFlag(Qt::LeftButton))
-                {
-                    QWidget::mouseMoveEvent(event);
-                    return;
-                }
-
-                m_dragged = true;
-                const auto currentBlock = blockAt(event->position().y());
-                showNewEventPreview(std::min(*m_pressedBlock, currentBlock),
-                                    std::max(*m_pressedBlock, currentBlock));
-                event->accept();
-            }
-
-            void mouseReleaseEvent(QMouseEvent* event) override
-            {
-                if (event->button() != Qt::LeftButton || !m_pressedBlock)
-                {
-                    QWidget::mouseReleaseEvent(event);
-                    return;
-                }
-
-                const auto releasedBlock = blockAt(event->position().y());
-                const auto firstBlock =
-                    m_dragged ? std::min(*m_pressedBlock, releasedBlock) : *m_pressedBlock;
-                const auto lastBlock =
-                    m_dragged ? std::max(*m_pressedBlock, releasedBlock) : *m_pressedBlock + 3;
-                const auto start = QDateTime{m_date, QTime{0, 0}}.addSecs(firstBlock * 15 * 60);
-                const auto end = QDateTime{m_date, QTime{0, 0}}.addSecs((lastBlock + 1) * 15 * 60);
-                delete std::exchange(m_newEventPreview, nullptr);
-                m_pressedBlock.reset();
-                if (m_create)
-                    m_create(start, end);
-                event->accept();
-            }
-
-          private:
-            [[nodiscard]] static int blockAt(const qreal y)
-            {
-                return std::clamp(static_cast<int>(y) / QuarterHourPixels, 0, 24 * 4 - 1);
-            }
-
-            void showNewEventPreview(const int firstBlock, const int lastBlock)
-            {
-                if (m_newEventPreview == nullptr)
-                {
-                    m_newEventPreview = new CalendarEventButton(this);
-                    m_newEventPreview->setObjectName(QStringLiteral("dayAgendaNewEventButton"));
-                    m_newEventPreview->setFocusPolicy(Qt::NoFocus);
-                    m_newEventPreview->setAttribute(Qt::WA_TransparentForMouseEvents);
-                    m_newEventPreview->setEventPresentation(i18n("New Event"), i18n("New Event"),
-                                                            palette().color(QPalette::Highlight));
-                    m_newEventPreview->show();
-                    m_newEventPreview->raise();
-                }
-                m_newEventPreview->setProperty("agendaStartMinute", firstBlock * 15);
-                m_newEventPreview->setProperty("agendaEndMinute", (lastBlock + 1) * 15);
-                layoutNewEventPreview();
-            }
-
-            void layoutNewEventPreview()
-            {
-                if (m_newEventPreview == nullptr)
-                    return;
-                const auto gutterWidth = timeGutterWidth(fontMetrics());
-                const auto startMinute = std::clamp(
-                    m_newEventPreview->property("agendaStartMinute").toInt(), 0, 24 * 60);
-                const auto endMinute =
-                    std::clamp(m_newEventPreview->property("agendaEndMinute").toInt(), 0, 24 * 60);
-                const auto y = startMinute * PixelsPerHour / 60 + 1;
-                const auto height =
-                    std::max(22, (endMinute - startMinute) * PixelsPerHour / 60 - 2);
-                m_newEventPreview->setGeometry(gutterWidth + EventGap, y,
-                                               std::max(24, width() - gutterWidth - 2 * EventGap),
-                                               height);
-            }
-
-            void layoutButtons()
-            {
-                const auto gutterWidth = timeGutterWidth(fontMetrics());
-                const auto availableWidth = std::max(1, width() - gutterWidth - EventGap);
-                for (auto* button : m_buttons)
-                {
-                    const auto columns = std::max(1, button->property("agendaColumns").toInt());
-                    const auto column = button->property("agendaColumn").toInt();
-                    const auto columnWidth = availableWidth / columns;
-                    const auto startMinute =
-                        std::clamp(button->property("agendaStartMinute").toInt(), 0, 24 * 60);
-                    auto endMinute =
-                        std::clamp(button->property("agendaEndMinute").toInt(), 0, 24 * 60);
-                    if (endMinute <= startMinute)
-                        endMinute = std::min(24 * 60, startMinute + 15);
-                    const auto x = gutterWidth + column * columnWidth + EventGap;
-                    const auto y = startMinute * PixelsPerHour / 60 + 1;
-                    const auto height =
-                        std::max(22, (endMinute - startMinute) * PixelsPerHour / 60 - 2);
-                    button->setGeometry(x, y, std::max(24, columnWidth - EventGap), height);
-                }
-            }
-
-            QDate m_date;
-            std::function<void(const DayAgendaEventKey&)> m_selected;
-            std::function<void(const QDateTime&, const QDateTime&)> m_create;
-            std::vector<CalendarEventButton*> m_buttons;
-            CalendarEventButton* m_newEventPreview = nullptr;
-            std::optional<int> m_pressedBlock;
-            bool m_dragged = false;
-        };
-
         class AccessibleDayTimeline final : public QAccessibleWidget
         {
           public:
-            explicit AccessibleDayTimeline(DayTimelineWidget* timeline)
+            explicit AccessibleDayTimeline(CalendarTimelineWidget* timeline)
                 : QAccessibleWidget(timeline, QAccessible::Pane)
             {
             }
@@ -483,7 +159,7 @@ namespace javelin::gui::calendar
         [[nodiscard]] QAccessibleInterface* dayAgendaAccessibleFactory(const QString& key,
                                                                        QObject* object)
         {
-            if (auto* timeline = accessibility::namedFactoryObject<DayTimelineWidget, QWidget>(
+            if (auto* timeline = accessibility::namedFactoryObject<CalendarTimelineWidget, QWidget>(
                     key, object, QLatin1StringView{"dayAgendaTimeline"});
                 timeline != nullptr)
                 return new AccessibleDayTimeline(timeline);
@@ -589,7 +265,10 @@ namespace javelin::gui::calendar
         m_timelineScroll->setObjectName(QStringLiteral("dayAgendaTimelineScroll"));
         m_timelineScroll->setFocusPolicy(Qt::NoFocus);
         m_timelineScroll->setWidgetResizable(true);
-        m_timeline = new DayTimelineWidget(m_timelineScroll);
+        m_timeline = new CalendarTimelineWidget(m_timelineScroll);
+        m_timeline->setObjectName(QStringLiteral("dayAgendaTimeline"));
+        connect(m_timeline, &CalendarTimelineWidget::newEventRequested, this,
+                &DayAgendaDialog::newEventRequested);
         m_timelineScroll->setWidget(m_timeline);
         connect(m_timelineScroll->verticalScrollBar(), &QScrollBar::rangeChanged, this,
                 [this](const int, const int maximum)
@@ -850,17 +529,44 @@ namespace javelin::gui::calendar
         }
         m_allDayPanel->setVisible(hasAllDay);
 
-        auto* timeline = static_cast<DayTimelineWidget*>(m_timeline);
-        timeline->setEvents(
-            m_date, m_events, m_detailsScroll, [this](const DayAgendaEventKey& key)
-            { selectEvent(key); }, [this](const QDateTime& start, const QDateTime& end)
-            { Q_EMIT newEventRequested(start, end); },
-            [this](const QPoint& globalPosition, const DayAgendaEventKey& key)
+        std::vector<const DayAgendaEvent*> timed;
+        std::vector<TimelineSpan> spans;
+        for (const auto& event : m_events)
+        {
+            if (event.allDay)
+                continue;
+            timed.push_back(&event);
+            spans.push_back({.start = event.start, .end = event.end, .title = event.title});
+        }
+        m_timeline->setAccessibleName(
+            i18n("Timed schedule for %1", QLocale{}.toString(m_date, QLocale::LongFormat)));
+        m_timeline->setAccessibleDescription(i18ncp(
+            "accessible timed calendar event count", "%1 timed event from midnight to midnight",
+            "%1 timed events from midnight to midnight", static_cast<int>(timed.size())));
+        if (QAccessible::isActive())
+        {
+            QAccessibleEvent nameChanged{m_timeline, QAccessible::NameChanged};
+            QAccessible::updateAccessibility(&nameChanged);
+            QAccessibleEvent descriptionChanged{m_timeline, QAccessible::DescriptionChanged};
+            QAccessible::updateAccessibility(&descriptionChanged);
+        }
+        m_timeline->setDays(
+            {m_date}, {std::move(spans)},
+            [this, &timed](std::size_t, const std::size_t spanIndex, QWidget* parent)
             {
-                Q_EMIT eventContextMenuRequested(globalPosition, key.accountId, key.eventId,
-                                                 key.recurrenceId);
+                const auto& event = *timed[spanIndex];
+                auto* button = createAgendaEventButton(event, m_date, m_detailsScroll, parent);
+                connect(button, &QToolButton::clicked, this,
+                        [this, key = event.key] { selectEvent(key); });
+                connect(button, &CalendarEventButton::contextMenuRequested, this,
+                        [this, key = event.key](const QPoint& globalPosition)
+                        {
+                            Q_EMIT eventContextMenuRequested(globalPosition, key.accountId,
+                                                             key.eventId, key.recurrenceId);
+                        });
+                return button;
             });
-        for (auto* button : timeline->buttons())
+        for (auto* button : m_timeline->buttons())
             m_eventButtons.push_back(button);
 
         if (m_selectedEvent)
@@ -1099,7 +805,7 @@ namespace javelin::gui::calendar
                     return;
                 }
 
-                scrollBar->setValue(std::min(8 * PixelsPerHour, scrollBar->maximum()));
+                scrollBar->setValue(std::min(8 * TimelinePixelsPerHour, scrollBar->maximum()));
                 if (!m_selectedEvent)
                 {
                     m_initialScrollPending = false;

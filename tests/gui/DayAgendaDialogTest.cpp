@@ -535,11 +535,11 @@ TEST_CASE("day agenda creates inclusive quarter-hour ranges by click and drag",
                    Qt::LeftButton);
     sendMouseEvent(timeline, QEvent::MouseMove, positionForBlock(42), Qt::NoButton, Qt::LeftButton);
     auto* preview = dialog.findChild<javelin::gui::calendar::CalendarEventButton*>(
-        QStringLiteral("dayAgendaNewEventButton"));
+        QStringLiteral("calendarTimelineNewEventButton"));
     REQUIRE(preview != nullptr);
     CHECK(preview->text() == QStringLiteral("New Event"));
-    CHECK(preview->property("agendaStartMinute").toInt() == 9 * 60 + 15);
-    CHECK(preview->property("agendaEndMinute").toInt() == 10 * 60 + 45);
+    CHECK(preview->property("timelineStartMinute").toInt() == 9 * 60 + 15);
+    CHECK(preview->property("timelineEndMinute").toInt() == 10 * 60 + 45);
     sendMouseEvent(timeline, QEvent::MouseButtonRelease, positionForBlock(42), Qt::LeftButton,
                    Qt::NoButton);
 
@@ -561,7 +561,7 @@ TEST_CASE("day agenda creates inclusive quarter-hour ranges by click and drag",
                                  QDateTime{QDate{2026, 8, 10}, QTime{12, 15}}});
     CHECK(ranges[2] == std::pair{QDateTime{QDate{2026, 8, 10}, QTime{14, 30}},
                                  QDateTime{QDate{2026, 8, 10}, QTime{15, 30}}});
-    CHECK(dialog.findChild<QWidget*>(QStringLiteral("dayAgendaNewEventButton")) == nullptr);
+    CHECK(dialog.findChild<QWidget*>(QStringLiteral("calendarTimelineNewEventButton")) == nullptr);
     dialog.close();
 }
 

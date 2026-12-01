@@ -23,6 +23,7 @@ class QWidget;
 namespace javelin::gui::calendar
 {
     class CalendarEventButton;
+    class CalendarTimelineWidget;
 
     struct DayAgendaEventKey
     {
@@ -102,7 +103,7 @@ namespace javelin::gui::calendar
         QWidget* m_allDayPanel = nullptr;
         QVBoxLayout* m_allDayLayout = nullptr;
         QScrollArea* m_timelineScroll = nullptr;
-        QWidget* m_timeline = nullptr;
+        CalendarTimelineWidget* m_timeline = nullptr;
         QScrollArea* m_detailsScroll = nullptr;
         QLabel* m_detailsTitle = nullptr;
         QLabel* m_detailsWhen = nullptr;
