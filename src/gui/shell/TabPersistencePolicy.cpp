@@ -66,7 +66,8 @@ namespace javelin::gui::shell
         };
     }
 
-    PersistedCalendarTab persistCalendarTab(const CalendarTabState& tab, QDate displayedMonth)
+    PersistedCalendarTab persistCalendarTab(const CalendarTabState& tab,
+                                            javelin::gui::calendar::CalendarViewPosition position)
     {
         return {
             .common =
@@ -74,7 +75,7 @@ namespace javelin::gui::shell
                     .title = tab.title,
                     .selection = persistSelection(tab.selection),
                 },
-            .displayedMonth = std::move(displayedMonth),
+            .position = std::move(position),
         };
     }
 

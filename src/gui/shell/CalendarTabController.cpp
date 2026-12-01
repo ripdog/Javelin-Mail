@@ -1282,9 +1282,32 @@ namespace javelin::gui::shell
         }
     }
 
-    void CalendarTabController::open(const std::optional<QDate> displayedMonth)
+    void CalendarTabController::open(
+        const std::optional<javelin::gui::calendar::CalendarViewPosition> position)
     {
-        showCalendar({.displayedMonth = displayedMonth, .event = std::nullopt});
+        showCalendar({
+            .mode = position.has_value()
+                        ? std::optional<javelin::gui::calendar::CalendarViewMode>{position->mode}
+                        : std::nullopt,
+            .date = position.has_value() ? std::optional<QDate>{position->date} : std::nullopt,
+            .event = std::nullopt,
+        });
+    }
+
+    std::optional<javelin::gui::calendar::CalendarViewMode> CalendarTabController::viewMode() const
+    {
+        if (const auto* widget = calendarWidget(); widget != nullptr)
+            return widget->viewMode();
+        return std::nullopt;
+    }
+
+    void CalendarTabController::applyPosition(javelin::gui::calendar::MonthCalendarWidget& widget,
+                                              const PendingCalendarOpen& request)
+    {
+        if (request.mode.has_value())
+            widget.setViewMode(*request.mode);
+        if (request.date.has_value() && request.date->isValid())
+            widget.showDate(*request.date);
     }
 
     javelin::gui::calendar::MonthCalendarWidget* CalendarTabController::calendarWidget() const
@@ -1303,8 +1326,7 @@ namespace javelin::gui::shell
         {
             if (auto* widget = widgetForTab(&m_tabs[index]); widget != nullptr)
             {
-                if (request.displayedMonth.has_value() && request.displayedMonth->isValid())
-                    widget->setDisplayedMonth(*request.displayedMonth);
+                applyPosition(*widget, request);
                 Q_EMIT tabReady(static_cast<int>(index));
                 focusRequest(*widget, request);
                 return;
@@ -1326,9 +1348,8 @@ namespace javelin::gui::shell
     {
         if (!request.event.has_value())
             return;
-        const auto targetDate = request.displayedMonth.value_or(QDate::currentDate());
-        widget.setDisplayedMonth(targetDate);
-        widget.setSelectedDateFromAgenda(targetDate);
+        const auto targetDate = request.date.value_or(QDate::currentDate());
+        widget.showDate(targetDate);
         QTimer::singleShot(0, &widget,
                            [widget = &widget, targetDate, event = *request.event]
                            {
@@ -2029,8 +2050,9 @@ namespace javelin::gui::shell
             .content =
                 CalendarTabState{.title = i18n("Calendar"), .widget = widget, .selection = {}}});
         const auto index = static_cast<int>(m_tabs.size() - 1);
-        if (request.displayedMonth.has_value() && request.displayedMonth->isValid())
-            widget->setDisplayedMonth(*request.displayedMonth);
+        connect(widget, &javelin::gui::calendar::MonthCalendarWidget::viewModeChanged, this,
+                &CalendarTabController::viewModeChanged);
+        applyPosition(*widget, request);
         Q_EMIT tabReady(index);
         focusRequest(*widget, request);
     }
@@ -2044,7 +2066,8 @@ namespace javelin::gui::shell
             return;
         }
         const auto targetDate = navigationDate.isValid() ? navigationDate : QDate::currentDate();
-        showCalendar({.displayedMonth = targetDate,
+        showCalendar({.mode = std::nullopt,
+                      .date = targetDate,
                       .event = CalendarEventTarget{.accountId = calendarAccountId,
                                                    .eventId = eventId,
                                                    .recurrenceId = recurrenceId}});
@@ -2061,17 +2084,26 @@ namespace javelin::gui::shell
         case CalendarTabCommand::CreateEvent:
             widget->createEvent();
             break;
-        case CalendarTabCommand::PreviousMonth:
-            widget->showPreviousMonth();
+        case CalendarTabCommand::Previous:
+            widget->showPrevious();
             break;
         case CalendarTabCommand::Today:
             widget->showToday();
             break;
-        case CalendarTabCommand::GoToMonth:
+        case CalendarTabCommand::GoToDate:
             widget->showDatePicker();
             break;
-        case CalendarTabCommand::NextMonth:
-            widget->showNextMonth();
+        case CalendarTabCommand::Next:
+            widget->showNext();
+            break;
+        case CalendarTabCommand::DayView:
+            widget->setViewMode(javelin::gui::calendar::CalendarViewMode::Day);
+            break;
+        case CalendarTabCommand::WeekView:
+            widget->setViewMode(javelin::gui::calendar::CalendarViewMode::Week);
+            break;
+        case CalendarTabCommand::MonthView:
+            widget->setViewMode(javelin::gui::calendar::CalendarViewMode::Month);
             break;
         case CalendarTabCommand::ManageCalendars:
             widget->manageCalendars();

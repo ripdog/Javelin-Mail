@@ -1,5 +1,6 @@
 #include "gui/calendar/CalendarPresentation.h"
 #include "gui/calendar/DayAgendaDialog.h"
+#include "gui/calendar/MonthCalendarLayout.h"
 
 #include <KLocalizedString>
 
@@ -31,6 +32,31 @@ namespace javelin::gui::calendar
             hash *= fnvPrime;
         }
     } // namespace
+
+    QString monthEventAccessibleName(const MonthEvent& event, const QDate& cellDate)
+    {
+        QString name = event.title;
+        if (!event.allDay && cellDate == event.start.date())
+        {
+            name.prepend(QLocale{}.toString(event.start.time(), QLocale::ShortFormat) +
+                         QStringLiteral(" "));
+        }
+
+        QStringList states;
+        if (cellDate > event.start.date())
+            states.push_back(
+                i18nc("@info accessible calendar event", "continues from previous day"));
+        if (cellDate < monthEventLastDate(event.start, event.end))
+            states.push_back(i18nc("@info accessible calendar event", "continues to next day"));
+        if (event.recurring)
+            states.push_back(i18nc("@info accessible calendar event", "recurring"));
+        if (!states.isEmpty())
+        {
+            name = i18nc("@item accessible calendar event with state", "%1, %2", name,
+                         states.join(QStringLiteral(", ")));
+        }
+        return name;
+    }
 
     DayAgendaEvent dayAgendaEventFromMonthEvent(const MonthEvent& event)
     {

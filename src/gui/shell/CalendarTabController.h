@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/CalendarApplicationPorts.h"
+#include "gui/calendar/CalendarViewMode.h"
 #include "gui/shell/TabWorkspace.h"
 #include "jmap/OperationError.h"
 #include "jmap/cache/CalendarRepository.h"
@@ -55,10 +56,13 @@ namespace javelin::gui::shell
     enum class CalendarTabCommand
     {
         CreateEvent,
-        PreviousMonth,
+        Previous,
         Today,
-        GoToMonth,
-        NextMonth,
+        GoToDate,
+        Next,
+        DayView,
+        WeekView,
+        MonthView,
         ManageCalendars,
         Refresh,
     };
@@ -94,12 +98,15 @@ namespace javelin::gui::shell
                               QStackedWidget& contentStack, std::vector<TabState>& tabs,
                               QObject* parent = nullptr);
 
-        void open(std::optional<QDate> displayedMonth = std::nullopt);
+        void
+        open(std::optional<javelin::gui::calendar::CalendarViewPosition> position = std::nullopt);
         void openEvent(const QString& calendarAccountId, const QString& eventId,
                        const QString& recurrenceId, const QDate& navigationDate);
         void invoke(const TabState* tab, CalendarTabCommand command);
         void invokeWorkspace(CalendarTabCommand command);
         [[nodiscard]] const CalendarWorkspaceState& workspaceState() const;
+        /// The open calendar's view mode, if a calendar is open.
+        [[nodiscard]] std::optional<javelin::gui::calendar::CalendarViewMode> viewMode() const;
         [[nodiscard]] bool refresh(const TabState* tab);
         void accountsChanged();
         // Completes once calendar accounts have been read at least once.
@@ -114,6 +121,7 @@ namespace javelin::gui::shell
       Q_SIGNALS:
         void tabReady(int index);
         void workspaceStateChanged();
+        void viewModeChanged();
         void statusMessage(QString message, int durationMilliseconds);
         void operationFailed(javelin::jmap::OperationError error);
 
@@ -134,7 +142,8 @@ namespace javelin::gui::shell
 
         struct PendingCalendarOpen
         {
-            std::optional<QDate> displayedMonth;
+            std::optional<javelin::gui::calendar::CalendarViewMode> mode;
+            std::optional<QDate> date;
             std::optional<CalendarEventTarget> event;
         };
 
@@ -154,6 +163,8 @@ namespace javelin::gui::shell
         refreshAccountsAndRange(QPointer<javelin::gui::calendar::MonthCalendarWidget> widget);
         void showCalendar(PendingCalendarOpen request);
         void createCalendarTab(PendingCalendarOpen request);
+        static void applyPosition(javelin::gui::calendar::MonthCalendarWidget& widget,
+                                  const PendingCalendarOpen& request);
         void focusRequest(javelin::gui::calendar::MonthCalendarWidget& widget,
                           const PendingCalendarOpen& request);
         void showCalendarAccounts(javelin::gui::calendar::MonthCalendarWidget& widget) const;

@@ -235,10 +235,18 @@ namespace javelin::gui::shell
             {
                 return PersistedCalendarTab{
                     .common = std::move(common),
-                    .displayedMonth = QDate::fromString(
-                        settings.value(settingKey(prefix, QStringLiteral("displayedMonth")))
-                            .toString(),
-                        Qt::ISODate),
+                    .position =
+                        {
+                            .mode =
+                                javelin::gui::calendar::calendarViewModeFromKey(
+                                    settings.value(settingKey(prefix, QStringLiteral("viewMode")))
+                                        .toString())
+                                    .value_or(javelin::gui::calendar::CalendarViewMode::Month),
+                            .date = QDate::fromString(
+                                settings.value(settingKey(prefix, QStringLiteral("displayedDate")))
+                                    .toString(),
+                                Qt::ISODate),
+                        },
                 };
             }
             return std::nullopt;
@@ -311,9 +319,12 @@ namespace javelin::gui::shell
                     {
                         settings.insert(settingKey(prefix, QStringLiteral("type")),
                                         QStringLiteral("calendar"));
-                        settings.insert(settingKey(prefix, QStringLiteral("displayedMonth")),
-                                        value.displayedMonth.isValid()
-                                            ? value.displayedMonth.toString(Qt::ISODate)
+                        settings.insert(
+                            settingKey(prefix, QStringLiteral("viewMode")),
+                            javelin::gui::calendar::calendarViewModeKey(value.position.mode));
+                        settings.insert(settingKey(prefix, QStringLiteral("displayedDate")),
+                                        value.position.date.isValid()
+                                            ? value.position.date.toString(Qt::ISODate)
                                             : QString{});
                     }
                 },

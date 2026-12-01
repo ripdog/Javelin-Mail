@@ -433,6 +433,8 @@ namespace javelin::gui::shell
                 });
         connect(m_calendarTabController, &CalendarTabController::workspaceStateChanged, this,
                 &MainWindow::updateActiveContextUi);
+        connect(m_calendarTabController, &CalendarTabController::viewModeChanged, this,
+                &MainWindow::updateActiveContextUi);
         connect(m_calendarTabController, &CalendarTabController::statusMessage, this,
                 [this](const QString& message, const int durationMilliseconds)
                 { m_statusBar->showMessage(message, durationMilliseconds); });
@@ -1252,29 +1254,54 @@ namespace javelin::gui::shell
                 [invokeCalendar] { invokeCalendar(CalendarTabCommand::CreateEvent); });
         actionCollection()->addAction(QStringLiteral("calendar_new_event"),
                                       m_calendarNewEventAction);
-        m_calendarPreviousMonthAction = new QAction(QIcon::fromTheme(QStringLiteral("go-previous")),
-                                                    i18n("Previous Month"), this);
-        connect(m_calendarPreviousMonthAction, &QAction::triggered, this,
-                [invokeCalendar] { invokeCalendar(CalendarTabCommand::PreviousMonth); });
-        actionCollection()->addAction(QStringLiteral("calendar_previous_month"),
-                                      m_calendarPreviousMonthAction);
+        m_calendarPreviousAction = new QAction(QIcon::fromTheme(QStringLiteral("go-previous")),
+                                               i18nc("@action calendar period", "Previous"), this);
+        connect(m_calendarPreviousAction, &QAction::triggered, this,
+                [invokeCalendar] { invokeCalendar(CalendarTabCommand::Previous); });
+        actionCollection()->addAction(QStringLiteral("calendar_previous"),
+                                      m_calendarPreviousAction);
         m_calendarTodayAction =
             new QAction(QIcon::fromTheme(QStringLiteral("go-jump-today")), i18n("Today"), this);
         connect(m_calendarTodayAction, &QAction::triggered, this,
                 [invokeCalendar] { invokeCalendar(CalendarTabCommand::Today); });
         actionCollection()->addAction(QStringLiteral("calendar_today"), m_calendarTodayAction);
-        m_calendarGoToMonthAction = new QAction(
-            QIcon::fromTheme(QStringLiteral("view-calendar-month")), i18n("Go to Month…"), this);
-        connect(m_calendarGoToMonthAction, &QAction::triggered, this,
-                [invokeCalendar] { invokeCalendar(CalendarTabCommand::GoToMonth); });
-        actionCollection()->addAction(QStringLiteral("calendar_go_to_month"),
-                                      m_calendarGoToMonthAction);
-        m_calendarNextMonthAction =
-            new QAction(QIcon::fromTheme(QStringLiteral("go-next")), i18n("Next Month"), this);
-        connect(m_calendarNextMonthAction, &QAction::triggered, this,
-                [invokeCalendar] { invokeCalendar(CalendarTabCommand::NextMonth); });
-        actionCollection()->addAction(QStringLiteral("calendar_next_month"),
-                                      m_calendarNextMonthAction);
+        m_calendarGoToDateAction = new QAction(QIcon::fromTheme(QStringLiteral("view-calendar")),
+                                               i18n("Go to Date…"), this);
+        connect(m_calendarGoToDateAction, &QAction::triggered, this,
+                [invokeCalendar] { invokeCalendar(CalendarTabCommand::GoToDate); });
+        actionCollection()->addAction(QStringLiteral("calendar_go_to_date"),
+                                      m_calendarGoToDateAction);
+        m_calendarNextAction = new QAction(QIcon::fromTheme(QStringLiteral("go-next")),
+                                           i18nc("@action calendar period", "Next"), this);
+        connect(m_calendarNextAction, &QAction::triggered, this,
+                [invokeCalendar] { invokeCalendar(CalendarTabCommand::Next); });
+        actionCollection()->addAction(QStringLiteral("calendar_next"), m_calendarNextAction);
+        auto* calendarViewGroup = new QActionGroup(this);
+        calendarViewGroup->setExclusive(true);
+        const auto addCalendarViewAction =
+            [this, calendarViewGroup, invokeCalendar](QAction*& target, const QString& id,
+                                                      const QString& icon, const QString& text,
+                                                      const CalendarTabCommand command)
+        {
+            target = new QAction(QIcon::fromTheme(icon), text, this);
+            target->setCheckable(true);
+            calendarViewGroup->addAction(target);
+            connect(target, &QAction::triggered, this,
+                    [invokeCalendar, command] { invokeCalendar(command); });
+            actionCollection()->addAction(id, target);
+        };
+        addCalendarViewAction(m_calendarDayViewAction, QStringLiteral("calendar_view_day"),
+                              QStringLiteral("view-calendar-day"),
+                              i18nc("@action calendar view mode", "Day"),
+                              CalendarTabCommand::DayView);
+        addCalendarViewAction(m_calendarWeekViewAction, QStringLiteral("calendar_view_week"),
+                              QStringLiteral("view-calendar-week"),
+                              i18nc("@action calendar view mode", "Week"),
+                              CalendarTabCommand::WeekView);
+        addCalendarViewAction(m_calendarMonthViewAction, QStringLiteral("calendar_view_month"),
+                              QStringLiteral("view-calendar-month"),
+                              i18nc("@action calendar view mode", "Month"),
+                              CalendarTabCommand::MonthView);
         m_calendarListAction = new QAction(QIcon::fromTheme(QStringLiteral("view-calendar-list")),
                                            i18n("Calendars"), this);
         connect(m_calendarListAction, &QAction::triggered, this,
@@ -2467,7 +2494,7 @@ namespace javelin::gui::shell
                 else if constexpr (std::is_same_v<Persisted, PersistedContactsTab>)
                     restoreContactsTab(tab);
                 else if constexpr (std::is_same_v<Persisted, PersistedCalendarTab>)
-                    m_calendarTabController->open(tab.displayedMonth);
+                    m_calendarTabController->open(tab.position);
             },
             persisted);
 
@@ -2586,10 +2613,20 @@ namespace javelin::gui::shell
         m_contactRefreshAction->setEnabled(contactsAvailable);
 
         m_calendarNewEventAction->setEnabled(calendarWorkspace.canCreateEvent);
-        m_calendarPreviousMonthAction->setEnabled(calendarAvailable);
+        m_calendarPreviousAction->setEnabled(calendarAvailable);
         m_calendarTodayAction->setEnabled(calendarAvailable);
-        m_calendarGoToMonthAction->setEnabled(calendarAvailable);
-        m_calendarNextMonthAction->setEnabled(calendarAvailable);
+        m_calendarGoToDateAction->setEnabled(calendarAvailable);
+        m_calendarNextAction->setEnabled(calendarAvailable);
+        const auto calendarViewMode = m_calendarTabController->viewMode();
+        for (const auto& [action, mode] :
+             {std::pair{m_calendarDayViewAction, javelin::gui::calendar::CalendarViewMode::Day},
+              std::pair{m_calendarWeekViewAction, javelin::gui::calendar::CalendarViewMode::Week},
+              std::pair{m_calendarMonthViewAction,
+                        javelin::gui::calendar::CalendarViewMode::Month}})
+        {
+            action->setEnabled(calendarAvailable);
+            action->setChecked(calendarViewMode == mode);
+        }
         m_calendarListAction->setEnabled(false);
         if (context != ToolbarContext::Calendar)
             m_calendarListAction->setMenu(nullptr);
@@ -4355,7 +4392,7 @@ namespace javelin::gui::shell
                     else if constexpr (std::is_same_v<Persisted, PersistedContactsTab>)
                         restoreContactsTab(persisted);
                     else if constexpr (std::is_same_v<Persisted, PersistedCalendarTab>)
-                        m_calendarTabController->open(persisted.displayedMonth);
+                        m_calendarTabController->open(persisted.position);
                 },
                 state.tabs[tabIndex]);
             restoredTabIndices.push_back(

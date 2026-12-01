@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gui/calendar/CalendarViewMode.h"
 #include "gui/contacts/ContactsViewState.h"
 #include "gui/search/SearchSessionPersistence.h"
 #include "gui/shell/ReadingPaneLayout.h"
@@ -64,7 +65,7 @@ namespace javelin::gui::shell
     struct PersistedCalendarTab
     {
         PersistedTabCommon common;
-        QDate displayedMonth;
+        javelin::gui::calendar::CalendarViewPosition position;
     };
 
     using PersistedTab = std::variant<PersistedMailboxTab, PersistedSearchTab, PersistedComposeTab,

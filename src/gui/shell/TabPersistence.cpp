@@ -71,9 +71,13 @@ namespace javelin::gui::shell
                 }
                 else
                 {
-                    return persistCalendarTab(content, content.widget != nullptr
-                                                           ? content.widget->displayedMonth()
-                                                           : QDate{});
+                    return persistCalendarTab(
+                        content, content.widget != nullptr
+                                     ? javelin::gui::calendar::CalendarViewPosition{
+                                           .mode = content.widget->viewMode(),
+                                           .date = content.widget->selectedDate(),
+                                       }
+                                     : javelin::gui::calendar::CalendarViewPosition{});
                 }
             },
             tab.content);

@@ -191,7 +191,7 @@ Check off completed items as you commit.
 - Do not expose routine background synchronization as user-visible Plasma jobs.
 - Keep Widgets out of daemon core; adapt existing daemon task events at a desktop/UI boundary.
 
-### [ ] Add first-class Day / Week / Month calendar modes
+### [x] Add first-class Day / Week / Month calendar modes
 
 - Keep Month view and the existing Day Agenda behavior.
 - Add a conventional Week view as the largest missing calendar navigation mode, with a Day mode if it

@@ -1,5 +1,5 @@
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="javelinmail" version="29">
+<gui name="javelinmail" version="30">
   <MenuBar>
     <Menu name="file"><text>&amp;File</text>
       <Action name="compose_new_message"/>
@@ -130,10 +130,14 @@
   <ToolBar name="calendarToolBar"><text>Calendar Toolbar</text>
     <Action name="calendar_new_event"/>
     <Separator/>
-    <Action name="calendar_previous_month"/>
+    <Action name="calendar_previous"/>
     <Action name="calendar_today"/>
-    <Action name="calendar_go_to_month"/>
-    <Action name="calendar_next_month"/>
+    <Action name="calendar_go_to_date"/>
+    <Action name="calendar_next"/>
+    <Separator/>
+    <Action name="calendar_view_day"/>
+    <Action name="calendar_view_week"/>
+    <Action name="calendar_view_month"/>
     <Separator/>
     <Action name="calendar_list"/>
   </ToolBar>

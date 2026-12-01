@@ -57,8 +57,9 @@ namespace javelin::gui::shell
     [[nodiscard]] PersistedSearchTab persistSearchTab(const SearchTabPersistenceSnapshot& snapshot);
     [[nodiscard]] PersistedContactsTab
     persistContactsTab(const ContactsTabState& tab, javelin::gui::contacts::ContactsViewState view);
-    [[nodiscard]] PersistedCalendarTab persistCalendarTab(const CalendarTabState& tab,
-                                                          QDate displayedMonth);
+    [[nodiscard]] PersistedCalendarTab
+    persistCalendarTab(const CalendarTabState& tab,
+                       javelin::gui::calendar::CalendarViewPosition position);
     [[nodiscard]] PersistedTab persistTab(const TabState& tab);
 
     [[nodiscard]] MailboxTabRestorePlan planMailboxTabRestore(const PersistedMailboxTab& tab);

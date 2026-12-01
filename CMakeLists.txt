@@ -638,8 +638,12 @@ set(JAVELIN_FORMAT_FILES
     src/gui/calendar/CalendarNotificationEditor.h
     src/gui/calendar/MonthCalendarLayout.cpp
     src/gui/calendar/MonthCalendarLayout.h
+    src/gui/calendar/CalendarTimeGrid.cpp
+    src/gui/calendar/CalendarTimeGrid.h
     src/gui/calendar/CalendarTimeline.cpp
     src/gui/calendar/CalendarTimeline.h
+    src/gui/calendar/CalendarViewMode.cpp
+    src/gui/calendar/CalendarViewMode.h
     src/gui/calendar/DayAgendaDialog.cpp
     src/gui/calendar/DayAgendaDialog.h
     src/gui/calendar/CalendarEventContextMenuEditorDialog.cpp
@@ -1495,8 +1499,12 @@ add_library(javelin_gui STATIC
     src/gui/calendar/CalendarNotificationEditor.h
     src/gui/calendar/MonthCalendarLayout.cpp
     src/gui/calendar/MonthCalendarLayout.h
+    src/gui/calendar/CalendarTimeGrid.cpp
+    src/gui/calendar/CalendarTimeGrid.h
     src/gui/calendar/CalendarTimeline.cpp
     src/gui/calendar/CalendarTimeline.h
+    src/gui/calendar/CalendarViewMode.cpp
+    src/gui/calendar/CalendarViewMode.h
     src/gui/calendar/DayAgendaDialog.cpp
     src/gui/calendar/DayAgendaDialog.h
     src/gui/calendar/CalendarEventContextMenuEditorDialog.cpp

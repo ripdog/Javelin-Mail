@@ -102,8 +102,9 @@ TEST_CASE("workspace tab runtime states survive persistence round trip", "[gui][
                                                 .groupId = {},
                                                 .selectedContactKeys = {},
                                             }));
-    state.tabs.push_back(
-        persistCalendarTab(std::get<CalendarTabState>(calendarTab.content), QDate{2026, 8, 1}));
+    state.tabs.push_back(persistCalendarTab(
+        std::get<CalendarTabState>(calendarTab.content),
+        {.mode = javelin::gui::calendar::CalendarViewMode::Week, .date = QDate{2026, 8, 12}}));
 
     const auto restored = deserializeMainWindowState(serializeMainWindowState(state), {});
 
@@ -116,7 +117,8 @@ TEST_CASE("workspace tab runtime states survive persistence round trip", "[gui][
     CHECK(contacts.view.filter == QStringLiteral("Ada"));
     const auto& calendar = std::get<PersistedCalendarTab>(restored.tabs[1]);
     CHECK(calendar.common.title == QStringLiteral("Calendar"));
-    CHECK((calendar.displayedMonth == QDate{2026, 8, 1}));
+    CHECK(calendar.position.mode == javelin::gui::calendar::CalendarViewMode::Week);
+    CHECK((calendar.position.date == QDate{2026, 8, 12}));
 }
 
 TEST_CASE("active tab restoration follows the persisted tab identity", "[gui][tabs][persistence]")

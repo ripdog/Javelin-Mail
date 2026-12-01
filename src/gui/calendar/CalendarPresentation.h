@@ -38,6 +38,8 @@ namespace javelin::gui::calendar
         const javelin::protocol::CalendarDefaultDestination& configuredDestination);
 
     [[nodiscard]] DayAgendaEvent dayAgendaEventFromMonthEvent(const MonthEvent& event);
+    /// How assistive technology names `event` where it appears on `date`.
+    [[nodiscard]] QString monthEventAccessibleName(const MonthEvent& event, const QDate& date);
 
     [[nodiscard]] QColor automaticCalendarColor(std::string_view ownerAccountId,
                                                 std::string_view accountId,

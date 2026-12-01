@@ -352,6 +352,7 @@ add_executable(javelin_gui_policy_tests
     gui/RefreshGenerationTest.cpp
     gui/PlainTextLinkifierTest.cpp
     gui/MonthCalendarWidgetTest.cpp
+    gui/CalendarViewModeTest.cpp
     gui/RecurrencePatternTest.cpp
 )
 target_link_libraries(javelin_gui_policy_tests
@@ -423,6 +424,7 @@ add_executable(javelin_gui_widget_tests
     gui/CalendarNotificationEditorTest.cpp
     gui/DayAgendaDialogTest.cpp
     gui/MonthCalendarAccessibilityTest.cpp
+    gui/CalendarTimeGridTest.cpp
     gui/NoRttiAccessibleObject.cpp
     gui/NoRttiAccessibleObject.h
     gui/DeveloperOptionsDialogTest.cpp

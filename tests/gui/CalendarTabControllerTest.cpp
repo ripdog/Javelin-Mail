@@ -119,6 +119,8 @@ namespace
       public:
         int rangeRequestCount = 0;
         int forcedRangeRequestCount = 0;
+        std::string lastRangeStart;
+        std::string lastRangeEnd;
         int colorBatchRequestCount = 0;
         int defaultAlertsBatchRequestCount = 0;
         int subscriptionRequestCount = 0;
@@ -139,6 +141,8 @@ namespace
         {
             ++rangeRequestCount;
             forcedRangeRequestCount += forceRefresh ? 1 : 0;
+            lastRangeStart = interval.start.value;
+            lastRangeEnd = interval.end.value;
             co_return javelin::jmap::calendar::RefreshedRange{
                 .interval = std::move(interval),
                 .displayTimeZone = std::move(displayTimeZone),
@@ -633,6 +637,75 @@ TEST_CASE("calendar presents stale cached windows while the range revalidates",
     CHECK(retainedButton->accessibleName().contains(QStringLiteral("Revalidated title")));
 }
 
+TEST_CASE("calendar opens at a persisted week and loads only that week", "[gui][calendar][actions]")
+{
+    javelin::gui::settings::GuiSettings settings{javelin::protocol::SettingsSnapshot{}};
+    Reader reader;
+    CommandPort commands;
+    QStackedWidget contentStack;
+    std::vector<javelin::gui::shell::TabState> tabs;
+    javelin::gui::shell::CalendarTabController controller{settings, reader, commands, contentStack,
+                                                          tabs};
+    const QDate anchor{2026, 7, 15};
+    const auto weekStart = javelin::gui::calendar::calendarWeekStart(anchor, QLocale{});
+
+    controller.open(javelin::gui::calendar::CalendarViewPosition{
+        .mode = javelin::gui::calendar::CalendarViewMode::Week, .date = anchor});
+    QCoreApplication::processEvents();
+
+    REQUIRE(tabs.size() == 1);
+    auto* widget =
+        qobject_cast<javelin::gui::calendar::MonthCalendarWidget*>(contentStack.widget(0));
+    REQUIRE(widget != nullptr);
+    CHECK(controller.viewMode() == javelin::gui::calendar::CalendarViewMode::Week);
+    CHECK(widget->selectedDate() == anchor);
+    CHECK(widget->visibleStart() == weekStart);
+    CHECK(widget->visibleEnd() == weekStart.addDays(7));
+    CHECK(commands.lastRangeStart == weekStart.toString(Qt::ISODate).toStdString() + "T00:00:00");
+    CHECK(commands.lastRangeEnd ==
+          weekStart.addDays(7).toString(Qt::ISODate).toStdString() + "T00:00:00");
+}
+
+TEST_CASE("workspace calendar view commands switch modes and report the change",
+          "[gui][calendar][actions]")
+{
+    javelin::gui::settings::GuiSettings settings{javelin::protocol::SettingsSnapshot{}};
+    Reader reader;
+    CommandPort commands;
+    QStackedWidget contentStack;
+    std::vector<javelin::gui::shell::TabState> tabs;
+    javelin::gui::shell::CalendarTabController controller{settings, reader, commands, contentStack,
+                                                          tabs};
+    CHECK_FALSE(controller.viewMode().has_value());
+    controller.open();
+    QCoreApplication::processEvents();
+    CHECK(controller.viewMode() == javelin::gui::calendar::CalendarViewMode::Month);
+    int viewModeChanges = 0;
+    QObject::connect(&controller, &javelin::gui::shell::CalendarTabController::viewModeChanged,
+                     &contentStack, [&viewModeChanges] { ++viewModeChanges; });
+    const auto requestsBefore = commands.rangeRequestCount;
+
+    controller.invokeWorkspace(javelin::gui::shell::CalendarTabCommand::DayView);
+    QCoreApplication::processEvents();
+
+    CHECK(controller.viewMode() == javelin::gui::calendar::CalendarViewMode::Day);
+    CHECK(viewModeChanges == 1);
+    CHECK(commands.rangeRequestCount > requestsBefore);
+    const auto today = QDate::currentDate();
+    CHECK(commands.lastRangeStart == today.toString(Qt::ISODate).toStdString() + "T00:00:00");
+
+    controller.invokeWorkspace(javelin::gui::shell::CalendarTabCommand::Next);
+    QCoreApplication::processEvents();
+    CHECK(commands.lastRangeStart ==
+          today.addDays(1).toString(Qt::ISODate).toStdString() + "T00:00:00");
+
+    controller.invokeWorkspace(javelin::gui::shell::CalendarTabCommand::DayView);
+    CHECK(viewModeChanges == 1);
+    controller.invokeWorkspace(javelin::gui::shell::CalendarTabCommand::MonthView);
+    CHECK(controller.viewMode() == javelin::gui::calendar::CalendarViewMode::Month);
+    CHECK(viewModeChanges == 2);
+}
+
 TEST_CASE("workspace calendar go-to-month command selects the picked day",
           "[gui][calendar][actions]")
 {
@@ -659,7 +732,7 @@ TEST_CASE("workspace calendar go-to-month command selects the picked day",
                            dialog->accept();
                        });
 
-    controller.invokeWorkspace(javelin::gui::shell::CalendarTabCommand::GoToMonth);
+    controller.invokeWorkspace(javelin::gui::shell::CalendarTabCommand::GoToDate);
 
     CHECK(pickerOpened);
     REQUIRE(tabs.size() == 1);

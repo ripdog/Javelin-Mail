@@ -3,6 +3,7 @@
 #include "gui/calendar/CalendarDefaultNotificationsDialog.h"
 #include "gui/calendar/CalendarEventButton.h"
 #include "gui/calendar/CalendarPresentation.h"
+#include "gui/calendar/CalendarTimeGrid.h"
 #include "gui/calendar/MonthCalendarLayout.h"
 
 #include <KDatePicker>
@@ -52,31 +53,6 @@ namespace javelin::gui::calendar
         QDate eventLastDate(const MonthEvent& event)
         {
             return monthEventLastDate(event.start, event.end);
-        }
-
-        [[nodiscard]] QString eventAccessibleName(const MonthEvent& event, const QDate& cellDate)
-        {
-            QString name = event.title;
-            if (!event.allDay && cellDate == event.start.date())
-            {
-                name.prepend(QLocale{}.toString(event.start.time(), QLocale::ShortFormat) +
-                             QStringLiteral(" "));
-            }
-
-            QStringList states;
-            if (cellDate > event.start.date())
-                states.push_back(
-                    i18nc("@info accessible calendar event", "continues from previous day"));
-            if (cellDate < eventLastDate(event))
-                states.push_back(i18nc("@info accessible calendar event", "continues to next day"));
-            if (event.recurring)
-                states.push_back(i18nc("@info accessible calendar event", "recurring"));
-            if (!states.isEmpty())
-            {
-                name = i18nc("@item accessible calendar event with state", "%1, %2", name,
-                             states.join(QStringLiteral(", ")));
-            }
-            return name;
         }
 
     } // namespace
@@ -213,7 +189,7 @@ namespace javelin::gui::calendar
 
                 rendered.button->setCalendarEventPresentation(
                     event.title, event.start, event.end, event.allDay, event.recurring, m_date,
-                    eventAccessibleName(event, m_date), event.color);
+                    monthEventAccessibleName(event, m_date), event.color);
                 rendered.button->setToolTip(event.title);
                 m_layout->insertWidget(1 + static_cast<int>(index), rendered.button);
                 next.push_back(std::move(rendered));
@@ -944,8 +920,54 @@ namespace javelin::gui::calendar
             m_cells[static_cast<std::size_t>(index)] = cell;
             m_grid->addWidget(cell, 1 + index / 7, index % 7);
         }
+        m_timeGrid = new CalendarTimeGridWidget(this);
+        connect(m_timeGrid, &CalendarTimeGridWidget::dayActivated, this,
+                [this](const QDate& date)
+                {
+                    selectDate(date);
+                    Q_EMIT dayAgendaRequested(date, {}, {}, {});
+                });
+        connect(m_timeGrid, &CalendarTimeGridWidget::eventActivated, this,
+                [this](const QDate& date, const QString& accountId, const QString& eventId,
+                       const QString& recurrenceId)
+                {
+                    selectDate(date);
+                    Q_EMIT dayAgendaRequested(date, accountId, eventId, recurrenceId);
+                });
+        connect(m_timeGrid, &CalendarTimeGridWidget::eventContextMenuRequested, this,
+                &MonthCalendarWidget::eventContextMenuRequested);
+        connect(m_timeGrid, &CalendarTimeGridWidget::newEventRequested, this,
+                &MonthCalendarWidget::emptyTimeActivated);
+        // Both views stay direct children so the month grid keeps its place in the accessibility
+        // tree; only the active one is shown.
         outer->addWidget(m_gridHost, 1);
+        outer->addWidget(m_timeGrid, 1);
+        m_timeGrid->hide();
         rebuildDates();
+    }
+
+    void MonthCalendarWidget::setViewMode(const CalendarViewMode mode)
+    {
+        if (mode == m_viewMode)
+            return;
+        m_viewMode = mode;
+        m_displayedMonth = QDate{m_selectedDate.year(), m_selectedDate.month(), 1};
+        m_gridHost->setVisible(mode == CalendarViewMode::Month);
+        m_timeGrid->setVisible(mode != CalendarViewMode::Month);
+        rebuildDates();
+        notifyAccessibilityGridChanged();
+        Q_EMIT viewModeChanged(mode);
+    }
+
+    void MonthCalendarWidget::showDate(const QDate& date)
+    {
+        if (!date.isValid())
+            return;
+        // A month view shows the date's own month, not a neighbouring month whose grid spills
+        // over onto it.
+        if (m_viewMode == CalendarViewMode::Month)
+            setDisplayedMonth(date);
+        selectDate(date);
     }
 
     void MonthCalendarWidget::setLocale(const QLocale& locale)
@@ -1405,6 +1427,10 @@ namespace javelin::gui::calendar
             Q_EMIT calendarManagerChangesSaved(std::move(colorChanges), std::move(alertChanges));
     }
 
+    CalendarViewMode MonthCalendarWidget::viewMode() const
+    {
+        return m_viewMode;
+    }
     QDate MonthCalendarWidget::displayedMonth() const
     {
         return m_displayedMonth;
@@ -1413,13 +1439,19 @@ namespace javelin::gui::calendar
     {
         return m_selectedDate;
     }
+    QDate MonthCalendarWidget::anchorDate() const
+    {
+        // The month grid stays on its displayed month while the selection visits adjacent-month
+        // cells; the week and day views follow the selection.
+        return m_viewMode == CalendarViewMode::Month ? m_displayedMonth : m_selectedDate;
+    }
     QDate MonthCalendarWidget::visibleStart() const
     {
-        return cellDate(0);
+        return calendarVisibleRange(m_viewMode, anchorDate(), m_locale).start;
     }
     QDate MonthCalendarWidget::visibleEnd() const
     {
-        return cellDate(41).addDays(1);
+        return calendarVisibleRange(m_viewMode, anchorDate(), m_locale).end;
     }
     QDate MonthCalendarWidget::cellDate(const int index) const
     {
@@ -1447,21 +1479,32 @@ namespace javelin::gui::calendar
         return m_calendarMenu;
     }
 
-    void MonthCalendarWidget::showPreviousMonth()
+    void MonthCalendarWidget::showPrevious()
     {
-        setDisplayedMonth(m_displayedMonth.addMonths(-1));
+        if (m_viewMode == CalendarViewMode::Month)
+            setDisplayedMonth(m_displayedMonth.addMonths(-1));
+        else
+            selectDate(calendarSteppedDate(m_viewMode, m_selectedDate, -1));
     }
     void MonthCalendarWidget::createEvent()
     {
         const QDateTime start{m_selectedDate, QTime{9, 0}};
         Q_EMIT emptyTimeActivated(start, start.addSecs(60 * 60));
     }
-    void MonthCalendarWidget::showNextMonth()
+    void MonthCalendarWidget::showNext()
     {
-        setDisplayedMonth(m_displayedMonth.addMonths(1));
+        if (m_viewMode == CalendarViewMode::Month)
+            setDisplayedMonth(m_displayedMonth.addMonths(1));
+        else
+            selectDate(calendarSteppedDate(m_viewMode, m_selectedDate, 1));
     }
     void MonthCalendarWidget::showToday()
     {
+        if (m_viewMode != CalendarViewMode::Month)
+        {
+            selectDate(QDate::currentDate());
+            return;
+        }
         const auto previousSelection = m_selectedDate;
         const auto previousMonth = m_displayedMonth;
         m_selectedDate = QDate::currentDate();
@@ -1478,7 +1521,7 @@ namespace javelin::gui::calendar
     void MonthCalendarWidget::showDatePicker()
     {
         QDialog dialog{this};
-        dialog.setWindowTitle(i18n("Go to Month"));
+        dialog.setWindowTitle(i18n("Go to Date"));
         auto* layout = new QVBoxLayout(&dialog);
         auto* picker = new KDatePicker(m_selectedDate, &dialog);
         picker->setAccessibleName(i18n("Date to show"));
@@ -1490,7 +1533,7 @@ namespace javelin::gui::calendar
         layout->addWidget(buttons);
         if (dialog.exec() != QDialog::Accepted)
             return;
-        selectDate(picker->date());
+        showDate(picker->date());
     }
 
     void MonthCalendarWidget::setSelectedDateFromAgenda(const QDate& date)
@@ -1511,12 +1554,12 @@ namespace javelin::gui::calendar
             days = 7;
         else if (event->key() == Qt::Key_PageUp)
         {
-            showPreviousMonth();
+            showPrevious();
             return;
         }
         else if (event->key() == Qt::Key_PageDown)
         {
-            showNextMonth();
+            showNext();
             return;
         }
         else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
@@ -1535,7 +1578,7 @@ namespace javelin::gui::calendar
     void MonthCalendarWidget::focusInEvent(QFocusEvent* event)
     {
         QWidget::focusInEvent(event);
-        if (!QAccessible::isActive())
+        if (!QAccessible::isActive() || m_viewMode != CalendarViewMode::Month)
             return;
         if (auto* cell = cellForDate(m_selectedDate); cell != nullptr)
         {
@@ -1547,7 +1590,9 @@ namespace javelin::gui::calendar
     void MonthCalendarWidget::resizeEvent(QResizeEvent* event)
     {
         QWidget::resizeEvent(event);
-        scheduleEventPresentationUpdate();
+        // The time grid lays itself out; only month cells choose how many events fit.
+        if (m_viewMode == CalendarViewMode::Month)
+            scheduleEventPresentationUpdate();
     }
 
     void MonthCalendarWidget::changeEvent(QEvent* event)
@@ -1575,7 +1620,7 @@ namespace javelin::gui::calendar
 
     void MonthCalendarWidget::rebuildDates()
     {
-        m_title->setText(m_locale.toString(m_displayedMonth, QStringLiteral("MMMM yyyy")));
+        m_title->setText(calendarViewTitle(m_viewMode, anchorDate(), m_locale));
         const auto firstDay = static_cast<int>(m_locale.firstDayOfWeek());
         for (int column = 0; column < 7; ++column)
         {
@@ -1584,11 +1629,15 @@ namespace javelin::gui::calendar
             header->setText(m_locale.dayName(day, QLocale::ShortFormat));
             header->setAccessibleName(m_locale.dayName(day, QLocale::LongFormat));
         }
-        for (int index = 0; index < 42; ++index)
+        if (m_viewMode == CalendarViewMode::Month)
         {
-            const auto date = cellDate(index);
-            m_cells[static_cast<std::size_t>(index)]->setDate(
-                date, date.month() != m_displayedMonth.month(), date == m_selectedDate, m_locale);
+            for (int index = 0; index < 42; ++index)
+            {
+                const auto date = cellDate(index);
+                m_cells[static_cast<std::size_t>(index)]->setDate(
+                    date, date.month() != m_displayedMonth.month(), date == m_selectedDate,
+                    m_locale);
+            }
         }
         updateEventPresentation();
         Q_EMIT visibleIntervalChanged(visibleStart(), visibleEnd());
@@ -1596,6 +1645,15 @@ namespace javelin::gui::calendar
 
     void MonthCalendarWidget::updateEventPresentation()
     {
+        if (m_viewMode != CalendarViewMode::Month)
+        {
+            const auto range = calendarVisibleRange(m_viewMode, anchorDate(), m_locale);
+            std::vector<QDate> days;
+            for (auto day = range.start; day < range.end; day = day.addDays(1))
+                days.push_back(day);
+            m_timeGrid->setPresentation(std::move(days), m_selectedDate, m_locale, m_events);
+            return;
+        }
         for (int index = 0; index < 42; ++index)
         {
             const auto date = cellDate(index);
@@ -1633,11 +1691,17 @@ namespace javelin::gui::calendar
 
         const auto gridChanged = date < visibleStart() || date >= visibleEnd();
         m_selectedDate = date;
+        if (m_viewMode != CalendarViewMode::Month)
+            m_displayedMonth = QDate{date.year(), date.month(), 1};
         if (gridChanged)
         {
             m_displayedMonth = QDate{date.year(), date.month(), 1};
             rebuildDates();
             notifyAccessibilityGridChanged();
+        }
+        else if (m_viewMode != CalendarViewMode::Month)
+        {
+            m_timeGrid->setSelectedDate(date);
         }
         else
         {
@@ -1665,7 +1729,7 @@ namespace javelin::gui::calendar
 
     void MonthCalendarWidget::notifyAccessibilityGridChanged()
     {
-        if (!QAccessible::isActive())
+        if (!QAccessible::isActive() || m_viewMode != CalendarViewMode::Month)
             return;
 
         QAccessibleEvent nameChanged{m_gridHost, QAccessible::NameChanged};
@@ -1685,7 +1749,7 @@ namespace javelin::gui::calendar
 
     void MonthCalendarWidget::notifyAccessibilitySelectionChanged()
     {
-        if (!QAccessible::isActive())
+        if (!QAccessible::isActive() || m_viewMode != CalendarViewMode::Month)
             return;
 
         QAccessibleEvent selectionChanged{m_gridHost, QAccessible::SelectionWithin};

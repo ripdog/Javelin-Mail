@@ -90,7 +90,8 @@ TEST_CASE("main window state round-trips every tab type")
     });
     expected.tabs.emplace_back(PersistedCalendarTab{
         .common = {.title = QStringLiteral("Calendar"), .selection = {}},
-        .displayedMonth = QDate{2026, 7, 1},
+        .position = {.mode = javelin::gui::calendar::CalendarViewMode::Day,
+                     .date = QDate{2026, 7, 14}},
     });
 
     const auto actual = deserializeMainWindowState(serializeMainWindowState(expected), {});
@@ -130,7 +131,26 @@ TEST_CASE("main window state round-trips every tab type")
     CHECK(contacts.view.filter == QStringLiteral("Ada"));
     CHECK((contacts.view.selectedContactKeys == std::vector<std::string>{"one", "two"}));
     const auto& calendar = std::get<PersistedCalendarTab>(actual.tabs[4]);
-    CHECK((calendar.displayedMonth == QDate{2026, 7, 1}));
+    CHECK(calendar.position.mode == javelin::gui::calendar::CalendarViewMode::Day);
+    CHECK((calendar.position.date == QDate{2026, 7, 14}));
+}
+
+TEST_CASE("calendar tab state presents the month view when the stored mode is unknown")
+{
+    const QVariantMap settings{
+        {QStringLiteral("tabs/size"), 1},
+        {QStringLiteral("tabs/1/type"), QStringLiteral("calendar")},
+        {QStringLiteral("tabs/1/title"), QStringLiteral("Calendar")},
+        {QStringLiteral("tabs/1/viewMode"), QStringLiteral("fortnight")},
+        {QStringLiteral("tabs/1/displayedDate"), QStringLiteral("2026-08-05")},
+    };
+
+    const auto state = deserializeMainWindowState(encodeSettings(settings), {});
+
+    REQUIRE(state.tabs.size() == 1);
+    const auto& calendar = std::get<PersistedCalendarTab>(state.tabs.front());
+    CHECK(calendar.position.mode == javelin::gui::calendar::CalendarViewMode::Month);
+    CHECK((calendar.position.date == QDate{2026, 8, 5}));
 }
 
 TEST_CASE("main window state presents the wide layout when none is stored or it is unknown")
@@ -174,7 +194,7 @@ TEST_CASE("main window state accepts legacy account keys on workspace tabs")
         {QStringLiteral("tabs/2/type"), QStringLiteral("calendar")},
         {QStringLiteral("tabs/2/accountId"), QStringLiteral("legacy-calendar-account")},
         {QStringLiteral("tabs/2/title"), QStringLiteral("Calendar")},
-        {QStringLiteral("tabs/2/displayedMonth"), QStringLiteral("2026-08-01")},
+        {QStringLiteral("tabs/2/displayedDate"), QStringLiteral("2026-08-01")},
     };
 
     const auto state = deserializeMainWindowState(encodeSettings(settings), {});
@@ -182,7 +202,7 @@ TEST_CASE("main window state accepts legacy account keys on workspace tabs")
     REQUIRE(state.tabs.size() == 2);
     CHECK(std::holds_alternative<PersistedContactsTab>(state.tabs[0]));
     const auto& calendar = std::get<PersistedCalendarTab>(state.tabs[1]);
-    CHECK((calendar.displayedMonth == QDate{2026, 8, 1}));
+    CHECK((calendar.position.date == QDate{2026, 8, 1}));
 }
 
 TEST_CASE("main window state rejects account-bound tabs without an account")

@@ -498,10 +498,13 @@ namespace javelin::gui::shell
         QMenu* m_contactAddressBooksMenu = nullptr;
         QAction* m_contactRefreshAction = nullptr;
         QAction* m_calendarNewEventAction = nullptr;
-        QAction* m_calendarPreviousMonthAction = nullptr;
+        QAction* m_calendarPreviousAction = nullptr;
         QAction* m_calendarTodayAction = nullptr;
-        QAction* m_calendarGoToMonthAction = nullptr;
-        QAction* m_calendarNextMonthAction = nullptr;
+        QAction* m_calendarGoToDateAction = nullptr;
+        QAction* m_calendarNextAction = nullptr;
+        QAction* m_calendarDayViewAction = nullptr;
+        QAction* m_calendarWeekViewAction = nullptr;
+        QAction* m_calendarMonthViewAction = nullptr;
         QAction* m_calendarListAction = nullptr;
         QAction* m_calendarRefreshAction = nullptr;
         javelin::jmap::query::EmailListSort& m_emailListSort;
