@@ -32,7 +32,8 @@ namespace javelin::gui::shell
         setCentralWidget(m_reader);
         m_content = new MessageReaderContentBinding(
             *m_reader, services.messageViewReader, services.contentPort, services.mailEvents, this);
-        connectMessageReaderCommands(*m_reader, services.files, services.commands);
+        connectMessageReaderCommands(*m_reader, services.files, services.commands,
+                                     services.compose);
 
         const auto actions = javelin::gui::messageview::createMessageReaderActions(*m_reader, this);
         for (auto* action : actions.all())

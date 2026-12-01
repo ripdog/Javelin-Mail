@@ -13,8 +13,10 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QLocale>
+#include <QPointer>
 #include <QTimeZone>
 #include <QTimer>
+#include <QUuid>
 
 #include <algorithm>
 #include <chrono>
@@ -581,51 +583,63 @@ namespace javelin::app
             return;
         auto candidate = found->second;
         m_candidates.erase(found);
-        auto eventKey =
-            candidate.ownerAccountId + '\n' + candidate.accountId + '\n' + candidate.eventId;
-        const auto [queue, inserted] = m_pendingDismissals.try_emplace(eventKey);
-        queue->second.push_back(std::move(candidate));
+        queueAlertResponse({.candidate = std::move(candidate), .snoozedUntil = std::nullopt});
+    }
+
+    void CalendarNotificationService::queueAlertResponse(AlertResponse response)
+    {
+        // Each acknowledgement is a compare-and-swap on the account-wide CalendarEvent state, so
+        // responses in one account are sent one at a time rather than racing each other.
+        auto accountKey = response.candidate.ownerAccountId + '\n' + response.candidate.accountId;
+        const auto [queue, inserted] = m_pendingAlertResponses.try_emplace(accountKey);
+        queue->second.push_back(std::move(response));
         if (!inserted)
             return;
-        QCoro::connect(drainDismissals(std::move(eventKey)), this, []() {});
+        QCoro::connect(drainAlertResponses(std::move(accountKey)), this, []() {});
     }
 
-    QCoro::Task<void> CalendarNotificationService::drainDismissals(std::string eventKey)
+    QCoro::Task<void> CalendarNotificationService::drainAlertResponses(std::string accountKey)
     {
+        // The connection drops the continuation, not this coroutine, when the service is destroyed.
+        const QPointer<CalendarNotificationService> self{this};
         while (true)
         {
-            auto& queue = m_pendingDismissals[eventKey];
+            auto& queue = m_pendingAlertResponses[accountKey];
             if (queue.empty())
                 break;
-            auto candidate = std::move(queue.front());
+            auto response = std::move(queue.front());
             queue.pop_front();
-            co_await synchronizeDismissal(std::move(candidate));
+            co_await synchronizeAlertResponse(std::move(response));
+            if (!self)
+                co_return;
         }
-        m_pendingDismissals.erase(eventKey);
+        m_pendingAlertResponses.erase(accountKey);
     }
 
-    QCoro::Task<void> CalendarNotificationService::synchronizeDismissal(
-        javelin::jmap::cache::CalendarNotificationCandidate candidate)
+    QCoro::Task<void> CalendarNotificationService::synchronizeAlertResponse(AlertResponse response)
     {
+        const auto& candidate = response.candidate;
         std::optional<javelin::jmap::calendar::CalendarEvent> event;
         javelin::jmap::cache::CalendarRepository repository{m_connection};
         const auto cached = repository.findEvent(candidate.accountId, candidate.eventId);
         if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&cached))
         {
-            qWarning().noquote() << "Read calendar reminder event for dismissal:" << error->message;
+            qWarning().noquote() << "Read calendar reminder event:" << error->message;
             co_return;
         }
         event = std::get<std::optional<javelin::jmap::calendar::CalendarEvent>>(cached);
 
         if (!event && candidate.pushedAlert)
         {
+            const QPointer<CalendarNotificationService> self{this};
             auto authoritative = co_await m_calendarEvents.getAuthoritativeCalendarEvent(
                 candidate.ownerAccountId, candidate.accountId, candidate.eventId,
                 candidate.pushedAlert->uid);
+            if (!self)
+                co_return;
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&authoritative))
             {
-                qWarning().noquote()
-                    << "Fetch calendar reminder event for dismissal:" << error->message;
+                qWarning().noquote() << "Fetch calendar reminder event:" << error->message;
                 co_return;
             }
             const auto& result =
@@ -637,19 +651,31 @@ namespace javelin::app
         if (!event)
             co_return;
 
+        const javelin::jmap::calendar::UtcInstant acknowledgedAt{
+            .value = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString()};
+        auto changed =
+            javelin::jmap::calendar::dismissAlert(*event, candidate.alert, acknowledgedAt);
+        if (response.snoozedUntil.has_value())
+            changed = javelin::jmap::calendar::snoozeAlert(
+                *event, candidate.alert, acknowledgedAt,
+                {.value = response.snoozedUntil->toUTC().toString(Qt::ISODate).toStdString()},
+                QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString());
+        if (changed == *event)
+            co_return;
         auto result = co_await m_calendarEvents.updateCalendarEvent(
             candidate.ownerAccountId,
             {.accountId = candidate.accountId,
-             .event = javelin::jmap::calendar::acknowledgeAlert(
-                 std::move(*event), candidate.alert,
-                 {.value =
-                      QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString()}),
+             .event = std::move(changed),
+             .base = std::move(*event),
              .operationGroupId = std::nullopt,
              .ifInState = std::nullopt,
              .materialization = std::nullopt},
             javelin::app::undo::CommandOrigin::SystemChild);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
-            qWarning().noquote() << "Synchronize calendar reminder dismissal:" << error->message;
+            qWarning().noquote() << (response.snoozedUntil.has_value()
+                                         ? "Synchronize calendar reminder snooze:"
+                                         : "Synchronize calendar reminder dismissal:")
+                                 << error->message;
         co_return;
     }
 
@@ -666,9 +692,16 @@ namespace javelin::app
             qWarning().noquote() << error->message;
             return;
         }
+        // The local snooze covers the interval until the server has the snooze alert; once the
+        // original alert is acknowledged there, the snooze alert replaces it.
+        std::optional<javelin::jmap::cache::CalendarNotificationCandidate> candidate;
+        if (found != m_candidates.end() && !found->second.ownerAccountId.empty())
+            candidate = found->second;
         m_candidates.erase(keyValue);
         if (pushedAlert)
             schedulePushedAlertRetry(until);
+        if (candidate.has_value())
+            queueAlertResponse({.candidate = std::move(*candidate), .snoozedUntil = until});
     }
 
     void CalendarNotificationService::scan()

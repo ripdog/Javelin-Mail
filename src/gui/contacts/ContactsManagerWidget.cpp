@@ -69,6 +69,9 @@ namespace javelin::gui::contacts
 {
     namespace
     {
+        // Person, organization, and group; further kinds are added per loaded card.
+        constexpr int standardContactKindCount = 3;
+
         [[nodiscard]] std::string contactSelectionKey(const std::string_view accountId,
                                                       const std::string_view contactId)
         {
@@ -2439,9 +2442,17 @@ namespace javelin::gui::contacts
                                  i18n("This contact document cannot be edited."));
             return;
         }
-        int kindIndex = m_kindEdit->findData(QString::fromStdString(editorData->kind));
+        // Kinds beyond the three the editor models, such as "device" or "location", stay
+        // selectable as themselves so a save never rewrites them.
+        while (m_kindEdit->count() > standardContactKindCount)
+            m_kindEdit->removeItem(m_kindEdit->count() - 1);
+        const auto kind = QString::fromStdString(editorData->kind);
+        int kindIndex = kind.isEmpty() ? 0 : m_kindEdit->findData(kind);
         if (kindIndex < 0)
-            kindIndex = 0;
+        {
+            m_kindEdit->addItem(kind, kind);
+            kindIndex = m_kindEdit->count() - 1;
+        }
         m_kindEdit->setCurrentIndex(kindIndex);
         if (editorData->kind == "group")
             m_groupContactDetailsToggle->setChecked(false);
@@ -2455,6 +2466,7 @@ namespace javelin::gui::contacts
         m_birthdayEdit->setBirthday(editorData->birthday);
         m_notesEdit->setPlainText(QString::fromStdString(editorData->notes));
         m_documentEdit->setPlainText(document);
+        m_editorBaseDocument = document.toStdString();
         const bool hasPhoto =
             javelin::jmap::contacts::contactPhoto(document.toStdString()).has_value();
         m_removePhotoButton->setEnabled(hasPhoto);
@@ -2678,6 +2690,7 @@ namespace javelin::gui::contacts
             .accountId = accountId,
             .contactId = contactId,
             .contact = std::move(editor),
+            .baseDocument = m_editorBaseDocument,
         };
         const auto owner = ownerAccountId(command.accountId).value_or(std::string{});
         setBusy(true);
@@ -3238,6 +3251,7 @@ namespace javelin::gui::contacts
             javelin::app::UpdateAddressBookCommand{
                 .accountId = std::move(accountId),
                 .addressBook = dialog.value(),
+                .base = std::move(book),
             },
             i18n("Updating address book…"));
     }
@@ -3278,11 +3292,13 @@ namespace javelin::gui::contacts
     {
         if (!canSetAddressBookSubscription(accountId, book, subscribed))
             return;
-        book.isSubscribed = subscribed;
+        auto subscription = book;
+        subscription.isSubscribed = subscribed;
         applyAddressBookMutation(
             javelin::app::UpdateAddressBookCommand{
                 .accountId = std::move(accountId),
-                .addressBook = std::move(book),
+                .addressBook = std::move(subscription),
+                .base = std::move(book),
             },
             i18n("Updating subscription…"));
     }

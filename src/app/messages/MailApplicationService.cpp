@@ -7,6 +7,7 @@
 #include "app/MailQueryApplicationService.h"
 #include "app/MessageContentApplicationService.h"
 #include "app/SieveApplicationService.h"
+#include "app/SieveScriptPresentation.h"
 
 #include "app/ApplicationErrorCoordinator.h"
 #include "app/EmailMutationBatchSubmitter.h"
@@ -26,6 +27,7 @@
 #include "jmap/api/CalendarMethods.h"
 #include "jmap/api/MethodCaller.h"
 #include "jmap/api/SessionRefreshClient.h"
+#include "jmap/api/Transport.h"
 #include "jmap/cache/AccountRepository.h"
 #include "jmap/cache/CalendarRepository.h"
 #include "jmap/cache/ContactRepository.h"
@@ -1034,6 +1036,7 @@ namespace javelin::app
             m_observedMailboxIds.erase(removedAccountId);
             m_notificationBaselineRetryAttempts.erase(removedAccountId);
             m_notificationBaselineRetriesPending.erase(removedAccountId);
+            m_knownSessionStates.erase(removedAccountId);
             Q_EMIT accountRemoved(QString::fromStdString(removedAccountId));
         }
         std::erase_if(m_configurations, [&configuredAccountIds](const auto& entry)
@@ -1119,7 +1122,7 @@ namespace javelin::app
             static_cast<void>(accountId);
             coordinator->networkBecameUnavailable();
         }
-        m_networkAccessManager.clearConnectionCache();
+        javelin::jmap::api::clearConnectionPool(m_networkAccessManager);
         Q_EMIT networkUnavailable();
     }
 
@@ -1130,7 +1133,7 @@ namespace javelin::app
         m_networkReachable = true;
         m_workScheduler.setNetworkReachable(true);
         m_errorCoordinator.networkBecameReachable();
-        m_networkAccessManager.clearConnectionCache();
+        javelin::jmap::api::clearConnectionPool(m_networkAccessManager);
         for (const auto& [accountId, coordinator] : m_coordinators)
         {
             static_cast<void>(accountId);
@@ -1226,12 +1229,50 @@ namespace javelin::app
         }
     }
 
-    void AccountRuntimeManager::startSessionRefresh(const std::string& ownerAccountId,
+    void AccountRuntimeManager::observeSessionState(const std::string& apiUrl,
+                                                    const std::string& sessionState)
+    {
+        for (const auto& [ownerAccountId, configuration] : m_configurations)
+        {
+            auto known = m_knownSessionStates.find(ownerAccountId);
+            if (known == m_knownSessionStates.end())
+            {
+                javelin::jmap::cache::SessionRepository sessions{m_databaseConnection};
+                const auto loaded = sessions.load(ownerAccountId);
+                const auto* session =
+                    std::get_if<std::optional<javelin::jmap::api::Session>>(&loaded);
+                if (session == nullptr || !session->has_value())
+                    continue;
+                known = m_knownSessionStates
+                            .emplace(ownerAccountId,
+                                     KnownSessionState{
+                                         .apiUrl = (*session)->apiUrl,
+                                         .fetchedState = (*session)->state,
+                                         .observedState = std::nullopt,
+                                     })
+                            .first;
+            }
+            if (known->second.apiUrl != apiUrl || known->second.fetchedState == sessionState ||
+                known->second.observedState == sessionState)
+                continue;
+            qInfo().noquote() << "JMAP Session state changed; refetching the Session"
+                              << QString::fromStdString(ownerAccountId)
+                              << QString::fromStdString(known->second.fetchedState)
+                              << QString::fromStdString(sessionState);
+            // Refetch once per observed state, so a server whose Session resource lags behind its
+            // method responses cannot cause a refresh loop. A skipped refetch leaves the state
+            // unobserved so a later response retries it.
+            if (startSessionRefresh(ownerAccountId, configuration.settings))
+                known->second.observedState = sessionState;
+        }
+    }
+
+    bool AccountRuntimeManager::startSessionRefresh(const std::string& ownerAccountId,
                                                     const AccountConnectionSettings& settings)
     {
         if (!m_networkReachable || !m_sessionRefreshesInFlight.insert(ownerAccountId).second)
         {
-            return;
+            return false;
         }
 
         const auto accountResult = m_accountRepository.findById(ownerAccountId);
@@ -1240,7 +1281,7 @@ namespace javelin::app
             m_sessionRefreshesInFlight.erase(ownerAccountId);
             qWarning().noquote() << "JMAP startup account identity lookup failed"
                                  << QString::fromStdString(ownerAccountId) << error->message;
-            return;
+            return true;
         }
         const auto& account =
             std::get<std::optional<javelin::jmap::cache::CachedAccount>>(accountResult);
@@ -1249,7 +1290,7 @@ namespace javelin::app
             m_sessionRefreshesInFlight.erase(ownerAccountId);
             qWarning().noquote() << "JMAP startup account has no remote identity"
                                  << QString::fromStdString(ownerAccountId);
-            return;
+            return true;
         }
 
         m_workScheduler.beginForegroundWork();
@@ -1275,6 +1316,23 @@ namespace javelin::app
                 }
 
                 m_errorCoordinator.reportSuccess(appliedSettings.connectionId);
+                if (const auto known = m_knownSessionStates.find(ownerAccountId);
+                    known != m_knownSessionStates.end())
+                {
+                    javelin::jmap::cache::SessionRepository sessions{m_databaseConnection};
+                    const auto loaded = sessions.load(ownerAccountId);
+                    const auto* session =
+                        std::get_if<std::optional<javelin::jmap::api::Session>>(&loaded);
+                    if (session != nullptr && session->has_value())
+                    {
+                        known->second.apiUrl = (*session)->apiUrl;
+                        known->second.fetchedState = (*session)->state;
+                    }
+                    else
+                    {
+                        m_knownSessionStates.erase(known);
+                    }
+                }
 
                 const auto& summary = std::get<javelin::jmap::SessionRefreshSummary>(result);
                 qInfo() << "JMAP startup session discovered"
@@ -1290,6 +1348,7 @@ namespace javelin::app
                 Q_EMIT sessionRefreshed(QString::fromStdString(ownerAccountId));
                 m_workScheduler.endForegroundWork();
             });
+        return true;
     }
 
     void
@@ -2839,9 +2898,16 @@ namespace javelin::app
             emails.push_back(*email);
         }
 
+        javelin::jmap::cache::AccountRepository accounts{m_databaseConnection};
+        const auto accountResult = accounts.findById(intent.accountId);
+        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&accountResult))
+            return javelin::jmap::OperationError{.message = error->message};
+        const auto& account =
+            std::get<std::optional<javelin::jmap::cache::CachedAccount>>(accountResult);
         auto planResult = planMailboxSelectionMutation(
             intent, emailIds, emails,
-            std::get<std::vector<javelin::jmap::cache::MailboxTreeItem>>(mailboxesResult));
+            std::get<std::vector<javelin::jmap::cache::MailboxTreeItem>>(mailboxesResult),
+            account.has_value() ? account->maxMailboxesPerEmail : std::nullopt);
         if (const auto* error = std::get_if<QString>(&planResult))
         {
             return javelin::jmap::OperationError{.message = *error};
@@ -5103,6 +5169,17 @@ namespace javelin::app
         return m_calendarMaterializationRepairRequiredOwners.contains(std::string{ownerAccountId});
     }
 
+    void
+    CalendarApplicationService::scheduleVisibleCalendarMaterialization(std::string ownerAccountId,
+                                                                       const bool repairRequired)
+    {
+        // The mutation is already accepted and committed, so its reply must not wait for the
+        // visible range to revalidate; the range refresh publishes its own cache commit.
+        QCoro::connect(
+            restoreVisibleCalendarMaterialization(std::move(ownerAccountId), repairRequired), this,
+            [] {});
+    }
+
     QCoro::Task<void>
     CalendarApplicationService::restoreVisibleCalendarMaterialization(std::string ownerAccountId,
                                                                       const bool repairRequired)
@@ -5267,7 +5344,7 @@ namespace javelin::app
                     std::get_if<javelin::jmap::cache::DatabaseError>(&committed))
                 co_return javelin::jmap::operationError(*historyError);
         }
-        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
+        scheduleVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Create calendar event"), std::move(result));
     }
@@ -5781,7 +5858,7 @@ namespace javelin::app
                     std::get_if<javelin::jmap::cache::DatabaseError>(&committed))
                 co_return javelin::jmap::operationError(*historyError);
         }
-        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
+        scheduleVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Update calendar event"), std::move(result));
     }
@@ -5812,7 +5889,7 @@ namespace javelin::app
             toLiveConnectionSettings(configuration->second.settings), ownerAccountId,
             std::move(command), projectionCommitted);
         const bool repairRequired = noteCalendarEventMutation(ownerAccountId, result);
-        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
+        scheduleVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Respond to calendar invitation"), std::move(result));
     }
@@ -5896,7 +5973,7 @@ namespace javelin::app
                     std::get_if<javelin::jmap::cache::DatabaseError>(&committed))
                 co_return javelin::jmap::operationError(*historyError);
         }
-        co_await restoreVisibleCalendarMaterialization(ownerAccountId, repairRequired);
+        scheduleVisibleCalendarMaterialization(ownerAccountId, repairRequired);
         co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
                                 i18n("Delete calendar event"), std::move(result));
     }
@@ -5911,11 +5988,16 @@ namespace javelin::app
                 .code = javelin::jmap::OperationErrorCode::AuthenticationRequired,
                 .message = accountSynchronizationNotConfigured(),
             };
-        co_return observeResult(
-            m_errorCoordinator, configuration->second.settings, ownerAccountId,
-            i18n("Load Sieve scripts"),
-            co_await m_sieveProtocolClient.list(
-                toLiveConnectionSettings(configuration->second.settings), ownerAccountId));
+        auto listed = co_await m_sieveProtocolClient.list(
+            toLiveConnectionSettings(configuration->second.settings), ownerAccountId);
+        // A refresh resolves ambiguous script mutations, which settles the history they blocked.
+        if (std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(listed))
+        {
+            if (const auto error = m_undoManager.settleBlockedOperations())
+                listed = javelin::jmap::operationError(*error);
+        }
+        co_return observeResult(m_errorCoordinator, configuration->second.settings, ownerAccountId,
+                                i18n("Load Sieve scripts"), std::move(listed));
     }
 
     QCoro::Task<javelin::jmap::sieve::SieveContentResult>
@@ -5983,7 +6065,7 @@ namespace javelin::app
                 .accountId = ownerAccountId,
                 .currentScriptId = script.id.empty() ? std::nullopt : std::optional{script.id},
                 .previousScriptId = std::nullopt,
-                .beforeName = script.id.empty() ? std::nullopt : std::optional{script.name},
+                .beforeName = script.id.empty() ? std::nullopt : script.name,
                 .beforeContent = std::move(beforeContent),
                 .afterName = script.name,
                 .afterContent = content.toStdString(),
@@ -5992,8 +6074,8 @@ namespace javelin::app
             };
             auto preparedResult = m_undoManager.prepareNormal(
                 script.id.empty()
-                    ? i18n("Create Sieve Script “%1”", QString::fromStdString(script.name))
-                    : i18n("Edit Sieve Script “%1”", QString::fromStdString(script.name)),
+                    ? i18n("Create Sieve Script “%1”", javelin::app::sieveScriptDisplayName(script))
+                    : i18n("Edit Sieve Script “%1”", javelin::app::sieveScriptDisplayName(script)),
                 javelin::app::undo::HistoryDomain::Mail, std::move(history), operationGroupId,
                 std::nullopt, origin);
             if (const auto* error =
@@ -6065,7 +6147,7 @@ namespace javelin::app
                 .activeScriptIdAfter = std::nullopt,
             };
             auto preparedResult = m_undoManager.prepareNormal(
-                i18n("Delete Sieve Script “%1”", QString::fromStdString(script.name)),
+                i18n("Delete Sieve Script “%1”", javelin::app::sieveScriptDisplayName(script)),
                 javelin::app::undo::HistoryDomain::Mail, std::move(history), operationGroupId,
                 std::nullopt, origin);
             if (const auto* error =
@@ -6140,8 +6222,10 @@ namespace javelin::app
                 .activeScriptIdAfter = activeAfter,
             };
             auto preparedResult = m_undoManager.prepareNormal(
-                active ? i18n("Activate Sieve Script “%1”", QString::fromStdString(script.name))
-                       : i18n("Deactivate Sieve Script “%1”", QString::fromStdString(script.name)),
+                active ? i18n("Activate Sieve Script “%1”",
+                              javelin::app::sieveScriptDisplayName(script))
+                       : i18n("Deactivate Sieve Script “%1”",
+                              javelin::app::sieveScriptDisplayName(script)),
                 javelin::app::undo::HistoryDomain::Mail, std::move(history), operationGroupId,
                 std::nullopt, origin);
             if (const auto* error =

@@ -1,4 +1,5 @@
 #include "daemon/DaemonBackgroundController.h"
+#include "daemon/NetworkReachabilityPolicy.h"
 
 #include "app/AccountRuntimeManager.h"
 #include "app/ApplicationErrorCoordinator.h"
@@ -29,6 +30,7 @@
 #include <QDBusConnection>
 #include <QDateTime>
 #include <QDebug>
+#include <QMetaEnum>
 #include <QNetworkInformation>
 
 #include <chrono>
@@ -63,11 +65,10 @@ namespace javelin::app
                 {
                     auto* networkInformation = QNetworkInformation::instance();
                     if (networkInformation != nullptr &&
-                        networkInformation->reachability() ==
-                            QNetworkInformation::Reachability::Online)
+                        reachabilityPermitsNetworkWork(networkInformation->reachability()))
                     {
                         qInfo() << QStringLiteral(
-                            "Resume fallback confirms global reachability; reconnecting accounts");
+                            "Resume fallback confirms network reachability; reconnecting accounts");
                         m_services.accountRuntimeManager().networkBecameReachable();
                     }
                 });
@@ -477,16 +478,19 @@ namespace javelin::app
                                  .arg(networkInformation->backendName());
         const auto applyReachability = [this](const QNetworkInformation::Reachability reachability)
         {
-            if (reachability == QNetworkInformation::Reachability::Online)
+            if (reachabilityPermitsNetworkWork(reachability))
             {
-                qInfo() << QStringLiteral(
-                    "Network became reachable; reconnecting account synchronization");
+                qInfo().noquote()
+                    << QStringLiteral("Network reachability is %1; reconnecting account "
+                                      "synchronization")
+                           .arg(QLatin1StringView{
+                               QMetaEnum::fromType<QNetworkInformation::Reachability>().valueToKey(
+                                   static_cast<quint64>(reachability))});
                 m_services.accountRuntimeManager().networkBecameReachable();
                 return;
             }
 
-            qInfo() << QStringLiteral(
-                "Network is not globally reachable; pausing account synchronization");
+            qInfo() << QStringLiteral("Network is disconnected; pausing account synchronization");
             m_services.accountRuntimeManager().networkBecameUnavailable();
         };
         connect(networkInformation, &QNetworkInformation::reachabilityChanged, this,
@@ -505,7 +509,7 @@ namespace javelin::app
         }
 
         qInfo() << QStringLiteral(
-            "System resumed; waiting for NetworkManager to report global reachability");
+            "System resumed; waiting for NetworkManager to report network reachability");
         m_resumeNetworkFallbackTimer.start();
     }
 

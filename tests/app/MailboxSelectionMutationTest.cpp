@@ -51,7 +51,7 @@ TEST_CASE("search move replaces all mailbox memberships", "[app][mailbox-mutatio
     };
 
     const auto result = javelin::app::planMailboxSelectionMutation(
-        intent, {"email-1"}, {email("email-1", {"inbox", "projects"})}, mailboxes);
+        intent, {"email-1"}, {email("email-1", {"inbox", "projects"})}, mailboxes, std::nullopt);
     REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
     const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
     REQUIRE(plan.mutations.size() == 1);
@@ -73,7 +73,8 @@ TEST_CASE("search copy preserves existing memberships and skips existing destina
 
     const auto result = javelin::app::planMailboxSelectionMutation(
         intent, {"email-1", "email-2"},
-        {email("email-1", {"inbox"}), email("email-2", {"inbox", "destination"})}, mailboxes);
+        {email("email-1", {"inbox"}), email("email-2", {"inbox", "destination"})}, mailboxes,
+        std::nullopt);
     REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
     const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
     REQUIRE(plan.mutations.size() == 1);
@@ -96,7 +97,8 @@ TEST_CASE("search archive removes Inbox and preserves other memberships", "[app]
 
     const auto result = javelin::app::planMailboxSelectionMutation(
         intent, {"email-1", "email-2"},
-        {email("email-1", {"inbox", "projects"}), email("email-2", {"projects"})}, mailboxes);
+        {email("email-1", {"inbox", "projects"}), email("email-2", {"projects"})}, mailboxes,
+        std::nullopt);
     REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
     const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
     REQUIRE(plan.mutations.size() == 1);
@@ -116,7 +118,7 @@ TEST_CASE("mailbox move removes only its explicit source", "[app][mailbox-mutati
     };
 
     const auto result = javelin::app::planMailboxSelectionMutation(
-        intent, {"email-1"}, {email("email-1", {"inbox", "projects"})}, mailboxes);
+        intent, {"email-1"}, {email("email-1", {"inbox", "projects"})}, mailboxes, std::nullopt);
     REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
     const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
     REQUIRE(plan.mutations.size() == 1);
@@ -136,7 +138,7 @@ TEST_CASE("mailbox move uses an explicit Email's resident mailboxes when view co
 
     const auto result = javelin::app::planMailboxSelectionMutation(
         intent, {"archived-child"}, {email("archived-child", {"archive", "destination"})},
-        mailboxes);
+        mailboxes, std::nullopt);
     REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
     const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
     REQUIRE(plan.mutations.size() == 1);
@@ -163,7 +165,7 @@ TEST_CASE("mixed-residency copies can target either selected mailbox",
         };
 
         const auto result = javelin::app::planMailboxSelectionMutation(
-            intent, {"inbox-email", "archive-email"}, selectedEmails, mailboxes);
+            intent, {"inbox-email", "archive-email"}, selectedEmails, mailboxes, std::nullopt);
         REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
         const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
         REQUIRE(plan.mutations.size() == 1);
@@ -189,7 +191,8 @@ TEST_CASE("search move applies per-Email residency across a mixed selection",
 
     const auto result = javelin::app::planMailboxSelectionMutation(
         intent, {"inbox-email", "archive-email"},
-        {email("inbox-email", {"inbox"}), email("archive-email", {"archive"})}, mailboxes);
+        {email("inbox-email", {"inbox"}), email("archive-email", {"archive"})}, mailboxes,
+        std::nullopt);
     REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
     const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
     REQUIRE(plan.mutations.size() == 1);
@@ -211,7 +214,8 @@ TEST_CASE("junk move uses an explicit Email's resident mailbox when view context
     };
 
     const auto result = javelin::app::planMailboxSelectionMutation(
-        intent, {"archived-child"}, {email("archived-child", {"archive"})}, mailboxes);
+        intent, {"archived-child"}, {email("archived-child", {"archive"})}, mailboxes,
+        std::nullopt);
     REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
     const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
     REQUIRE(plan.mutations.size() == 1);
@@ -233,7 +237,7 @@ TEST_CASE("mailbox mutation planning rejects insufficient rights before queuing"
     };
 
     const auto result = javelin::app::planMailboxSelectionMutation(
-        intent, {"email-1"}, {email("email-1", {"inbox"})}, restrictedMailboxes);
+        intent, {"email-1"}, {email("email-1", {"inbox"})}, restrictedMailboxes, std::nullopt);
     REQUIRE(std::holds_alternative<QString>(result));
     CHECK(std::get<QString>(result).contains(QStringLiteral("permission")));
 }
@@ -250,7 +254,7 @@ TEST_CASE("junk classification moves to Junk and replaces the not-junk keyword",
     };
 
     const auto result = javelin::app::planMailboxSelectionMutation(
-        intent, {"email-1"}, {email("email-1", {"inbox"}, {"$notjunk"})}, mailboxes);
+        intent, {"email-1"}, {email("email-1", {"inbox"}, {"$notjunk"})}, mailboxes, std::nullopt);
     REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
     const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
     REQUIRE(plan.mutations.size() == 1);
@@ -272,7 +276,8 @@ TEST_CASE("not-junk classification returns to Inbox and preserves unrelated memb
     };
 
     const auto result = javelin::app::planMailboxSelectionMutation(
-        intent, {"email-1"}, {email("email-1", {"junk", "projects"}, {"$junk"})}, mailboxes);
+        intent, {"email-1"}, {email("email-1", {"junk", "projects"}, {"$junk"})}, mailboxes,
+        std::nullopt);
     REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
     const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
     REQUIRE(plan.mutations.size() == 1);
@@ -294,7 +299,7 @@ TEST_CASE("not-junk classification does not require the junk keyword",
     };
 
     const auto result = javelin::app::planMailboxSelectionMutation(
-        intent, {"email-1"}, {email("email-1", {"junk"})}, mailboxes);
+        intent, {"email-1"}, {email("email-1", {"junk"})}, mailboxes, std::nullopt);
     REQUIRE(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
     const auto& plan = std::get<javelin::app::PlannedMailboxSelectionMutation>(result);
     REQUIRE(plan.mutations.size() == 1);
@@ -318,7 +323,7 @@ TEST_CASE("junk classification preflights keyword rights for every current mailb
     };
 
     const auto result = javelin::app::planMailboxSelectionMutation(
-        intent, {"email-1"}, {email("email-1", {"inbox"})}, restrictedMailboxes);
+        intent, {"email-1"}, {email("email-1", {"inbox"})}, restrictedMailboxes, std::nullopt);
     REQUIRE(std::holds_alternative<QString>(result));
     CHECK(std::get<QString>(result).contains(QStringLiteral("keywords")));
 }
@@ -338,7 +343,41 @@ TEST_CASE("search move preflights removal rights for every membership", "[app][m
 
     const auto result = javelin::app::planMailboxSelectionMutation(
         intent, {"email-1", "email-2"},
-        {email("email-1", {"projects"}), email("email-2", {"inbox"})}, restrictedMailboxes);
+        {email("email-1", {"projects"}), email("email-2", {"inbox"})}, restrictedMailboxes,
+        std::nullopt);
     REQUIRE(std::holds_alternative<QString>(result));
     CHECK(std::get<QString>(result).contains(QStringLiteral("Inbox")));
+}
+
+TEST_CASE("mailbox selection respects the account's mailboxes-per-Email limit",
+          "[app][mailbox-mutation][capability]")
+{
+    auto intent = javelin::app::MailboxSelectionMutationIntent{
+        .accountId = "account-1",
+        .selection = {javelin::app::SelectedEmail{.emailId = "email-1"}},
+        .operation = javelin::app::MailboxSelectionOperation::Copy,
+        .sourceMailboxId = "inbox",
+        .destinationMailboxId = "destination",
+    };
+    const std::vector<javelin::jmap::domain::Email> emails{email("email-1", {"inbox"})};
+
+    SECTION("copy beyond the limit is refused")
+    {
+        const auto result =
+            javelin::app::planMailboxSelectionMutation(intent, {"email-1"}, emails, mailboxes, 1);
+        CHECK(std::holds_alternative<QString>(result));
+    }
+    SECTION("copy within the limit is planned")
+    {
+        const auto result =
+            javelin::app::planMailboxSelectionMutation(intent, {"email-1"}, emails, mailboxes, 2);
+        CHECK(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
+    }
+    SECTION("move keeps the count and stays within a limit of one")
+    {
+        intent.operation = javelin::app::MailboxSelectionOperation::Move;
+        const auto result =
+            javelin::app::planMailboxSelectionMutation(intent, {"email-1"}, emails, mailboxes, 1);
+        CHECK(std::holds_alternative<javelin::app::PlannedMailboxSelectionMutation>(result));
+    }
 }

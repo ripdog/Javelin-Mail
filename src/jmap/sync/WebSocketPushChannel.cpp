@@ -9,6 +9,7 @@
 #include <QCoroTimer>
 
 #include <QElapsedTimer>
+#include <QHostAddress>
 #include <QLoggingCategory>
 #include <QNetworkRequest>
 #include <QScopeGuard>
@@ -56,8 +57,7 @@ namespace javelin::jmap::sync
         const PushEnable pushEnable{
             .type = "WebSocketPushEnable",
             .dataTypes = subscription.types,
-            .pushState = subscription.lastState.empty() ? std::nullopt
-                                                        : std::optional{subscription.lastState},
+            .pushState = resumeTokenFor(subscription.resumeToken, PushMechanism::WebSocket),
         };
         std::string encoded;
         if (glz::write_json(pushEnable, encoded))
@@ -66,9 +66,10 @@ namespace javelin::jmap::sync
     }
 
     WebSocketStateChangeSource::WebSocketStateChangeSource(std::string url, std::string accessToken,
-                                                           StateChangeStatusCallback statusCallback)
+                                                           StateChangeStatusCallback statusCallback,
+                                                           const WebSocketEndpointSecurity security)
         : m_url(std::move(url)), m_accessToken(std::move(accessToken)),
-          m_statusCallback(std::move(statusCallback))
+          m_statusCallback(std::move(statusCallback)), m_security(security)
     {
     }
 
@@ -91,6 +92,21 @@ namespace javelin::jmap::sync
                                         StateChangeCancellation& cancellation)
     {
         const QUrl endpoint{QString::fromStdString(m_url)};
+        const bool tls = endpoint.scheme().compare(QStringLiteral("wss"), Qt::CaseInsensitive) == 0;
+        const bool testLoopback =
+            m_security == WebSocketEndpointSecurity::AllowCleartextLoopbackForTesting &&
+            endpoint.scheme().compare(QStringLiteral("ws"), Qt::CaseInsensitive) == 0 &&
+            QHostAddress{endpoint.host()}.isLoopback();
+        if (!endpoint.isValid() || (!tls && !testLoopback))
+        {
+            // The bearer token must never be sent over a cleartext WebSocket.
+            qCWarning(logWebSocket) << "refusing a non-wss push endpoint" << endpoint.scheme();
+            co_return javelin::jmap::api::TransportError{
+                .code = javelin::jmap::api::TransportErrorCode::ResponseDecodingFailed,
+                .message = "The advertised JMAP WebSocket endpoint is not a valid wss URL.",
+                .httpStatus = std::nullopt,
+            };
+        }
         PushActivityTracker activity{m_statusCallback, endpoint,
                                      pushActivityTimeout(requestedPushPingInterval)};
         QWebSocket socket;
@@ -225,6 +241,8 @@ namespace javelin::jmap::sync
                          });
         pingTimer.start();
 
+        bool pushStateSent =
+            resumeTokenFor(subscription.resumeToken, PushMechanism::WebSocket).has_value();
         PushStreamSession stream{std::move(subscription), consumer};
         while (!cancellation.isCancelled())
         {
@@ -263,8 +281,7 @@ namespace javelin::jmap::sync
 
             std::string buffer = messages.front().toStdString();
             messages.pop_front();
-            auto parsed = parseWebSocketPushMessage(stream.subscription(),
-                                                    stream.summary().lastState, buffer);
+            auto parsed = parseWebSocketPushMessage(stream.subscription(), buffer);
             const bool parsedProtocolActivity = std::holds_alternative<PushPing>(parsed) ||
                                                 std::holds_alternative<StateChangeEvent>(parsed) ||
                                                 std::holds_alternative<CalendarAlertEvent>(parsed);
@@ -275,6 +292,29 @@ namespace javelin::jmap::sync
             {
                 qCWarning(logWebSocket).noquote()
                     << "invalid push message received" << QString::fromStdString(error->message);
+            }
+            if (const auto* rejected = std::get_if<PushStreamRequestRejected>(&outcome))
+            {
+                qCWarning(logWebSocket).noquote()
+                    << "push request rejected" << QString::fromStdString(rejected->message);
+                if (pushStateSent)
+                {
+                    // The server may not recognise a resumed pushState; enable push afresh once.
+                    pushStateSent = false;
+                    auto fresh = stream.subscription();
+                    fresh.resumeToken = std::nullopt;
+                    if (const auto retry = encodeWebSocketPushEnable(fresh))
+                    {
+                        socket.sendTextMessage(QString::fromStdString(*retry));
+                        continue;
+                    }
+                }
+                socket.close();
+                co_return javelin::jmap::api::TransportError{
+                    .code = javelin::jmap::api::TransportErrorCode::ResponseDecodingFailed,
+                    .message = rejected->message,
+                    .httpStatus = std::nullopt,
+                };
             }
         }
         socket.close();

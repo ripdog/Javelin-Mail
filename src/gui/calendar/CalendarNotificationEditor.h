@@ -60,6 +60,10 @@ namespace javelin::gui::calendar
         void updateEnabledState();
         void showAlerts(const Alerts& alerts);
         [[nodiscard]] Alerts eventAlertsFromRows() const;
+        [[nodiscard]] bool
+        isDefaultAcknowledgement(const std::string& id,
+                                 const javelin::jmap::calendar::Alert& alert) const;
+        [[nodiscard]] Alerts visibleEventAlerts() const;
         void captureEventAlerts();
 
         QCheckBox* m_useCalendarDefaults = nullptr;

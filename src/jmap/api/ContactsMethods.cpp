@@ -1,5 +1,7 @@
 #include "jmap/api/ContactsMethods.h"
 
+#include "jmap/api/PatchObject.h"
+
 #include <glaze/glaze.hpp>
 
 #include <utility>
@@ -309,9 +311,14 @@ namespace javelin::jmap::api
                         .value_or("{}")};
     }
 
-    ContactDocument addressBookUpdateDocument(const AddressBook& addressBook)
+    std::optional<ContactDocument> addressBookUpdateDocument(const AddressBook& current,
+                                                             const AddressBook& desired)
     {
-        return addressBookCreateDocument(addressBook);
+        auto patch = makePatchObject(addressBookCreateDocument(current).json,
+                                     addressBookCreateDocument(desired).json);
+        if (!std::holds_alternative<std::string>(patch))
+            return std::nullopt;
+        return ContactDocument{.json = std::get<std::string>(std::move(patch))};
     }
 
     std::optional<std::string> serializeAddressBookDocument(const AddressBook& addressBook)

@@ -102,6 +102,35 @@ namespace javelin::app
                     return launchAction<actions::ComposeCancelDeferredSend>(
                         id, m_services.composeCommandPort().cancelDeferredSend(sendId));
                 });
+        case actions::ComposeRefreshScheduledSends::id.value:
+            return dispatchDecoded<actions::ComposeRefreshScheduledSends>(
+                id, command,
+                [this, &id, &hydratedSettings](AccountConnectionSettings settings,
+                                               std::string accountId)
+                {
+                    auto hydrated = hydratedSettings(std::move(settings));
+                    if (const auto* reply = std::get_if<javelin::protocol::CommandReply>(&hydrated))
+                        return *reply;
+                    return launchAction<actions::ComposeRefreshScheduledSends>(
+                        id, m_services.composeCommandPort().refreshScheduledSends(
+                                std::get<AccountConnectionSettings>(std::move(hydrated)),
+                                std::move(accountId)));
+                });
+        case actions::ComposeCancelScheduledSend::id.value:
+            return dispatchDecoded<actions::ComposeCancelScheduledSend>(
+                id, command,
+                [this, &id,
+                 &hydratedSettings](AccountConnectionSettings settings,
+                                    javelin::jmap::submission::CancelScheduledSendRequest request)
+                {
+                    auto hydrated = hydratedSettings(std::move(settings));
+                    if (const auto* reply = std::get_if<javelin::protocol::CommandReply>(&hydrated))
+                        return *reply;
+                    return launchAction<actions::ComposeCancelScheduledSend>(
+                        id, m_services.composeCommandPort().cancelScheduledSend(
+                                std::get<AccountConnectionSettings>(std::move(hydrated)),
+                                std::move(request)));
+                });
         case actions::ComposeLoadWorkingCopy::id.value:
             return dispatchDecoded<actions::ComposeLoadWorkingCopy>(
                 id, command,

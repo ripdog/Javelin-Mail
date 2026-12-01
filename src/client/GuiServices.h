@@ -89,6 +89,7 @@ namespace javelin::app
     class RemoteSieveCommandPort;
     class RemoteUndoCommandPort;
     class RemoteWorkTaskPort;
+    class ScheduledSendRefreshAdapter;
     class SieveCommandPort;
     class IdentityCommandPort;
     class UndoCommandPort;
@@ -190,6 +191,7 @@ namespace javelin::app
         std::unique_ptr<RemoteMessageContentPort> m_messageContent;
         std::unique_ptr<RemoteMessageListMaterializationPort> m_materialization;
         std::unique_ptr<GuiMailApplicationEvents> m_mailEvents;
+        std::unique_ptr<ScheduledSendRefreshAdapter> m_scheduledSendRefresh;
         std::unique_ptr<MessageListSessionFactoryService> m_messageListSessions;
         std::unique_ptr<MessageNavigationCoordinator> m_messageNavigation;
         std::unique_ptr<RemoteUndoCommandPort> m_undoCommands;

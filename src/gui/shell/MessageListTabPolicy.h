@@ -13,6 +13,7 @@ namespace javelin::gui::shell
     {
         Mailbox,
         Search,
+        Outbox,
     };
 
     struct MessageListTabIdentity

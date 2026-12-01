@@ -31,11 +31,13 @@
 #include "jmap/cache/SessionRepository.h"
 #include "jmap/cache/SyncStateRepository.h"
 #include "jmap/cache/ThreadRepository.h"
+#include "jmap/query/EmailListSort.h"
 #include "jmap/sync/ConsistencyDomain.h"
 #include "jmap/sync/EmailMutationJournal.h"
 #include "jmap/sync/EmailMutationQueue.h"
 #include "jmap/sync/MailCacheRevision.h"
 #include "jmap/sync/MailCommitEffects.h"
+#include "jmap/sync/MailboxFetch.h"
 #include "jmap/sync/MailboxMutationJournal.h"
 #include "jmap/sync/MailboxQueryDescriptor.h"
 #include "jmap/sync/MailboxRefreshExecutor.h"
@@ -498,6 +500,27 @@ namespace javelin::jmap
                 co_return *error;
             }
             const auto& session = std::get<javelin::jmap::api::Session>(sessionResult);
+            // RFC 8620 §5.5: a sort the server does not advertise is rejected with unsupportedSort,
+            // so it fails here with the reason rather than as a generic method error.
+            const auto sortProperty = javelin::jmap::query::propertyName(sort.property);
+            const auto account = session.accounts.find(identity.remoteAccountId);
+            const auto* mailDetails =
+                account == session.accounts.end() ||
+                        !account->second.accountCapabilities.mailDetails.has_value()
+                    ? nullptr
+                    : &*account->second.accountCapabilities.mailDetails;
+            const bool sortSupported =
+                mailDetails != nullptr
+                    ? javelin::jmap::api::supportsEmailQuerySort(*mailDetails, sortProperty)
+                    : sortProperty == "receivedAt";
+            if (!sortSupported)
+            {
+                co_return OperationError{
+                    .code = OperationErrorCode::UnsupportedCapability,
+                    .message = QStringLiteral("This server cannot sort messages by %1.")
+                                   .arg(QString::fromStdString(sortProperty)),
+                };
+            }
 
             javelin::jmap::api::MethodCaller methodCaller{methodTransport};
             const auto apiRequestContext =
@@ -694,7 +717,10 @@ namespace javelin::jmap
             const auto settleCallError = [&](const OperationError& callError)
                 -> std::optional<javelin::jmap::cache::DatabaseError>
             {
-                const bool deterministic = !dispatched || callError.protocolType.has_value();
+                const bool deterministic =
+                    !dispatched ||
+                    (callError.protocolType.has_value() &&
+                     javelin::jmap::api::methodErrorLeftStateUnchanged(*callError.protocolType));
                 return deterministic
                            ? journal.reject(mutation, std::nullopt, callError.protocolType)
                            : journal.transition(mutation,
@@ -837,7 +863,10 @@ namespace javelin::jmap
             const auto settleCallError = [&](const OperationError& callError)
                 -> std::optional<javelin::jmap::cache::DatabaseError>
             {
-                const bool deterministic = !dispatched || callError.protocolType.has_value();
+                const bool deterministic =
+                    !dispatched ||
+                    (callError.protocolType.has_value() &&
+                     javelin::jmap::api::methodErrorLeftStateUnchanged(*callError.protocolType));
                 return deterministic
                            ? journal.reject(mutation, std::nullopt, callError.protocolType)
                            : journal.transition(mutation,
@@ -998,7 +1027,10 @@ namespace javelin::jmap
             const auto settleCallError = [&](const OperationError& callError)
                 -> std::optional<javelin::jmap::cache::DatabaseError>
             {
-                const bool deterministic = !dispatched || callError.protocolType.has_value();
+                const bool deterministic =
+                    !dispatched ||
+                    (callError.protocolType.has_value() &&
+                     javelin::jmap::api::methodErrorLeftStateUnchanged(*callError.protocolType));
                 return deterministic
                            ? journal.reject(mutation, std::nullopt, callError.protocolType)
                            : journal.transition(mutation,
@@ -1137,37 +1169,10 @@ namespace javelin::jmap
                                            std::string remoteAccountId,
                                            const javelin::jmap::api::Session& session)
         {
-            const auto request = javelin::jmap::api::mailboxGet({
-                .accountId = remoteAccountId,
-                .ids = std::nullopt,
-                .idsReference = std::nullopt,
-                .properties = std::nullopt,
-            });
-            if (!request.has_value())
-            {
-                co_return OperationError{
-                    .code = OperationErrorCode::InvalidRequest,
-                    .message = QStringLiteral("Failed to encode Mailbox/get."),
-                };
-            }
-            javelin::jmap::api::RequestBuilder builder;
-            builder.useCore().useMail();
-            const auto handle = builder.call(*request, "mailbox-create-reconcile");
             javelin::jmap::api::MethodCaller caller{transport};
-            auto result =
-                co_await caller.call(buildApiRequestContext(settings, accountId, session), builder);
-            if (const auto* error = std::get_if<javelin::jmap::api::TransportError>(&result))
-                co_return operationError(*error);
-            if (const auto* error = std::get_if<javelin::jmap::api::AuthError>(&result))
-                co_return operationError(*error);
-            if (const auto* error = std::get_if<javelin::jmap::api::ProtocolError>(&result))
-                co_return operationError(*error);
-            const javelin::jmap::api::ResponseReader reader{
-                std::get<javelin::jmap::api::ResponseEnvelope>(result)};
-            auto parsed = reader.require(handle);
-            if (const auto* error = std::get_if<javelin::jmap::api::ResponseReaderError>(&parsed))
-                co_return operationError(*error);
-            co_return std::get<javelin::jmap::api::MailboxGetResponse>(std::move(parsed));
+            co_return co_await javelin::jmap::sync::fetchAllMailboxes(
+                caller, buildApiRequestContext(settings, accountId, session),
+                std::move(remoteAccountId));
         }
 
     } // namespace
@@ -1509,11 +1514,18 @@ namespace javelin::jmap
         const auto& mailboxEnvelope =
             std::get<javelin::jmap::api::ResponseEnvelope>(mailboxEnvelopeResult);
         const javelin::jmap::api::ResponseReader mailboxReader{mailboxEnvelope};
-        const auto mailboxResult = mailboxReader.require(mailboxHandle);
+        auto mailboxResult = mailboxReader.require(mailboxHandle);
         if (const auto* error =
                 std::get_if<javelin::jmap::api::ResponseReaderError>(&mailboxResult))
         {
-            co_return operationError(*error);
+            if (!javelin::jmap::sync::isRequestTooLarge(*error))
+                co_return operationError(*error);
+            // More Mailboxes than one Mailbox/get may return: fetch them in bounded chunks.
+            auto chunked = co_await javelin::jmap::sync::fetchMailboxesInChunks(
+                methodCaller, apiRequestContext, remoteAccountId);
+            if (auto* chunkError = std::get_if<OperationError>(&chunked))
+                co_return std::move(*chunkError);
+            mailboxResult = std::get<javelin::jmap::api::MailboxGetResponse>(std::move(chunked));
         }
         const auto& parsedMailboxes =
             std::get<javelin::jmap::api::MailboxGetResponse>(mailboxResult);
@@ -2500,8 +2512,18 @@ namespace javelin::jmap
         const auto envelopeResult = co_await methodCaller.call(apiRequestContext, requestBuilder);
         if (const auto* error = std::get_if<javelin::jmap::api::TransportError>(&envelopeResult))
         {
-            if (const auto transitionError =
-                    transitionSubmittedMutations(javelin::jmap::sync::MutationStatus::Unknown))
+            // A request-level error proves the server processed none of the request
+            // (RFC 8620 §3.6.1). A limit may clear once the Session limits are refetched; the
+            // other request-level errors would reject the same request again.
+            const auto requestError = javelin::jmap::api::jmapRequestErrorType(*error);
+            if (requestError.has_value() && *requestError != "limit")
+            {
+                if (const auto rejectionError = rejectSubmittedMutations())
+                    co_return *rejectionError;
+            }
+            else if (const auto transitionError = transitionSubmittedMutations(
+                         requestError.has_value() ? javelin::jmap::sync::MutationStatus::Pending
+                                                  : javelin::jmap::sync::MutationStatus::Unknown))
             {
                 co_return *transitionError;
             }
@@ -2531,7 +2553,15 @@ namespace javelin::jmap
         const auto parsedResult = reader.require(setHandle);
         if (const auto* error = std::get_if<javelin::jmap::api::ResponseReaderError>(&parsedResult))
         {
-            if (error->code == javelin::jmap::api::ResponseReaderErrorCode::MethodError)
+            if (error->methodError.has_value() &&
+                javelin::jmap::api::methodErrorIsRetryable(error->methodError->type))
+            {
+                // The server changed nothing and may accept the same request later.
+                if (const auto transitionError =
+                        transitionSubmittedMutations(javelin::jmap::sync::MutationStatus::Pending))
+                    co_return *transitionError;
+            }
+            else if (javelin::jmap::api::isDefinitiveMethodError(*error))
             {
                 if (const auto rejectionError = rejectSubmittedMutations())
                     co_return *rejectionError;
@@ -2589,9 +2619,38 @@ namespace javelin::jmap
                                                         parsed.updated.end()};
         std::unordered_set<std::string> destroyedEmailIds{parsed.destroyed.begin(),
                                                           parsed.destroyed.end()};
-        std::unordered_set<std::string> failedEmailIds{parsed.notUpdated.begin(),
-                                                       parsed.notUpdated.end()};
-        failedEmailIds.insert(parsed.notDestroyed.begin(), parsed.notDestroyed.end());
+        // A `notFound` SetError is evidence that the Email no longer exists: a destroy reached
+        // its goal, and an update was rejected for an Email that must leave the cache.
+        std::unordered_set<std::string> failedEmailIds;
+        std::unordered_set<std::string> vanishedEmailIds;
+        std::unordered_map<std::string, std::string> failureMessages;
+        const auto failureMessage = [](const javelin::jmap::api::SetError& error)
+        {
+            return error.description.has_value() && !error.description->empty()
+                       ? "Email/set rejected the object (" + error.type + "): " + *error.description
+                       : "Email/set rejected the object (" + error.type + ").";
+        };
+        for (const auto& [emailId, error] : parsed.notUpdated)
+        {
+            qWarning().noquote() << "Email/set rejected an update"
+                                 << QString::fromStdString(accountId) << "email"
+                                 << QString::fromStdString(emailId) << "type"
+                                 << QString::fromStdString(error.type);
+            failedEmailIds.insert(emailId);
+            failureMessages.insert_or_assign(emailId, failureMessage(error));
+            if (error.type == "notFound")
+                vanishedEmailIds.insert(emailId);
+        }
+        for (const auto& [emailId, error] : parsed.notDestroyed)
+        {
+            if (error.type == "notFound")
+            {
+                destroyedEmailIds.insert(emailId);
+                continue;
+            }
+            failedEmailIds.insert(emailId);
+            failureMessages.insert_or_assign(emailId, failureMessage(error));
+        }
 
         javelin::jmap::sync::MailCommitEffects settlementEffects;
         bool vaultProjectionWorkQueued = false;
@@ -2600,6 +2659,7 @@ namespace javelin::jmap
             const bool accepted =
                 updatedEmailIds.contains(emailId) || destroyedEmailIds.contains(emailId);
             const bool rejected = failedEmailIds.contains(emailId);
+            const bool vanished = vanishedEmailIds.contains(emailId);
             if (!accepted && !rejected)
                 continue;
 
@@ -2613,15 +2673,15 @@ namespace javelin::jmap
                                     });
             if (rejected && membershipChanged)
                 vaultProjectionWorkQueued = true;
-            if (!accepted)
+            if (!accepted && !vanished)
                 continue;
 
             settlementEffects.emailObjectsChanged = true;
-            if (!membershipChanged)
+            if (!membershipChanged && !vanished)
                 continue;
 
             settlementEffects.mailboxMembershipChanged = true;
-            if (destroyedEmailIds.contains(emailId))
+            if (destroyedEmailIds.contains(emailId) || vanished)
                 settlementEffects.sourceIdentityChanged = true;
             for (const auto& action : actions)
             {
@@ -2639,8 +2699,8 @@ namespace javelin::jmap
         if (!parsed.notDestroyed.empty())
         {
             qWarning().noquote() << "Email/set permanent deletion rejected for ids"
-                                 << QString::fromStdString(parsed.notDestroyed.front()) << "count"
-                                 << static_cast<qulonglong>(parsed.notDestroyed.size());
+                                 << QString::fromStdString(parsed.notDestroyed.begin()->first)
+                                 << "count" << static_cast<qulonglong>(parsed.notDestroyed.size());
         }
 
         auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
@@ -2673,15 +2733,28 @@ namespace javelin::jmap
                 co_return javelin::jmap::operationError(*error);
             }
 
-            javelin::jmap::cache::SyncStateRepository states{*m_impl->databaseConnection};
-            const auto stateAdvanced = states.advanceIfCurrent(
-                transaction.cacheTransaction(),
-                {.accountId = accountId, .objectType = "Email", .queryKey = {}}, parsed.oldState,
-                parsed.newState);
-            if (const auto* error =
-                    std::get_if<javelin::jmap::cache::DatabaseError>(&stateAdvanced))
+            // Server-set changes reported in `updated` are not in the cache, so the cursor stays
+            // before them and the next Email/changes refetches those Emails.
+            if (parsed.updatedWithServerChanges.empty())
             {
-                co_return javelin::jmap::operationError(*error);
+                javelin::jmap::cache::SyncStateRepository states{*m_impl->databaseConnection};
+                const auto stateAdvanced = states.advanceIfCurrent(
+                    transaction.cacheTransaction(),
+                    {.accountId = accountId, .objectType = "Email", .queryKey = {}},
+                    parsed.oldState, parsed.newState);
+                if (const auto* error =
+                        std::get_if<javelin::jmap::cache::DatabaseError>(&stateAdvanced))
+                {
+                    co_return javelin::jmap::operationError(*error);
+                }
+            }
+            else
+            {
+                qInfo().noquote()
+                    << "Email/set reported server-set changes; keeping the Email state for refresh"
+                    << QString::fromStdString(accountId) << "email"
+                    << QString::fromStdString(parsed.updatedWithServerChanges.front()) << "count"
+                    << static_cast<qulonglong>(parsed.updatedWithServerChanges.size());
             }
         }
 
@@ -2696,6 +2769,12 @@ namespace javelin::jmap
             javelin::jmap::cache::MailboxRepository mailboxes{*m_impl->databaseConnection};
             if (const auto error = mailboxes.replaceAll(transaction.cacheTransaction(), accountId,
                                                         parsedMailboxes->list))
+                co_return javelin::jmap::operationError(*error);
+            // Active Mailbox mutations stay projected over the fetched snapshot.
+            javelin::jmap::sync::MailboxMutationJournal mailboxMutations{
+                *m_impl->databaseConnection, mailboxes};
+            if (const auto error =
+                    mailboxMutations.rebase(transaction.cacheTransaction(), accountId))
                 co_return javelin::jmap::operationError(*error);
             javelin::jmap::cache::SyncStateRepository states{*m_impl->databaseConnection};
             if (const auto error =
@@ -2774,6 +2853,18 @@ namespace javelin::jmap
                 if (const auto* error = std::get_if<OperationError>(&recordsResult))
                     co_return *error;
                 const auto& records = std::get<EmailMutationRecords>(recordsResult);
+                if (vanishedEmailIds.contains(emailId))
+                {
+                    const std::array vanished{emailId};
+                    if (const auto error = emailRepository.removeMany(
+                            transaction.cacheTransaction(), accountId, vanished))
+                    {
+                        co_return javelin::jmap::operationError(*error);
+                    }
+                    if (const auto error = compactSettledEmailMutations(transaction, records))
+                        co_return *error;
+                    continue;
+                }
                 auto reprojected = reprojectActiveEmailMutations(std::move(restored), records);
                 if (!uncachedEmailIds.contains(emailId))
                 {
@@ -2823,7 +2914,7 @@ namespace javelin::jmap
                 .mutationIds = std::move(mutationIds),
                 .accepted = accepted,
                 .error = failedEmailIds.contains(emailId)
-                             ? std::optional<std::string>{"Email/set rejected the object."}
+                             ? std::optional<std::string>{failureMessages.at(emailId)}
                              : std::nullopt,
             });
         }
@@ -3238,10 +3329,21 @@ namespace javelin::jmap
             };
         }
 
+        const auto& mailCapability = *account->second.accountCapabilities.mailDetails;
+        // RFC 8621 §1.3.1 maxSizeMailboxName counts UTF-8 octets.
+        if (mailCapability.maxSizeMailboxName.has_value() &&
+            name.size() > *mailCapability.maxSizeMailboxName)
+        {
+            co_return OperationError{
+                .code = OperationErrorCode::InvalidUserInput,
+                .message = QStringLiteral("The mailbox name is longer than this server allows."),
+            };
+        }
+
         javelin::jmap::cache::MailboxRepository repository{*m_impl->databaseConnection};
         if (!parentId.has_value())
         {
-            if (!account->second.accountCapabilities.mailDetails->mayCreateTopLevelMailbox)
+            if (!mailCapability.mayCreateTopLevelMailbox)
             {
                 co_return OperationError{
                     .code = OperationErrorCode::PermissionDenied,
@@ -3272,6 +3374,34 @@ namespace javelin::jmap
                         QStringLiteral("You do not have permission to create a child mailbox "
                                        "under this mailbox."),
                 };
+            }
+            // RFC 8621 §1.3.1 maxMailboxDepth is one more than the most ancestors a Mailbox may
+            // have; the new Mailbox has the parent and each of its ancestors.
+            if (mailCapability.maxMailboxDepth.has_value())
+            {
+                std::uint64_t ancestors = 1;
+                auto ancestorId = resolvedParent->parentId;
+                while (ancestorId.has_value() && ancestors < *mailCapability.maxMailboxDepth)
+                {
+                    const auto ancestor = repository.find(accountId, *ancestorId);
+                    if (const auto* error =
+                            std::get_if<javelin::jmap::cache::DatabaseError>(&ancestor))
+                        co_return operationError(*error);
+                    const auto& resolvedAncestor =
+                        std::get<std::optional<javelin::jmap::domain::Mailbox>>(ancestor);
+                    if (!resolvedAncestor.has_value())
+                        break;
+                    ++ancestors;
+                    ancestorId = resolvedAncestor->parentId;
+                }
+                if (ancestors + 1 > *mailCapability.maxMailboxDepth)
+                {
+                    co_return OperationError{
+                        .code = OperationErrorCode::InvalidUserInput,
+                        .message = QStringLiteral(
+                            "This server does not allow mailboxes nested this deeply."),
+                    };
+                }
             }
         }
 

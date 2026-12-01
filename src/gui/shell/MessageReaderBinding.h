@@ -23,6 +23,7 @@ namespace javelin::gui::messageview
 
 namespace javelin::gui::shell
 {
+    class ComposeTabController;
     class MessageCommandController;
     class MessageContentController;
     class MessageFileController;
@@ -58,9 +59,10 @@ namespace javelin::gui::shell
         MessageContentController* m_contentController = nullptr;
     };
 
-    /// Routes the commands a reader raises about its own message (attachments, source, junk) to
-    /// the shared controllers that carry them out.
+    /// Routes the commands a reader raises about its own message (attachments, source, junk,
+    /// scheduled send) to the shared controllers that carry them out.
     void connectMessageReaderCommands(javelin::gui::messageview::MessageViewContainer& reader,
                                       MessageFileController& files,
-                                      MessageCommandController& commands);
+                                      MessageCommandController& commands,
+                                      ComposeTabController& compose);
 } // namespace javelin::gui::shell

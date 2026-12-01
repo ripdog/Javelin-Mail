@@ -64,3 +64,31 @@ TEST_CASE("mailbox selection finds a mailbox by role")
     REQUIRE(inboxIndex.isValid());
     CHECK(inboxIndex.data(MailboxTreeModel::MailboxIdRole).toString() == QStringLiteral("inbox"));
 }
+
+TEST_CASE("the outbox row is found by account and never matches an account selection")
+{
+    QStandardItemModel model;
+    for (const auto& accountId : {QStringLiteral("first"), QStringLiteral("second")})
+    {
+        auto* outbox = new QStandardItem(QStringLiteral("Outbox"));
+        outbox->setData(accountId, MailboxTreeModel::AccountIdRole);
+        outbox->setData(QString{}, MailboxTreeModel::MailboxIdRole);
+        outbox->setData(true, MailboxTreeModel::OutboxRole);
+        // The outbox row precedes the account row so an account lookup must skip it.
+        model.appendRow(outbox);
+        auto* account = new QStandardItem(QStringLiteral("Account"));
+        account->setData(accountId, MailboxTreeModel::AccountIdRole);
+        account->setData(QString{}, MailboxTreeModel::MailboxIdRole);
+        model.appendRow(account);
+    }
+
+    const auto outbox = findOutboxIndex(model, QStringLiteral("second"));
+    REQUIRE(outbox.isValid());
+    CHECK(outbox.row() == 2);
+
+    const auto account =
+        findMailboxIndexForSelection(model, QStringLiteral("second"), std::nullopt);
+    REQUIRE(account.isValid());
+    CHECK(account.row() == 3);
+    CHECK_FALSE(findOutboxIndex(model, QStringLiteral("third")).isValid());
+}

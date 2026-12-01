@@ -39,26 +39,6 @@ namespace javelin::jmap::api::detail
         bool mayDelete = false;
     };
 
-    struct RawTrigger
-    {
-        std::string type;
-        std::string relativeTo = "start";
-        std::optional<std::string> offset;
-        std::optional<std::string> when;
-
-        bool operator==(const RawTrigger&) const = default;
-    };
-
-    struct RawAlert
-    {
-        std::string type;
-        std::string action;
-        RawTrigger trigger;
-        std::optional<std::string> acknowledged;
-
-        bool operator==(const RawAlert&) const = default;
-    };
-
     struct RawCalendar
     {
         std::string id;
@@ -70,8 +50,10 @@ namespace javelin::jmap::api::detail
         bool isVisible = true;
         bool isDefault = false;
         std::optional<std::string> timeZone;
-        std::unordered_map<std::string, RawAlert> defaultAlertsWithTime;
-        std::unordered_map<std::string, RawAlert> defaultAlertsWithoutTime;
+        // draft-ietf-jmap-calendars-26 §4: Id[Alert]|null. Alerts are decoded from their JSON so
+        // that unknown triggers and properties survive (RFC 8984 §4.5.2).
+        std::optional<std::unordered_map<std::string, glz::raw_json>> defaultAlertsWithTime;
+        std::optional<std::unordered_map<std::string, glz::raw_json>> defaultAlertsWithoutTime;
         RawCalendarRights myRights;
     };
 
@@ -182,21 +164,14 @@ namespace javelin::jmap::api::detail
         std::string name;
         std::optional<std::string> email;
         std::string calendarAddress;
-        std::string participationStatus;
+        // RFC 8984 §4.4.6: participationStatus defaults to "needs-action".
+        std::string participationStatus = "needs-action";
         std::unordered_map<std::string, bool> roles;
         bool expectReply = false;
         std::uint32_t scheduleSequence = 0;
         std::optional<std::string> scheduleUpdated;
 
         bool operator==(const RawParticipant&) const = default;
-    };
-
-    struct RawLocation
-    {
-        std::string type;
-        std::string name;
-
-        bool operator==(const RawLocation&) const = default;
     };
 
     struct RawEvent
@@ -209,7 +184,9 @@ namespace javelin::jmap::api::detail
         std::unordered_map<std::string, bool> calendarIds;
         std::string title;
         std::optional<std::string> description;
-        std::unordered_map<std::string, RawLocation> locations;
+        // RFC 8984 makes these maps optional; servers may serialize an absent map as null.
+        // Locations keep their whole JSON so properties outside the model survive writes.
+        std::optional<std::unordered_map<std::string, glz::raw_json>> locations;
         std::string start;
         std::string duration;
         std::optional<std::string> timeZone;
@@ -219,12 +196,12 @@ namespace javelin::jmap::api::detail
         std::optional<std::string> status;
         std::optional<std::string> organizerCalendarAddress;
         bool useDefaultAlerts = false;
-        std::unordered_map<std::string, RawAlert> alerts;
+        std::optional<std::unordered_map<std::string, glz::raw_json>> alerts;
         std::optional<std::string> utcStart;
         std::optional<std::string> utcEnd;
         std::optional<RawRecurrenceRule> recurrenceRule;
         std::optional<std::unordered_map<std::string, glz::raw_json>> recurrenceOverrides;
-        std::unordered_map<std::string, RawParticipant> participants;
+        std::optional<std::unordered_map<std::string, RawParticipant>> participants;
     };
 
     struct RawEventWrite
@@ -234,53 +211,28 @@ namespace javelin::jmap::api::detail
         std::unordered_map<std::string, bool> calendarIds;
         std::string title;
         std::optional<std::string> description;
-        std::optional<std::unordered_map<std::string, RawLocation>> locations;
+        std::optional<std::unordered_map<std::string, glz::raw_json>> locations;
         std::string start;
         std::string duration;
         std::optional<std::string> timeZone;
         bool showWithoutTime = false;
         bool isDraft = false;
+        std::optional<std::string> status;
+        std::optional<std::string> organizerCalendarAddress;
         bool useDefaultAlerts = false;
-        std::optional<std::unordered_map<std::string, RawAlert>> alerts;
+        std::optional<std::unordered_map<std::string, glz::raw_json>> alerts;
         std::optional<RawRecurrenceRule> recurrenceRule;
         std::optional<std::unordered_map<std::string, glz::raw_json>> recurrenceOverrides;
         std::optional<std::unordered_map<std::string, RawParticipant>> participants;
-
-        bool operator==(const RawEventWrite& other) const
-        {
-            const auto recurrenceOverridesEqual = [](const auto& left, const auto& right)
-            {
-                if (left.has_value() != right.has_value())
-                    return false;
-                if (!left)
-                    return true;
-                if (left->size() != right->size())
-                    return false;
-                for (const auto& [id, patch] : *left)
-                {
-                    const auto found = right->find(id);
-                    if (found == right->end() || found->second.str != patch.str)
-                        return false;
-                }
-                return true;
-            };
-            return type == other.type && uid == other.uid && calendarIds == other.calendarIds &&
-                   title == other.title && description == other.description &&
-                   locations == other.locations && start == other.start &&
-                   duration == other.duration && timeZone == other.timeZone &&
-                   showWithoutTime == other.showWithoutTime && isDraft == other.isDraft &&
-                   useDefaultAlerts == other.useDefaultAlerts && alerts == other.alerts &&
-                   recurrenceRule == other.recurrenceRule &&
-                   recurrenceOverridesEqual(recurrenceOverrides, other.recurrenceOverrides) &&
-                   participants == other.participants;
-        }
     };
 
     struct RawEventGetResponse
     {
         std::string accountId;
         std::string state;
-        std::vector<RawEvent> list;
+        // Each event is decoded twice: into RawEvent, and as a document whose unmodelled
+        // members the model preserves.
+        std::vector<glz::raw_json> list;
         std::vector<std::string> notFound;
     };
 
@@ -316,7 +268,7 @@ namespace javelin::jmap::api::detail
         std::string type;
         std::string calendarEventId;
         std::optional<bool> isDraft;
-        RawEvent event;
+        std::optional<glz::raw_json> event;
         std::optional<glz::raw_json> eventPatch;
     };
 
@@ -370,20 +322,13 @@ namespace javelin::jmap::api::detail
         std::vector<std::string> properties;
     };
 
-    struct RawCalendarUpdate
-    {
-        std::optional<bool> isSubscribed;
-        std::optional<std::optional<std::string>> color;
-        std::optional<std::unordered_map<std::string, RawAlert>> defaultAlertsWithTime;
-        std::optional<std::unordered_map<std::string, RawAlert>> defaultAlertsWithoutTime;
-    };
-
     struct RawCalendarSetRequest
     {
         std::string accountId;
         std::optional<std::string> ifInState;
         std::unordered_map<std::string, RawCalendarCreate> create;
-        std::unordered_map<std::string, RawCalendarUpdate> update;
+        // PatchObjects, built member by member.
+        std::unordered_map<std::string, glz::raw_json> update;
         std::vector<std::string> destroy;
         bool onDestroyRemoveEvents = false;
         std::optional<std::string> onSuccessSetIsDefault;
@@ -417,7 +362,7 @@ namespace javelin::jmap::api::detail
     {
         std::string accountId;
         std::optional<std::string> ifInState;
-        std::unordered_map<std::string, RawEventWrite> create;
+        std::unordered_map<std::string, glz::raw_json> create;
         std::unordered_map<std::string, glz::raw_json> update;
         std::vector<std::string> destroy;
         bool sendSchedulingMessages = true;
@@ -462,9 +407,6 @@ JAVELIN_GLZ_META(RawCalendarGetResponse, "accountId", &T::accountId, "state", &T
 JAVELIN_GLZ_META(RawCalendarCreate, "name", &T::name, "description", &T::description, "color",
                  &T::color, "sortOrder", &T::sortOrder, "isSubscribed", &T::isSubscribed,
                  "isVisible", &T::isVisible, "timeZone", &T::timeZone);
-JAVELIN_GLZ_META(RawCalendarUpdate, "isSubscribed", &T::isSubscribed, "color", &T::color,
-                 "defaultAlertsWithTime", &T::defaultAlertsWithTime, "defaultAlertsWithoutTime",
-                 &T::defaultAlertsWithoutTime);
 JAVELIN_GLZ_META(RawQueryFilter, "inCalendar", &T::inCalendar, "after", &T::after, "before",
                  &T::before, "text", &T::text, "uid", &T::uid);
 JAVELIN_GLZ_META(RawQueryRequest, "accountId", &T::accountId, "filter", &T::filter,
@@ -491,11 +433,6 @@ JAVELIN_GLZ_META(RawParticipant, "@type", &T::type, "name", &T::name, "email", &
                  "calendarAddress", &T::calendarAddress, "participationStatus",
                  &T::participationStatus, "roles", &T::roles, "expectReply", &T::expectReply,
                  "scheduleSequence", &T::scheduleSequence, "scheduleUpdated", &T::scheduleUpdated);
-JAVELIN_GLZ_META(RawLocation, "@type", &T::type, "name", &T::name);
-JAVELIN_GLZ_META(RawTrigger, "@type", &T::type, "relativeTo", &T::relativeTo, "offset", &T::offset,
-                 "when", &T::when);
-JAVELIN_GLZ_META(RawAlert, "@type", &T::type, "action", &T::action, "trigger", &T::trigger,
-                 "acknowledged", &T::acknowledged);
 JAVELIN_GLZ_META(RawEvent, "@type", &T::type, "id", &T::id, "baseEventId", &T::baseEventId,
                  "recurrenceId", &T::recurrenceId, "uid", &T::uid, "calendarIds", &T::calendarIds,
                  "title", &T::title, "description", &T::description, "locations", &T::locations,
@@ -509,9 +446,11 @@ JAVELIN_GLZ_META(RawEvent, "@type", &T::type, "id", &T::id, "baseEventId", &T::b
 JAVELIN_GLZ_META(RawEventWrite, "@type", &T::type, "uid", &T::uid, "calendarIds", &T::calendarIds,
                  "title", &T::title, "description", &T::description, "locations", &T::locations,
                  "start", &T::start, "duration", &T::duration, "timeZone", &T::timeZone,
-                 "showWithoutTime", &T::showWithoutTime, "isDraft", &T::isDraft, "recurrenceRule",
-                 &T::recurrenceRule, "recurrenceOverrides", &T::recurrenceOverrides, "participants",
-                 &T::participants, "useDefaultAlerts", &T::useDefaultAlerts, "alerts", &T::alerts);
+                 "showWithoutTime", &T::showWithoutTime, "isDraft", &T::isDraft, "status",
+                 &T::status, "organizerCalendarAddress", &T::organizerCalendarAddress,
+                 "recurrenceRule", &T::recurrenceRule, "recurrenceOverrides",
+                 &T::recurrenceOverrides, "participants", &T::participants, "useDefaultAlerts",
+                 &T::useDefaultAlerts, "alerts", &T::alerts);
 JAVELIN_GLZ_META(RawEventGetResponse, "accountId", &T::accountId, "state", &T::state, "list",
                  &T::list, "notFound", &T::notFound);
 JAVELIN_GLZ_META(RawEventTiming, "id", &T::id, "utcStart", &T::utcStart, "utcEnd", &T::utcEnd);
@@ -726,22 +665,6 @@ namespace javelin::jmap::api
                                            : std::nullopt};
         }
 
-        detail::RawAlert rawAlert(const calendar::Alert& alert)
-        {
-            return {
-                .type = "Alert",
-                .action = alert.action,
-                .trigger = {.type = alert.triggerKind == calendar::AlertTriggerKind::Absolute
-                                        ? "AbsoluteTrigger"
-                                        : "OffsetTrigger",
-                            .relativeTo = alert.relativeTo,
-                            .offset =
-                                alert.offset ? std::optional{alert.offset->value} : std::nullopt,
-                            .when = alert.when ? std::optional{alert.when->value} : std::nullopt},
-                .acknowledged =
-                    alert.acknowledged ? std::optional{alert.acknowledged->value} : std::nullopt};
-        }
-
         calendar::Attendee attendee(const std::string& id,
                                     const detail::RawParticipant& participant)
         {
@@ -799,6 +722,334 @@ namespace javelin::jmap::api
             return result;
         }
 
+        // Members of a CalendarEvent that the model interprets. Everything else is preserved in
+        // CalendarEvent::otherProperties.
+        constexpr std::array<std::string_view, 24> modelledEventProperties{
+            "@type",
+            "id",
+            "baseEventId",
+            "recurrenceId",
+            "uid",
+            "calendarIds",
+            "title",
+            "description",
+            "locations",
+            "start",
+            "duration",
+            "timeZone",
+            "showWithoutTime",
+            "isDraft",
+            "isOrigin",
+            "status",
+            "organizerCalendarAddress",
+            "useDefaultAlerts",
+            "alerts",
+            "utcStart",
+            "utcEnd",
+            "recurrenceRule",
+            "recurrenceOverrides",
+            "participants",
+        };
+
+        std::optional<std::string> compactJson(const glz::generic& value)
+        {
+            std::string json;
+            if (glz::write_json(value, json))
+                return std::nullopt;
+            return json;
+        }
+
+        std::optional<glz::generic> jsonObject(const std::string_view json)
+        {
+            glz::generic value;
+            if (glz::read_json(value, json) || !value.is_object())
+                return std::nullopt;
+            return value;
+        }
+
+        bool addUnmodelledMembers(glz::generic::object_t& object,
+                                  const calendar::UnmodelledJson& members)
+        {
+            for (const auto& [key, json] : members.values)
+            {
+                if (object.contains(key))
+                    continue;
+                glz::generic value;
+                if (glz::read_json(value, json))
+                    return false;
+                object.emplace(key, std::move(value));
+            }
+            return true;
+        }
+
+        std::optional<glz::raw_json> rawLocation(const calendar::Location& location)
+        {
+            glz::generic value;
+            value.data = glz::generic::object_t{};
+            auto& object = value.get_object();
+            if (location.name)
+                object["name"] = *location.name;
+            if (!addUnmodelledMembers(object, location.otherProperties))
+                return std::nullopt;
+            if (!object.contains("@type"))
+                object["@type"] = std::string{"Location"};
+            auto json = compactJson(value);
+            return json ? std::optional{glz::raw_json{std::move(*json)}} : std::nullopt;
+        }
+
+        std::optional<calendar::Location> location(const glz::raw_json& raw)
+        {
+            const auto value = jsonObject(raw.str);
+            if (!value)
+                return std::nullopt;
+            calendar::Location result;
+            for (const auto& [key, member] : value->get_object())
+            {
+                if (key == "name" && member.is_string())
+                {
+                    result.name = member.get_string();
+                    continue;
+                }
+                auto json = compactJson(member);
+                if (!json)
+                    return std::nullopt;
+                result.otherProperties.values.emplace(key, std::move(*json));
+            }
+            return result;
+        }
+
+        std::optional<glz::generic> alertDocument(const calendar::Alert& alert)
+        {
+            glz::generic trigger;
+            trigger.data = glz::generic::object_t{};
+            auto& triggerObject = trigger.get_object();
+            switch (alert.triggerKind)
+            {
+            case calendar::AlertTriggerKind::Offset:
+                triggerObject["@type"] = std::string{"OffsetTrigger"};
+                triggerObject["relativeTo"] = alert.relativeTo;
+                if (alert.offset)
+                    triggerObject["offset"] = alert.offset->value;
+                break;
+            case calendar::AlertTriggerKind::Absolute:
+                triggerObject["@type"] = std::string{"AbsoluteTrigger"};
+                if (alert.when)
+                    triggerObject["when"] = alert.when->value;
+                break;
+            case calendar::AlertTriggerKind::Unknown:
+                break;
+            }
+            if (!addUnmodelledMembers(triggerObject, alert.otherTriggerProperties))
+                return std::nullopt;
+
+            glz::generic value;
+            value.data = glz::generic::object_t{};
+            auto& object = value.get_object();
+            object["@type"] = std::string{"Alert"};
+            object["action"] = alert.action;
+            object["trigger"] = std::move(trigger);
+            if (alert.acknowledged)
+                object["acknowledged"] = alert.acknowledged->value;
+            if (!alert.relatedTo.empty())
+            {
+                glz::generic relatedTo;
+                relatedTo.data = glz::generic::object_t{};
+                for (const auto& [relatedId, types] : alert.relatedTo)
+                {
+                    glz::generic relation;
+                    relation.data = glz::generic::object_t{};
+                    glz::generic relationTypes;
+                    relationTypes.data = glz::generic::object_t{};
+                    for (const auto& [type, present] : types)
+                        relationTypes.get_object()[type] = present;
+                    relation.get_object()["@type"] = std::string{"Relation"};
+                    relation.get_object()["relation"] = std::move(relationTypes);
+                    relatedTo.get_object()[relatedId] = std::move(relation);
+                }
+                object["relatedTo"] = std::move(relatedTo);
+            }
+            if (!addUnmodelledMembers(object, alert.otherProperties))
+                return std::nullopt;
+            return value;
+        }
+
+        std::optional<glz::raw_json> rawAlert(const calendar::Alert& alert)
+        {
+            const auto document = alertDocument(alert);
+            auto json = document ? compactJson(*document) : std::nullopt;
+            return json ? std::optional{glz::raw_json{std::move(*json)}} : std::nullopt;
+        }
+
+        std::optional<std::map<std::string, std::map<std::string, bool>>>
+        alertRelations(const glz::generic& value)
+        {
+            if (!value.is_object())
+                return std::nullopt;
+            std::map<std::string, std::map<std::string, bool>> result;
+            for (const auto& [relatedId, relation] : value.get_object())
+            {
+                if (!relation.is_object())
+                    return std::nullopt;
+                std::map<std::string, bool> types;
+                for (const auto& [key, member] : relation.get_object())
+                {
+                    if (key == "@type")
+                        continue;
+                    if (key != "relation" || !member.is_object())
+                        return std::nullopt;
+                    for (const auto& [type, present] : member.get_object())
+                    {
+                        if (!present.is_boolean())
+                            return std::nullopt;
+                        types.emplace(type, present.get_boolean());
+                    }
+                }
+                result.emplace(relatedId, std::move(types));
+            }
+            return result;
+        }
+
+        std::optional<calendar::Alert> alert(const std::string& id, const glz::raw_json& raw)
+        {
+            const auto value = jsonObject(raw.str);
+            if (!value)
+                return std::nullopt;
+            // RFC 8984 §4.5.2: action defaults to "display".
+            calendar::Alert result{.id = id,
+                                   .action = "display",
+                                   .triggerKind = calendar::AlertTriggerKind::Unknown,
+                                   .relativeTo = "start",
+                                   .offset = std::nullopt,
+                                   .when = std::nullopt,
+                                   .acknowledged = std::nullopt};
+            const auto keep = [](calendar::UnmodelledJson& destination, const std::string& key,
+                                 const glz::generic& member)
+            {
+                auto json = compactJson(member);
+                if (!json)
+                    return false;
+                destination.values.emplace(key, std::move(*json));
+                return true;
+            };
+            for (const auto& [key, member] : value->get_object())
+            {
+                if (key == "@type")
+                    continue;
+                if (key == "action" && member.is_string())
+                    result.action = member.get_string();
+                else if (key == "acknowledged" && member.is_string())
+                    result.acknowledged = calendar::UtcInstant{.value = member.get_string()};
+                else if (const auto relations =
+                             key == "relatedTo" ? alertRelations(member) : std::nullopt)
+                    result.relatedTo = *relations;
+                else if (key == "trigger" && member.is_object())
+                {
+                    const auto& trigger = member.get_object();
+                    const auto type = trigger.find("@type");
+                    const std::string triggerType =
+                        type != trigger.end() && type->second.is_string()
+                            ? type->second.get_string()
+                            : std::string{};
+                    if (triggerType == "OffsetTrigger")
+                        result.triggerKind = calendar::AlertTriggerKind::Offset;
+                    else if (triggerType == "AbsoluteTrigger")
+                        result.triggerKind = calendar::AlertTriggerKind::Absolute;
+                    for (const auto& [triggerKey, triggerMember] : trigger)
+                    {
+                        if (result.triggerKind == calendar::AlertTriggerKind::Offset)
+                        {
+                            if (triggerKey == "@type")
+                                continue;
+                            if (triggerKey == "relativeTo" && triggerMember.is_string())
+                            {
+                                result.relativeTo = triggerMember.get_string();
+                                continue;
+                            }
+                            if (triggerKey == "offset" && triggerMember.is_string())
+                            {
+                                result.offset =
+                                    calendar::Duration{.value = triggerMember.get_string()};
+                                continue;
+                            }
+                        }
+                        if (result.triggerKind == calendar::AlertTriggerKind::Absolute)
+                        {
+                            if (triggerKey == "@type")
+                                continue;
+                            if (triggerKey == "when" && triggerMember.is_string())
+                            {
+                                result.when =
+                                    calendar::UtcInstant{.value = triggerMember.get_string()};
+                                continue;
+                            }
+                        }
+                        if (!keep(result.otherTriggerProperties, triggerKey, triggerMember))
+                            return std::nullopt;
+                    }
+                }
+                else if (!keep(result.otherProperties, key, member))
+                    return std::nullopt;
+            }
+            return result;
+        }
+
+        bool
+        appendAlerts(const std::optional<std::unordered_map<std::string, glz::raw_json>>& source,
+                     std::unordered_map<std::string, calendar::Alert>& destination)
+        {
+            if (!source)
+                return true;
+            for (const auto& [id, raw] : *source)
+            {
+                auto parsed = alert(id, raw);
+                if (!parsed)
+                    return false;
+                destination.emplace(id, std::move(*parsed));
+            }
+            return true;
+        }
+
+        // RFC 8620 §5.3: a changed default alert is patched by its own path, so alerts this client
+        // cannot represent are never rewritten. An empty previous map may be null on the server,
+        // where a path below it would be an invalid patch, so the map is then replaced whole.
+        bool
+        addDefaultAlertsPatch(glz::generic::object_t& patch, const std::string_view property,
+                              const std::optional<CalendarSetRequest::DefaultAlertsChange>& change)
+        {
+            if (!change)
+                return true;
+            if (change->previous.empty())
+            {
+                if (change->desired.empty())
+                    return true;
+                glz::generic map;
+                map.data = glz::generic::object_t{};
+                for (const auto& [id, desired] : change->desired)
+                {
+                    auto document = alertDocument(desired);
+                    if (!document)
+                        return false;
+                    map.get_object().emplace(id, std::move(*document));
+                }
+                patch[std::string{property}] = std::move(map);
+                return true;
+            }
+            for (const auto& [id, previous] : change->previous)
+                if (!change->desired.contains(id))
+                    patch[patchPath(property, id)] = nullptr;
+            for (const auto& [id, desired] : change->desired)
+            {
+                const auto previous = change->previous.find(id);
+                if (previous != change->previous.end() && previous->second == desired)
+                    continue;
+                auto document = alertDocument(desired);
+                if (!document)
+                    return false;
+                patch[patchPath(property, id)] = std::move(*document);
+            }
+            return true;
+        }
+
         std::optional<glz::raw_json>
         rawRecurrenceOverride(const calendar::RecurrenceOverride& value)
         {
@@ -841,6 +1092,8 @@ namespace javelin::jmap::api
                                                                "participationStatus"};
                     object[patchPath(path)] = status;
                 }
+                if (!addUnmodelledMembers(object, value.otherPatches))
+                    return std::nullopt;
             }
             std::string json;
             if (glz::write_json(patch, json))
@@ -850,30 +1103,35 @@ namespace javelin::jmap::api
 
         std::optional<calendar::RecurrenceOverride> recurrenceOverride(const glz::raw_json& raw)
         {
-            glz::generic patch;
-            if (glz::read_json(patch, raw.str) || !patch.is_object())
+            const auto patch = jsonObject(raw.str);
+            if (!patch)
                 return std::nullopt;
             calendar::RecurrenceOverride result;
-            const auto& object = patch.get_object();
-            if (const auto found = object.find("excluded");
-                found != object.end() && found->second.is_boolean())
-                result.excluded = found->second.get_boolean();
-            if (const auto found = object.find("start");
-                found != object.end() && found->second.is_string())
-                result.start = calendar::LocalDateTime{.value = found->second.get_string()};
-            if (const auto found = object.find("duration");
-                found != object.end() && found->second.is_string())
-                result.duration = calendar::Duration{.value = found->second.get_string()};
-            if (const auto found = object.find("title");
-                found != object.end() && found->second.is_string())
-                result.title = found->second.get_string();
-
-            for (const auto& [path, patchValue] : object)
+            for (const auto& [path, patchValue] : patch->get_object())
             {
-                const auto segments = patchSegments(path);
-                if (!segments || segments->empty() || segments->front() != "participants")
+                if (path == "excluded" && patchValue.is_boolean())
+                {
+                    result.excluded = patchValue.get_boolean();
                     continue;
-                if (segments->size() == 2 && patchValue.is_object())
+                }
+                if (path == "start" && patchValue.is_string())
+                {
+                    result.start = calendar::LocalDateTime{.value = patchValue.get_string()};
+                    continue;
+                }
+                if (path == "duration" && patchValue.is_string())
+                {
+                    result.duration = calendar::Duration{.value = patchValue.get_string()};
+                    continue;
+                }
+                if (path == "title" && patchValue.is_string())
+                {
+                    result.title = patchValue.get_string();
+                    continue;
+                }
+                const auto segments = patchSegments(path);
+                if (segments && segments->size() == 2 && segments->front() == "participants" &&
+                    patchValue.is_object())
                 {
                     std::string json;
                     if (glz::write_json(patchValue, json))
@@ -885,31 +1143,19 @@ namespace javelin::jmap::api
                         (*segments)[1], attendee((*segments)[1], participant));
                     continue;
                 }
-                if (segments->size() == 3 && (*segments)[2] == "participationStatus" &&
-                    patchValue.is_string())
+                if (segments && segments->size() == 3 && segments->front() == "participants" &&
+                    (*segments)[2] == "participationStatus" && patchValue.is_string())
+                {
                     result.participantParticipationStatus.insert_or_assign((*segments)[1],
                                                                            patchValue.get_string());
+                    continue;
+                }
+                auto json = compactJson(patchValue);
+                if (!json)
+                    return std::nullopt;
+                result.otherPatches.values.emplace(path, std::move(*json));
             }
             return result;
-        }
-
-        bool isImportedAllDayEvent(const detail::RawEvent& value)
-        {
-            if (value.showWithoutTime)
-                return true;
-            if (value.start.size() < 19 || value.start.compare(11, 8, "00:00:00") != 0)
-                return false;
-            if (value.duration.size() < 3 || value.duration.front() != 'P')
-                return false;
-            const auto unit = value.duration.back();
-            if (unit != 'D' && unit != 'W')
-                return false;
-            const std::string_view amount{value.duration.data() + 1, value.duration.size() - 2};
-            return !amount.empty() &&
-                   std::ranges::all_of(amount, [](const char character)
-                                       { return character >= '0' && character <= '9'; }) &&
-                   std::ranges::any_of(amount,
-                                       [](const char character) { return character != '0'; });
         }
 
         std::optional<detail::RawEvent> rawEvent(const calendar::CalendarEvent& value)
@@ -924,7 +1170,7 @@ namespace javelin::jmap::api
                 .calendarIds = value.calendarIds,
                 .title = value.title,
                 .description = value.description,
-                .locations = {},
+                .locations = std::unordered_map<std::string, glz::raw_json>{},
                 .start = value.start.value,
                 .duration = value.duration.value,
                 .timeZone = value.timeZone ? std::optional{value.timeZone->value} : std::nullopt,
@@ -934,18 +1180,25 @@ namespace javelin::jmap::api
                 .status = value.status,
                 .organizerCalendarAddress = value.organizerCalendarAddress,
                 .useDefaultAlerts = value.useDefaultAlerts,
-                .alerts = {},
+                .alerts = std::unordered_map<std::string, glz::raw_json>{},
                 .utcStart = value.utcStart ? std::optional{value.utcStart->value} : std::nullopt,
                 .utcEnd = value.utcEnd ? std::optional{value.utcEnd->value} : std::nullopt,
                 .recurrenceRule = std::nullopt,
                 .recurrenceOverrides = std::unordered_map<std::string, glz::raw_json>{},
-                .participants = {}};
-            for (const auto& [id, alert] : value.alerts)
-                raw.alerts.emplace(id, rawAlert(alert));
-            if (value.location)
+                .participants = std::unordered_map<std::string, detail::RawParticipant>{}};
+            for (const auto& [id, eventAlert] : value.alerts)
             {
-                raw.locations.emplace(
-                    "location", detail::RawLocation{.type = "Location", .name = *value.location});
+                auto encoded = rawAlert(eventAlert);
+                if (!encoded)
+                    return std::nullopt;
+                raw.alerts->emplace(id, std::move(*encoded));
+            }
+            for (const auto& [id, eventLocation] : value.locations)
+            {
+                auto encoded = rawLocation(eventLocation);
+                if (!encoded)
+                    return std::nullopt;
+                raw.locations->emplace(id, std::move(*encoded));
             }
             if (value.recurrenceRule)
             {
@@ -988,7 +1241,7 @@ namespace javelin::jmap::api
                 raw.recurrenceOverrides->emplace(id, *encoded);
             }
             for (const auto& participant : value.attendees)
-                raw.participants.emplace(participant.id, rawParticipant(participant));
+                raw.participants->emplace(participant.id, rawParticipant(participant));
             return raw;
         }
 
@@ -1005,31 +1258,50 @@ namespace javelin::jmap::api
                 .calendarIds = raw.calendarIds,
                 .title = raw.title,
                 .description = raw.description,
-                .locations = raw.locations.empty() ? std::nullopt : std::optional{raw.locations},
+                .locations = raw.locations->empty() ? std::nullopt : raw.locations,
                 .start = raw.start,
                 .duration = raw.duration,
                 .timeZone = raw.timeZone,
                 .showWithoutTime = raw.showWithoutTime,
                 .isDraft = raw.isDraft,
+                .status = raw.status,
+                .organizerCalendarAddress = raw.organizerCalendarAddress,
                 .useDefaultAlerts = raw.useDefaultAlerts,
-                .alerts = raw.alerts.empty() ? std::nullopt : std::optional{raw.alerts},
+                .alerts = raw.alerts->empty() ? std::nullopt : raw.alerts,
                 .recurrenceRule = raw.recurrenceRule,
                 .recurrenceOverrides = raw.recurrenceOverrides && !raw.recurrenceOverrides->empty()
                                            ? raw.recurrenceOverrides
                                            : std::nullopt,
-                .participants =
-                    raw.participants.empty() ? std::nullopt : std::optional{raw.participants}};
+                .participants = raw.participants->empty() ? std::nullopt : raw.participants};
+        }
+
+        // Serializes a raw event and restores the members the model does not interpret. The
+        // result is canonical (object members are ordered), so equal events compare equal.
+        template <typename Raw>
+        std::optional<std::string>
+        eventDocumentJson(const Raw& raw, const calendar::UnmodelledJson& otherProperties)
+        {
+            const auto encoded = serialize(raw);
+            if (!encoded)
+                return std::nullopt;
+            auto document = jsonObject(*encoded);
+            if (!document || !addUnmodelledMembers(document->get_object(), otherProperties))
+                return std::nullopt;
+            return compactJson(*document);
+        }
+
+        std::optional<std::string> eventWriteJson(const calendar::CalendarEvent& value,
+                                                  const bool includeUid)
+        {
+            const auto raw = rawEventWrite(value, includeUid);
+            return raw ? eventDocumentJson(*raw, value.otherProperties) : std::nullopt;
         }
 
         std::optional<std::string> rawEventPatch(const calendar::CalendarEvent& previous,
                                                  const calendar::CalendarEvent& current)
         {
-            const auto beforeRaw = rawEventWrite(previous, false);
-            const auto afterRaw = rawEventWrite(current, false);
-            if (!beforeRaw || !afterRaw)
-                return std::nullopt;
-            const auto before = serialize(*beforeRaw);
-            const auto after = serialize(*afterRaw);
+            const auto before = eventWriteJson(previous, false);
+            const auto after = eventWriteJson(current, false);
             if (!before || !after)
                 return std::nullopt;
             const auto patch = makePatchObject(*before, *after);
@@ -1038,7 +1310,8 @@ namespace javelin::jmap::api
         }
 
         std::optional<calendar::CalendarEvent> event(const std::string& accountId,
-                                                     const detail::RawEvent& raw)
+                                                     const detail::RawEvent& raw,
+                                                     const glz::generic::object_t& document)
         {
             calendar::CalendarEvent value{
                 .accountId = accountId,
@@ -1052,15 +1325,12 @@ namespace javelin::jmap::api
                 .calendarIds = raw.calendarIds,
                 .title = raw.title,
                 .description = raw.description,
-                .location = raw.locations.empty()
-                                ? std::nullopt
-                                : std::optional{raw.locations.begin()->second.name},
                 .start = {.value = raw.start},
                 .duration = {.value = raw.duration},
                 .timeZone = raw.timeZone
                                 ? std::optional<calendar::TimeZoneId>{{.value = *raw.timeZone}}
                                 : std::nullopt,
-                .showWithoutTime = isImportedAllDayEvent(raw),
+                .showWithoutTime = raw.showWithoutTime,
                 .isDraft = raw.isDraft,
                 .isOrigin = raw.isOrigin,
                 .status = raw.status,
@@ -1075,32 +1345,8 @@ namespace javelin::jmap::api
                 .recurrenceRule = std::nullopt,
                 .recurrenceOverrides = {},
                 .attendees = {}};
-            for (const auto& [id, alert] : raw.alerts)
-            {
-                value.alerts.emplace(
-                    id,
-                    calendar::Alert{
-                        .id = id,
-                        .action = alert.action,
-                        .triggerKind = alert.trigger.type == "AbsoluteTrigger"
-                                           ? calendar::AlertTriggerKind::Absolute
-                                           : calendar::AlertTriggerKind::Offset,
-                        .relativeTo = alert.trigger.relativeTo,
-                        .offset =
-                            alert.trigger.offset
-                                ? std::optional<calendar::Duration>{{.value =
-                                                                         *alert.trigger.offset}}
-                                : std::nullopt,
-                        .when = alert.trigger.when
-                                    ? std::optional<calendar::UtcInstant>{{.value =
-                                                                               *alert.trigger.when}}
-                                    : std::nullopt,
-                        .acknowledged =
-                            alert.acknowledged
-                                ? std::optional<calendar::UtcInstant>{{.value =
-                                                                           *alert.acknowledged}}
-                                : std::nullopt});
-            }
+            if (!appendAlerts(raw.alerts, value.alerts))
+                return std::nullopt;
             if (raw.recurrenceRule)
             {
                 std::vector<calendar::RecurrenceDay> byDay;
@@ -1150,9 +1396,49 @@ namespace javelin::jmap::api
                     value.recurrenceOverrides.emplace(id, *parsed);
                 }
             }
-            for (const auto& [id, participant] : raw.participants)
-                value.attendees.push_back(attendee(id, participant));
+            if (raw.participants)
+                for (const auto& [id, participant] : *raw.participants)
+                    value.attendees.push_back(attendee(id, participant));
+            if (raw.locations)
+            {
+                for (const auto& [id, rawValue] : *raw.locations)
+                {
+                    auto parsed = location(rawValue);
+                    if (!parsed)
+                        return std::nullopt;
+                    value.locations.emplace(id, std::move(*parsed));
+                }
+            }
+            for (const auto& [key, member] : document)
+            {
+                // draft-ietf-jmap-calendars-26 §5: a CalendarEvent MUST NOT have "method", so it
+                // is never written back.
+                if (key == "method" || std::ranges::find(modelledEventProperties, key) !=
+                                           modelledEventProperties.end())
+                    continue;
+                auto json = compactJson(member);
+                if (!json)
+                    return std::nullopt;
+                value.otherProperties.values.emplace(key, std::move(*json));
+            }
             return value;
+        }
+
+        ParsedEnvelope<calendar::CalendarEvent> parseEvent(const std::string& accountId,
+                                                           const std::string_view json)
+        {
+            auto raw = parseRaw<detail::RawEvent>(json);
+            if (!raw.ok())
+                return {.value = std::nullopt, .error = raw.error};
+            const auto document = jsonObject(json);
+            if (!document)
+                return {.value = std::nullopt, .error = "A CalendarEvent is not a JSON object"};
+            auto parsed = event(accountId, *raw.value, document->get_object());
+            if (!parsed)
+                return {.value = std::nullopt,
+                        .error =
+                            "Failed to decode CalendarEvent locations or recurrence overrides"};
+            return {.value = std::move(*parsed), .error = std::nullopt};
         }
 
         std::string notificationType(const calendar::CalendarEventNotificationType value)
@@ -1242,29 +1528,32 @@ namespace javelin::jmap::api
                                                            ? std::optional{calendar.timeZone->value}
                                                            : std::nullopt,
                                        });
-        const auto convertAlerts =
-            [](const std::optional<std::unordered_map<std::string, calendar::Alert>>& alerts)
-            -> std::optional<std::unordered_map<std::string, detail::RawAlert>>
-        {
-            if (!alerts)
-                return std::nullopt;
-            std::unordered_map<std::string, detail::RawAlert> converted;
-            converted.reserve(alerts->size());
-            for (const auto& [id, alert] : *alerts)
-                converted.emplace(id, rawAlert(alert));
-            return converted;
-        };
-        std::unordered_map<std::string, detail::RawCalendarUpdate> update;
+        std::unordered_map<std::string, glz::raw_json> update;
         update.reserve(request.update.size());
-        for (const auto& [calendarId, patch] : request.update)
-            update.emplace(
-                calendarId,
-                detail::RawCalendarUpdate{
-                    .isSubscribed = patch.isSubscribed,
-                    .color = patch.color,
-                    .defaultAlertsWithTime = convertAlerts(patch.defaultAlertsWithTime),
-                    .defaultAlertsWithoutTime = convertAlerts(patch.defaultAlertsWithoutTime),
-                });
+        for (const auto& [calendarId, change] : request.update)
+        {
+            glz::generic patch;
+            patch.data = glz::generic::object_t{};
+            auto& object = patch.get_object();
+            if (change.isSubscribed)
+                object["isSubscribed"] = *change.isSubscribed;
+            if (change.color)
+            {
+                if (*change.color)
+                    object["color"] = **change.color;
+                else
+                    object["color"] = nullptr;
+            }
+            if (!addDefaultAlertsPatch(object, "defaultAlertsWithTime",
+                                       change.defaultAlertsWithTime) ||
+                !addDefaultAlertsPatch(object, "defaultAlertsWithoutTime",
+                                       change.defaultAlertsWithoutTime))
+                return std::nullopt;
+            auto json = compactJson(patch);
+            if (!json)
+                return std::nullopt;
+            update.emplace(calendarId, glz::raw_json{std::move(*json)});
+        }
         const auto arguments = serialize(
             detail::RawCalendarSetRequest{.accountId = request.accountId,
                                           .ifInState = request.ifInState,
@@ -1411,10 +1700,10 @@ namespace javelin::jmap::api
                                   .sendSchedulingMessages = request.sendSchedulingMessages};
         for (const auto& [id, value] : request.create)
         {
-            const auto encoded = rawEventWrite(value, true);
+            auto encoded = eventWriteJson(value, true);
             if (!encoded)
                 return std::nullopt;
-            raw.create.emplace(id, *encoded);
+            raw.create.emplace(id, glz::raw_json{std::move(*encoded)});
         }
         for (const auto& [id, value] : request.update)
         {
@@ -1516,36 +1805,10 @@ namespace javelin::jmap::api
                 .defaultAlertsWithTime = {},
                 .defaultAlertsWithoutTime = {},
                 .myRights = rights(item.myRights)};
-            const auto appendAlerts = [](const auto& source, auto& destination)
-            {
-                for (const auto& [id, alert] : source)
-                    destination.emplace(
-                        id,
-                        calendar::Alert{
-                            .id = id,
-                            .action = alert.action,
-                            .triggerKind = alert.trigger.type == "AbsoluteTrigger"
-                                               ? calendar::AlertTriggerKind::Absolute
-                                               : calendar::AlertTriggerKind::Offset,
-                            .relativeTo = alert.trigger.relativeTo,
-                            .offset =
-                                alert.trigger.offset
-                                    ? std::optional<calendar::Duration>{{.value =
-                                                                             *alert.trigger.offset}}
-                                    : std::nullopt,
-                            .when =
-                                alert.trigger.when
-                                    ? std::optional<calendar::UtcInstant>{{.value =
-                                                                               *alert.trigger.when}}
-                                    : std::nullopt,
-                            .acknowledged =
-                                alert.acknowledged
-                                    ? std::optional<calendar::UtcInstant>{{.value =
-                                                                               *alert.acknowledged}}
-                                    : std::nullopt});
-            };
-            appendAlerts(item.defaultAlertsWithTime, parsed.defaultAlertsWithTime);
-            appendAlerts(item.defaultAlertsWithoutTime, parsed.defaultAlertsWithoutTime);
+            if (!appendAlerts(item.defaultAlertsWithTime, parsed.defaultAlertsWithTime) ||
+                !appendAlerts(item.defaultAlertsWithoutTime, parsed.defaultAlertsWithoutTime))
+                return {.value = std::nullopt,
+                        .error = "Failed to decode the default alerts of calendar " + item.id};
             result.list.push_back(std::move(parsed));
         }
         return {.value = std::move(result), .error = std::nullopt};
@@ -1627,11 +1890,10 @@ namespace javelin::jmap::api
                                         .notFound = raw.value->notFound};
         for (const auto& item : raw.value->list)
         {
-            auto parsedEvent = event(result.accountId, item);
-            if (!parsedEvent)
-                return {.value = std::nullopt,
-                        .error = "Failed to decode a CalendarEvent recurrence override"};
-            result.list.push_back(std::move(*parsedEvent));
+            auto parsedEvent = parseEvent(result.accountId, item.str);
+            if (!parsedEvent.ok())
+                return {.value = std::nullopt, .error = parsedEvent.error};
+            result.list.push_back(std::move(*parsedEvent.value));
         }
         return {.value = std::move(result), .error = std::nullopt};
     }
@@ -1735,11 +1997,14 @@ namespace javelin::jmap::api
                 return {.value = std::nullopt,
                         .error =
                             std::string{"Invalid CalendarEventNotification type: "} + item.type};
-            auto snapshot = event(result.accountId, item.event);
-            if (!snapshot)
+            // The snapshot may be null or absent; it then carries only the event id.
+            auto parsedSnapshot =
+                parseEvent(result.accountId, item.event ? item.event->str : std::string{"{}"});
+            if (!parsedSnapshot.ok())
                 return {.value = std::nullopt,
-                        .error =
-                            "Failed to decode a CalendarEventNotification recurrence override"};
+                        .error = "Failed to decode a CalendarEventNotification event: " +
+                                 parsedSnapshot.error.value_or(std::string{})};
+            auto& snapshot = parsedSnapshot.value;
             if (snapshot->id.empty())
                 snapshot->id = item.calendarEventId;
             result.list.push_back(calendar::CalendarEventNotification{
@@ -1775,29 +2040,20 @@ namespace javelin::jmap::api
     std::optional<std::string> serializeCalendarEventDocument(const calendar::CalendarEvent& value)
     {
         const auto raw = rawEvent(value);
-        return raw ? serialize(*raw) : std::nullopt;
+        return raw ? eventDocumentJson(*raw, value.otherProperties) : std::nullopt;
     }
 
     bool calendarEventWritablePropertiesEqual(const calendar::CalendarEvent& left,
                                               const calendar::CalendarEvent& right)
     {
-        const auto rawLeft = rawEventWrite(left, true);
-        const auto rawRight = rawEventWrite(right, true);
-        return rawLeft && rawRight && *rawLeft == *rawRight;
+        const auto leftJson = eventWriteJson(left, true);
+        const auto rightJson = eventWriteJson(right, true);
+        return leftJson && rightJson && *leftJson == *rightJson;
     }
 
     ParsedEnvelope<calendar::CalendarEvent>
     parseCalendarEventDocument(const std::string_view accountId, const std::string_view json)
     {
-        auto raw = parseRaw<detail::RawEvent>(json);
-        if (!raw.ok())
-        {
-            return {.value = std::nullopt, .error = raw.error};
-        }
-        auto parsedEvent = event(std::string{accountId}, *raw.value);
-        if (!parsedEvent)
-            return {.value = std::nullopt,
-                    .error = "Failed to decode a CalendarEvent recurrence override"};
-        return {.value = std::move(*parsedEvent), .error = std::nullopt};
+        return parseEvent(std::string{accountId}, json);
     }
 } // namespace javelin::jmap::api

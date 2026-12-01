@@ -15,6 +15,8 @@ namespace javelin::gui::shell
         std::size_t selectedCount = 0;
         bool activeMailboxIsDrafts = false;
         bool hasReadSelection = false;
+        // Exactly one message row is selected, and it is waiting for a scheduled send.
+        bool selectionIsScheduled = false;
     };
 
     struct MessageActionAvailability
@@ -33,6 +35,7 @@ namespace javelin::gui::shell
         bool move = false;
         bool copy = false;
         bool viewSource = false;
+        bool cancelScheduledSend = false;
     };
 
     [[nodiscard]] MessageActionAvailability

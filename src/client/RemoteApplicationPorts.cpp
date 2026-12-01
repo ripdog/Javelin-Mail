@@ -339,6 +339,25 @@ namespace javelin::app
                                                                            std::move(sendId));
     }
 
+    QCoro::Task<std::variant<javelin::jmap::submission::ScheduledSendRefreshSummary,
+                             javelin::jmap::OperationError>>
+    RemoteComposeCommandPort::refreshScheduledSends(AccountConnectionSettings settings,
+                                                    std::string accountId)
+    {
+        return call<javelin::protocol::actions::ComposeRefreshScheduledSends>(
+            m_client, std::move(settings), std::move(accountId));
+    }
+
+    QCoro::Task<std::variant<javelin::jmap::submission::CancelScheduledSendSummary,
+                             javelin::jmap::OperationError>>
+    RemoteComposeCommandPort::cancelScheduledSend(
+        AccountConnectionSettings settings,
+        javelin::jmap::submission::CancelScheduledSendRequest request)
+    {
+        return call<javelin::protocol::actions::ComposeCancelScheduledSend>(
+            m_client, std::move(settings), std::move(request));
+    }
+
     QCoro::Task<std::variant<std::optional<javelin::jmap::submission::DraftSnapshot>,
                              javelin::jmap::OperationError>>
     RemoteComposeCommandPort::loadWorkingCopy(std::string composeSessionId)
@@ -859,25 +878,26 @@ namespace javelin::app
                         m_entries.remove(0, m_entries.size() - 1000);
                     Q_EMIT entryAdded(entry);
                 });
-        connect(&m_session, &GuiDaemonSession::ready, this,
-                [this]
-                {
-                    // A new daemon connection starts without a log subscription.
-                    ++m_connectionEpoch;
-                    m_remoteSubscribed = false;
-                    if (m_subscribers == 0)
-                        return;
-                    QTimer::singleShot(0, this,
-                                       [this]
-                                       {
-                                           if (m_subscribers == 0)
-                                               return;
-                                           m_entries.clear();
-                                           Q_EMIT cleared();
-                                           QCoro::connect(synchronizeRemoteSubscription(), this,
-                                                          []() {});
-                                       });
-                });
+        // A new daemon connection starts without a log subscription. The initial bootstrap emits
+        // ready(), while a reconnect after a daemon restart emits only recoveryFinished().
+        const auto connectionEstablished = [this]
+        {
+            ++m_connectionEpoch;
+            m_remoteSubscribed = false;
+            if (m_subscribers == 0)
+                return;
+            QTimer::singleShot(0, this,
+                               [this]
+                               {
+                                   if (m_subscribers == 0)
+                                       return;
+                                   m_entries.clear();
+                                   Q_EMIT cleared();
+                                   QCoro::connect(synchronizeRemoteSubscription(), this, []() {});
+                               });
+        };
+        connect(&m_session, &GuiDaemonSession::ready, this, connectionEstablished);
+        connect(&m_session, &GuiDaemonSession::recoveryFinished, this, connectionEstablished);
     }
 
     QVector<LogEntry> RemoteDaemonLogPort::entries() const

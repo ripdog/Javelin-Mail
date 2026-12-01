@@ -3,6 +3,7 @@
 #include "jmap/domain/MailEntities.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -127,6 +128,32 @@ namespace javelin::jmap::submission
         std::optional<std::string> submissionId;
         std::uint64_t acceptedRevision = 1;
         bool scheduled = false;
+    };
+
+    // Cancels a pending (scheduled) EmailSubmission. RFC 8621 §7.5 allows a client to change only
+    // undoStatus, from pending to canceled.
+    struct CancelScheduledSendRequest
+    {
+        std::string accountId;
+        std::string submissionId;
+    };
+
+    struct CancelScheduledSendSummary
+    {
+        std::string accountId;
+        std::string submissionId;
+        std::string emailId;
+        std::vector<std::string> affectedMailboxIds;
+    };
+
+    struct ScheduledSendRefreshSummary
+    {
+        std::string accountId;
+        std::size_t scheduledCount = 0;
+        // Submission creates and cancellations whose lost outcome this refresh settled.
+        std::size_t settledUnknownCount = 0;
+        // Mailboxes whose messages a resubmitted cancellation moved or restored.
+        std::vector<std::string> affectedMailboxIds;
     };
 
     struct PreparedSend

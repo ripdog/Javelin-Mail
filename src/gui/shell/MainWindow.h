@@ -129,6 +129,7 @@ namespace javelin::gui::shell
     class ThemeController;
     struct PersistedMailboxTab;
     struct PersistedSearchTab;
+    struct PersistedOutboxTab;
     struct PersistedComposeTab;
     struct PersistedContactsTab;
 } // namespace javelin::gui::shell
@@ -250,6 +251,7 @@ namespace javelin::gui::shell
         void composeResponse(std::string accountId, std::string emailId,
                              javelin::jmap::submission::ComposeMode mode);
         void editSelectedDraft();
+        void cancelSelectedScheduledSend();
         void activateMailboxSelection(bool refreshRemote);
         void activateMailboxInHomeTab(std::string accountId, std::string mailboxId, QString title,
                                       std::optional<std::string> role, bool refreshRemote);
@@ -270,6 +272,7 @@ namespace javelin::gui::shell
         void openOrActivateMailboxTab(std::string accountId, std::string mailboxId, QString title,
                                       std::optional<std::string> role, bool refreshRemote);
         void openOrActivateSearchTab(std::string accountId, QString query, bool refreshRemote);
+        void openOrActivateOutboxTab(std::string accountId, bool refreshRemote);
         void openOrActivateSearchTab(std::string accountId,
                                      javelin::jmap::search::EmailSearchCriteria criteria,
                                      bool refreshRemote);
@@ -280,7 +283,7 @@ namespace javelin::gui::shell
             AccountRemoved,
         };
         void closeTabForReason(int index, TabCloseReason reason);
-        void closeTabsOfRemovedAccounts();
+        void closeTabsOfRemovedAccounts(const QStringList& removedAccountIds);
         [[nodiscard]] bool hasHomeMailboxTab() const;
         void loadActiveTabFromCache(bool forceReload = false, bool refreshRemote = true);
         void refreshActiveTabFromServer();
@@ -338,9 +341,11 @@ namespace javelin::gui::shell
         [[nodiscard]] QCoro::Task<> restorePersistentStateAsync();
         void restoreMailboxTab(const PersistedMailboxTab& tab);
         void restoreSearchTab(PersistedSearchTab tab);
+        void restoreOutboxTab(const PersistedOutboxTab& tab);
         void restoreComposeTab(const PersistedComposeTab& tab,
                                javelin::jmap::submission::DraftSnapshot snapshot);
         void restoreContactsTab(const PersistedContactsTab& tab);
+        void activateFirstMailbox();
         void savePersistentState() const;
         void updateEmptyStates();
         void activateMessageListEmptyAction();
@@ -454,6 +459,7 @@ namespace javelin::gui::shell
         QAction* m_sendingIdentitiesAction = nullptr;
         MessageResponseActions m_responseActions;
         QAction* m_editDraftAction = nullptr;
+        QAction* m_cancelScheduledSendAction = nullptr;
         QAction* m_archiveAction = nullptr;
         QAction* m_markUnreadAction = nullptr;
         QAction* m_starAction = nullptr;

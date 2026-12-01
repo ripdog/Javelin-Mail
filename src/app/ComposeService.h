@@ -22,7 +22,8 @@ namespace javelin::jmap::domain
 namespace javelin::jmap::submission
 {
     class ComposeService;
-}
+    class ScheduledSendService;
+} // namespace javelin::jmap::submission
 
 namespace javelin::app
 {
@@ -44,7 +45,8 @@ namespace javelin::app
                        AccountConnectionProvider& connectionProvider,
                        MailCacheChangePublisher& cacheChangePublisher,
                        javelin::app::undo::UndoManager& undoManager,
-                       DeferredSendService& deferredSendService);
+                       DeferredSendService& deferredSendService,
+                       javelin::jmap::submission::ScheduledSendService& scheduledSendService);
 
         [[nodiscard]] QCoro::Task<
             std::variant<javelin::jmap::submission::DraftSnapshot, javelin::jmap::OperationError>>
@@ -67,6 +69,13 @@ namespace javelin::app
                      javelin::jmap::submission::ScheduledSendRequest request);
         [[nodiscard]] std::variant<bool, javelin::jmap::OperationError>
         cancelDeferredSend(const QString& sendId);
+        [[nodiscard]] QCoro::Task<std::variant<
+            javelin::jmap::submission::ScheduledSendRefreshSummary, javelin::jmap::OperationError>>
+        refreshScheduledSends(AccountConnectionSettings settings, std::string accountId);
+        [[nodiscard]] QCoro::Task<std::variant<
+            javelin::jmap::submission::CancelScheduledSendSummary, javelin::jmap::OperationError>>
+        cancelScheduledSend(AccountConnectionSettings settings,
+                            javelin::jmap::submission::CancelScheduledSendRequest request);
         [[nodiscard]] std::variant<std::optional<javelin::jmap::submission::DraftSnapshot>,
                                    javelin::jmap::OperationError>
         loadWorkingCopy(std::string_view composeSessionId) const;
@@ -88,9 +97,10 @@ namespace javelin::app
                                javelin::app::undo::CommandOrigin origin) override;
 
       private:
-        // Destroys drafts left under previously selected sender accounts and returns the ones
-        // whose destruction should be retried with the next save or send.
-        [[nodiscard]] QCoro::Task<std::vector<javelin::jmap::submission::SavedDraftReference>>
+        // Destroys drafts left under previously selected sender accounts. Each destroy is queued
+        // durably before it is submitted, so the mail mutation queue retries it after a transient
+        // failure or once the account is connected.
+        [[nodiscard]] QCoro::Task<>
         destroySupersededDrafts(std::vector<javelin::jmap::submission::SavedDraftReference> drafts);
 
         javelin::jmap::submission::ComposeService& m_service;
@@ -100,6 +110,7 @@ namespace javelin::app
         MailCacheChangePublisher& m_cacheChangePublisher;
         javelin::app::undo::UndoManager& m_undoManager;
         DeferredSendService& m_deferredSendService;
+        javelin::jmap::submission::ScheduledSendService& m_scheduledSendService;
         std::unordered_map<std::string, javelin::jmap::submission::DraftSnapshot>
             m_lastSavedSnapshots;
     };

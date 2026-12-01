@@ -12,6 +12,7 @@
 #include <QString>
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -60,6 +61,8 @@ namespace javelin::jmap::api
         CancellationToken cancellation{};
         JmapTransportPolicy transportPolicy = JmapTransportPolicy::Preferred;
         std::function<void()> dispatched;
+        // The Session's maxConcurrentRequests for this API endpoint, when known.
+        std::optional<std::uint64_t> maxConcurrentRequests = std::nullopt;
     };
 
     namespace detail
@@ -140,7 +143,15 @@ namespace javelin::jmap::api
         [[nodiscard]] QCoro::Task<JmapMethodTransportResult>
         call(JmapMethodRequest request) override;
 
+        // Receives the API URL and the response sessionState of every method response, so the
+        // owner of the cached Session can refetch it when it changed (RFC 8620 §3.4).
+        using SessionStateObserver =
+            std::function<void(const std::string& apiUrl, const std::string& sessionState)>;
+        void setSessionStateObserver(SessionStateObserver observer);
+
       private:
+        [[nodiscard]] QCoro::Task<JmapMethodTransportResult> dispatch(JmapMethodRequest request);
+
         struct Impl;
         std::unique_ptr<Impl> m_impl;
     };

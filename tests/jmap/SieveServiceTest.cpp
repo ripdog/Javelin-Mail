@@ -325,6 +325,31 @@ TEST_CASE("new sieve scripts are validated before creation", "[jmap][sieve][serv
     CHECK(creation.arguments.find("blob-new") != std::string::npos);
 }
 
+TEST_CASE("a Sieve upload for another account is refused before any method call",
+          "[jmap][sieve][service]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto connection = testDatabase(directory, QStringLiteral("sieve-upload-account-test"));
+    FakeResourceTransport resources;
+    resources.results = {
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()},
+        javelin::jmap::api::HttpResponse{
+            .statusCode = 201,
+            .body =
+                QByteArray{
+                    R"({"accountId":"other-account","blobId":"B","type":"application/sieve","size":5})"}},
+    };
+    FakeMethodTransport methods;
+    javelin::jmap::sieve::SieveService service{connection, resources, methods};
+    const auto result = QCoro::waitFor(service.save(settings(), "owner",
+                                                    {.id = {}, .name = "vacation", .blobId = {}},
+                                                    QByteArrayLiteral("keep;")));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+    CHECK(methods.requests.empty());
+}
+
 TEST_CASE("deleting an active sieve script deactivates it in a separate call",
           "[jmap][sieve][service]")
 {
@@ -589,6 +614,49 @@ TEST_CASE("Sieve refresh rebases an ambiguous mutation over concurrent server ch
     CHECK(std::get<std::vector<javelin::jmap::sync::MutationRecord>>(remaining).empty());
 }
 
+TEST_CASE("a Sieve script without a name is listed and cached as unnamed", "[jmap][sieve][service]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto connection = testDatabase(directory, QStringLiteral("sieve-unnamed-script-test"));
+    FakeResourceTransport resources;
+    resources.results = {
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()},
+    };
+    FakeMethodTransport methods;
+    methods.results.push_back(javelin::jmap::api::ResponseEnvelope{
+        .methodResponses =
+            {{.name = "SieveScript/get",
+              .arguments =
+                  R"({"accountId":"sieve-account","state":"s1","list":[{"id":"script-1","name":null,"blobId":"b1","isActive":true},{"id":"script-2","name":"main","blobId":"b2","isActive":false}],"notFound":[]})",
+              .callId = "sieve-list"}},
+        .createdIds = std::nullopt,
+        .sessionState = "s1"});
+    javelin::jmap::sieve::SieveService service{connection, resources, methods};
+
+    const auto listed = QCoro::waitFor(service.list(settings(), "owner"));
+
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(listed));
+    const auto& scripts = std::get<std::vector<javelin::jmap::sieve::SieveScript>>(listed);
+    REQUIRE(scripts.size() == 2);
+    const auto unnamed =
+        std::ranges::find(scripts, "script-1", &javelin::jmap::sieve::SieveScript::id);
+    REQUIRE(unnamed != scripts.end());
+    CHECK_FALSE(unnamed->name.has_value());
+    CHECK(unnamed->isActive);
+
+    javelin::jmap::cache::SieveRepository repository{connection};
+    const auto cached = repository.list("sieve-account");
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(cached));
+    const auto& cachedScripts = std::get<std::vector<javelin::jmap::sieve::SieveScript>>(cached);
+    const auto cachedUnnamed =
+        std::ranges::find(cachedScripts, "script-1", &javelin::jmap::sieve::SieveScript::id);
+    REQUIRE(cachedUnnamed != cachedScripts.end());
+    CHECK_FALSE(cachedUnnamed->name.has_value());
+    CHECK(std::ranges::find(cachedScripts, "script-2", &javelin::jmap::sieve::SieveScript::id)
+              ->name == std::optional<std::string>{"main"});
+}
+
 TEST_CASE("an ambiguous Sieve creation is correlated by its unique name",
           "[jmap][sieve][service][consistency]")
 {
@@ -608,10 +676,284 @@ TEST_CASE("an ambiguous Sieve creation is correlated by its unique name",
     // The server stores the content under its own blob id.
     const std::vector<javelin::jmap::sieve::SieveScript> server{
         {.id = "S1", .name = "filters", .blobId = "server-blob", .isActive = false}};
-    CHECK(javelin::jmap::sieve::sieveMutationReflected(server, record));
-    CHECK_FALSE(javelin::jmap::sieve::sieveMutationReflected({}, record));
+    using javelin::jmap::sieve::SieveMutationEvidence;
+    CHECK(javelin::jmap::sieve::sieveMutationEvidence(server, record) ==
+          SieveMutationEvidence::Reflected);
+    CHECK(javelin::jmap::sieve::sieveMutationEvidence({}, record) ==
+          SieveMutationEvidence::Unresolved);
     CHECK(javelin::jmap::sieve::applySieveMutation({}, record).size() == 1);
-    CHECK(javelin::jmap::sieve::revertSieveMutation(
-              javelin::jmap::sieve::applySieveMutation({}, record), record)
-              .empty());
+}
+
+TEST_CASE("an ambiguous unnamed Sieve creation is not correlated with an unnamed server script",
+          "[jmap][sieve][service][consistency]")
+{
+    javelin::jmap::sieve::SieveMutationRecord record{
+        .mutationId = "m1",
+        .operationGroupId = std::nullopt,
+        .accountId = "sieve-account",
+        .objectId = "local-1",
+        .kind = javelin::jmap::sieve::SieveMutationKind::Create,
+        .status = javelin::jmap::sync::MutationStatus::Unknown,
+        .baseScripts = {},
+        .projectedScripts = {{.id = "local-1", .name = std::nullopt, .blobId = "upload-blob"}},
+        .baseState = std::nullopt,
+        .acceptedState = std::nullopt,
+        .errorJson = std::nullopt,
+    };
+    const std::vector<javelin::jmap::sieve::SieveScript> server{
+        {.id = "S1", .name = std::nullopt, .blobId = "other-blob", .isActive = false}};
+    CHECK(javelin::jmap::sieve::sieveMutationEvidence(server, record) ==
+          javelin::jmap::sieve::SieveMutationEvidence::Unresolved);
+    const auto projected = javelin::jmap::sieve::applySieveMutation(server, record);
+    REQUIRE(projected.size() == 2);
+    CHECK(std::ranges::contains(projected, "local-1", &javelin::jmap::sieve::SieveScript::id));
+}
+
+namespace
+{
+    [[nodiscard]] std::vector<javelin::jmap::sieve::SieveScript>
+    listed(const javelin::jmap::cache::SieveRepository& repository)
+    {
+        const auto scripts = repository.list("sieve-account");
+        REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(scripts));
+        return std::get<std::vector<javelin::jmap::sieve::SieveScript>>(scripts);
+    }
+
+    [[nodiscard]] javelin::jmap::api::HttpResponse uploaded(std::string_view blobId)
+    {
+        return {.statusCode = 201,
+                .body = QByteArray::fromStdString(
+                    std::string{R"({"accountId":"sieve-account","blobId":")"} +
+                    std::string{blobId} + R"(","type":"application/sieve","size":6})")};
+    }
+
+    [[nodiscard]] javelin::jmap::api::ResponseEnvelope validated()
+    {
+        return {.methodResponses = {{.name = "SieveScript/validate",
+                                     .arguments = R"({"accountId":"sieve-account","error":null})",
+                                     .callId = "sieve-validate"}},
+                .createdIds = std::nullopt,
+                .sessionState = "s2"};
+    }
+} // namespace
+
+TEST_CASE("a rejected Sieve update keeps server content refreshed while it was in flight",
+          "[jmap][sieve][service][consistency]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto connection = testDatabase(directory, QStringLiteral("sieve-reject-refreshed-test"));
+    javelin::jmap::cache::SieveRepository repository{connection};
+    REQUIRE_FALSE(
+        repository
+            .replaceAll("sieve-account",
+                        {{.id = "script-1", .name = "main", .blobId = "blob-1", .isActive = false}},
+                        "a")
+            .has_value());
+    FakeResourceTransport resources;
+    resources.results = {
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()},
+        uploaded("blob-2"),
+    };
+    FakeMethodTransport methods;
+    methods.results = {
+        validated(),
+        javelin::jmap::api::ResponseEnvelope{
+            .methodResponses = {{.name = "error",
+                                 .arguments = R"({"type":"stateMismatch"})",
+                                 .callId = "sieve-save"}},
+            .createdIds = std::nullopt,
+            .sessionState = "s3"},
+    };
+    // Another client stores blob-3 and a refresh commits it while the update is in flight.
+    methods.beforeReturn = [&methods, &connection, &repository]
+    {
+        if (methods.requests.size() != 2)
+            return;
+        auto begun = javelin::jmap::cache::DatabaseTransaction::begin(
+            connection, QStringLiteral("Concurrent Sieve refresh"));
+        REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseTransaction>(begun));
+        auto transaction = std::get<javelin::jmap::cache::DatabaseTransaction>(std::move(begun));
+        REQUIRE_FALSE(
+            repository
+                .replaceConfirmed(
+                    transaction, "sieve-account",
+                    {{.id = "script-1", .name = "main", .blobId = "blob-3", .isActive = false}},
+                    "b")
+                .has_value());
+        javelin::jmap::sieve::SieveMutationJournal journal{connection, repository};
+        REQUIRE_FALSE(journal.rebuildEffective(transaction, "sieve-account").has_value());
+        REQUIRE_FALSE(transaction.commit().has_value());
+        CHECK(listed(repository).front().blobId == "blob-2");
+    };
+
+    javelin::jmap::sieve::SieveService service{connection, resources, methods};
+    const auto result = QCoro::waitFor(
+        service.save(settings(), "owner", {.id = "script-1", .name = "main", .blobId = "blob-1"},
+                     QByteArrayLiteral("keep;")));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+    CHECK(std::get<javelin::jmap::OperationError>(result).code ==
+          javelin::jmap::OperationErrorCode::Conflict);
+    const auto scripts = listed(repository);
+    REQUIRE(scripts.size() == 1);
+    CHECK(scripts.front().blobId == "blob-3");
+    const auto state = repository.state("sieve-account");
+    REQUIRE(std::holds_alternative<std::optional<std::string>>(state));
+    CHECK(std::get<std::optional<std::string>>(state) == std::optional<std::string>{"b"});
+}
+
+TEST_CASE("an ambiguous Sieve update is superseded when the server no longer has the script",
+          "[jmap][sieve][service][consistency]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto connection = testDatabase(directory, QStringLiteral("sieve-unknown-superseded-test"));
+    javelin::jmap::cache::SieveRepository repository{connection};
+    REQUIRE_FALSE(
+        repository
+            .replaceAll("sieve-account",
+                        {{.id = "script-1", .name = "main", .blobId = "blob-1", .isActive = false}},
+                        "a")
+            .has_value());
+    FakeResourceTransport resources;
+    resources.results = {
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()},
+        uploaded("blob-2"),
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()},
+    };
+    FakeMethodTransport methods;
+    methods.results = {
+        validated(),
+        javelin::jmap::api::TransportError{
+            .code = javelin::jmap::api::TransportErrorCode::NetworkFailure,
+            .message = "Connection closed after dispatch",
+        },
+        javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "SieveScript/get",
+                  .arguments =
+                      R"({"accountId":"sieve-account","state":"b","list":[],"notFound":[]})",
+                  .callId = "sieve-list"}},
+            .createdIds = std::nullopt,
+            .sessionState = "s3"},
+    };
+    javelin::jmap::sieve::SieveService service{connection, resources, methods};
+    const auto saved = QCoro::waitFor(
+        service.save(settings(), "owner", {.id = "script-1", .name = "main", .blobId = "blob-1"},
+                     QByteArrayLiteral("keep;")));
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(saved));
+
+    const auto refreshed = QCoro::waitFor(service.list(settings(), "owner"));
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sieve::SieveScript>>(refreshed));
+    CHECK(std::get<std::vector<javelin::jmap::sieve::SieveScript>>(refreshed).empty());
+    javelin::jmap::sync::MutationJournalRepository journal{connection};
+    const auto accepted =
+        journal.listByStatus({.accountId = "sieve-account", .dataType = "SieveScript"},
+                             javelin::jmap::sync::MutationStatus::Accepted, 10);
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MutationRecord>>(accepted));
+    CHECK(std::get<std::vector<javelin::jmap::sync::MutationRecord>>(accepted).empty());
+    const auto active =
+        journal.listActive({.accountId = "sieve-account", .dataType = "SieveScript"});
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MutationRecord>>(active));
+    CHECK(std::get<std::vector<javelin::jmap::sync::MutationRecord>>(active).empty());
+}
+
+TEST_CASE("rejecting one Sieve activation keeps another activation projected",
+          "[jmap][sieve][service][consistency]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto connection = testDatabase(directory, QStringLiteral("sieve-two-activations-test"));
+    javelin::jmap::cache::SieveRepository repository{connection};
+    REQUIRE_FALSE(
+        repository
+            .replaceAll("sieve-account",
+                        {{.id = "script-a", .name = "a", .blobId = "blob-a", .isActive = false},
+                         {.id = "script-b", .name = "b", .blobId = "blob-b", .isActive = false}},
+                        "a")
+            .has_value());
+    FakeResourceTransport resources;
+    resources.results = {
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()},
+    };
+    FakeMethodTransport methods;
+    methods.results = {
+        javelin::jmap::api::ResponseEnvelope{
+            .methodResponses = {{.name = "error",
+                                 .arguments = R"({"type":"stateMismatch"})",
+                                 .callId = "sieve-active"}},
+            .createdIds = std::nullopt,
+            .sessionState = "s2"},
+    };
+    // Activating B is queued over the projected activation of A while A is still in flight.
+    methods.beforeReturn = [&connection, &repository]
+    {
+        javelin::jmap::sieve::SieveMutationJournal journal{connection, repository};
+        javelin::jmap::sieve::SieveMutationRecord activateB{
+            .mutationId = "activate-b",
+            .operationGroupId = std::nullopt,
+            .accountId = "sieve-account",
+            .objectId = "script-b",
+            .kind = javelin::jmap::sieve::SieveMutationKind::Activate,
+            .status = javelin::jmap::sync::MutationStatus::Pending,
+            .baseScripts = listed(repository),
+            .projectedScripts =
+                {{.id = "script-a", .name = "a", .blobId = "blob-a"},
+                 {.id = "script-b", .name = "b", .blobId = "blob-b", .isActive = true}},
+            .baseState = "a",
+            .acceptedState = std::nullopt,
+            .errorJson = std::nullopt,
+        };
+        REQUIRE_FALSE(journal.queue(activateB).has_value());
+        REQUIRE_FALSE(journal.transition(activateB, javelin::jmap::sync::MutationStatus::InFlight)
+                          .has_value());
+    };
+    javelin::jmap::sieve::SieveService service{connection, resources, methods};
+    const auto result = QCoro::waitFor(service.setActive(
+        settings(), "owner", {.id = "script-a", .name = "a", .blobId = "blob-a", .isActive = false},
+        true));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+    const auto scripts = listed(repository);
+    const auto a = std::ranges::find(scripts, "script-a", &javelin::jmap::sieve::SieveScript::id);
+    const auto b = std::ranges::find(scripts, "script-b", &javelin::jmap::sieve::SieveScript::id);
+    REQUIRE(a != scripts.end());
+    REQUIRE(b != scripts.end());
+    CHECK_FALSE(a->isActive);
+    CHECK(b->isActive);
+}
+
+TEST_CASE("a Sieve name conflict is reported as a conflict", "[jmap][sieve][service]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    auto connection = testDatabase(directory, QStringLiteral("sieve-name-conflict-test"));
+    javelin::jmap::cache::SieveRepository repository{connection};
+    FakeResourceTransport resources;
+    resources.results = {
+        javelin::jmap::api::HttpResponse{.statusCode = 200, .body = sessionResponse()},
+        uploaded("blob-new"),
+    };
+    FakeMethodTransport methods;
+    methods.results = {
+        validated(),
+        javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "SieveScript/set",
+                  .arguments =
+                      R"({"accountId":"sieve-account","oldState":null,"newState":"a","notCreated":{"new-script":{"type":"alreadyExists","existingId":"script-9"}}})",
+                  .callId = "sieve-save"}},
+            .createdIds = std::nullopt,
+            .sessionState = "s3"},
+    };
+    javelin::jmap::sieve::SieveService service{connection, resources, methods};
+    const auto result = QCoro::waitFor(service.save(settings(), "owner",
+                                                    {.id = {}, .name = "vacation", .blobId = {}},
+                                                    QByteArrayLiteral("keep;")));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+    CHECK(std::get<javelin::jmap::OperationError>(result).code ==
+          javelin::jmap::OperationErrorCode::Conflict);
+    CHECK(listed(repository).empty());
 }

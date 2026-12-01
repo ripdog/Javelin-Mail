@@ -167,8 +167,10 @@ namespace javelin::jmap::cache
             }
             if (terms.isEmpty())
                 return std::nullopt;
-            // RFC 8621 4.4.1: separate unquoted words must all match the same Email.
-            return terms.join(QStringLiteral(" AND "));
+            // RFC 8621 4.4.1: separate unquoted words must all match the same Email. Implicit
+            // FTS5 AND drops phrases that tokenize to nothing (such as "&"), whereas an explicit
+            // AND with an empty phrase matches no rows at all.
+            return terms.join(QLatin1Char(' '));
         }
     } // namespace
 

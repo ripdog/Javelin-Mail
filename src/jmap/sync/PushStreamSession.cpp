@@ -12,7 +12,7 @@ namespace javelin::jmap::sync
     PushStreamSession::PushStreamSession(StateChangeSubscription subscription,
                                          StateChangeConsumer& consumer)
         : m_subscription(std::move(subscription)), m_consumer(consumer),
-          m_summary{.lastState = m_subscription.lastState, .updateCount = 0}
+          m_summary{.resumeToken = m_subscription.resumeToken, .updateCount = 0}
     {
     }
 
@@ -34,6 +34,8 @@ namespace javelin::jmap::sync
             co_return PushStreamPing{.interval = ping->interval};
         if (auto* error = std::get_if<PushProtocolError>(&message))
             co_return PushStreamProtocolFailure{.message = std::move(error->message)};
+        if (auto* rejected = std::get_if<PushRequestRejected>(&message))
+            co_return PushStreamRequestRejected{.message = std::move(rejected->message)};
         if (auto* alert = std::get_if<CalendarAlertEvent>(&message))
         {
             ++m_summary.updateCount;
@@ -42,8 +44,8 @@ namespace javelin::jmap::sync
         }
 
         auto event = std::get<StateChangeEvent>(std::move(message));
-        m_subscription.lastState = event.newState;
-        m_summary.lastState = event.newState;
+        if (event.resumeToken.has_value())
+            recordResumeToken(*event.resumeToken);
         QStringList changedDomains;
         for (const auto& [accountId, states] : event.changedStates)
         {
@@ -64,6 +66,15 @@ namespace javelin::jmap::sync
         ++m_summary.updateCount;
         co_await m_consumer.onStateChange(std::move(event));
         co_return PushStreamIgnored{};
+    }
+
+    void PushStreamSession::recordResumeToken(PushResumeToken token)
+    {
+        if (token.value.empty() || m_summary.resumeToken == token)
+            return;
+        m_subscription.resumeToken = token;
+        m_summary.resumeToken = token;
+        m_consumer.onResumeToken(token);
     }
 
 } // namespace javelin::jmap::sync

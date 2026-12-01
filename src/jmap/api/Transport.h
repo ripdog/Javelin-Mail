@@ -46,6 +46,15 @@ namespace javelin::jmap::api
         std::string accessToken;
     };
 
+    // Bounds the requests in flight to one endpoint, such as the JMAP API or upload URL, at the
+    // concurrency the server advertises (RFC 8620 §2 maxConcurrentRequests and
+    // maxConcurrentUpload).
+    struct EndpointConcurrency
+    {
+        std::string endpoint;
+        std::uint64_t limit = 1;
+    };
+
     struct HttpRequest
     {
         HttpMethod method = HttpMethod::Get;
@@ -55,6 +64,7 @@ namespace javelin::jmap::api
         std::optional<BearerAuthentication> authentication;
         CancellationToken cancellation{};
         std::function<void()> dispatched;
+        std::optional<EndpointConcurrency> concurrency = std::nullopt;
     };
 
     struct HttpResponse
@@ -96,6 +106,11 @@ namespace javelin::jmap::api
         [[nodiscard]] virtual QCoro::Task<FileTransportResult> sendToFile(HttpRequest request,
                                                                           QString filePath);
     };
+
+    // Drops the pooled connections of a network access manager. Qt aborts every reply still using
+    // the pool, so those replies are marked first to report a network change, which is transient,
+    // rather than a requested cancellation.
+    void clearConnectionPool(QNetworkAccessManager& networkAccessManager);
 
     class RefreshingTransport final : public AbstractTransport
     {

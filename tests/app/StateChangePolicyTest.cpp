@@ -18,7 +18,7 @@ TEST_CASE("state-change subscriptions include supported groupware data types", "
                                    "CalendarAlert", "AddressBook", "ContactCard"});
 }
 
-TEST_CASE("state-change recovery reports only the configured consecutive failure",
+TEST_CASE("state-change recovery reports failures from the configured threshold on",
           "[app][sync][recovery]")
 {
     const javelin::app::StateChangeRecoveryPolicy policy{.failedConnectionAttemptsBeforeIncident =
@@ -27,7 +27,10 @@ TEST_CASE("state-change recovery reports only the configured consecutive failure
     CHECK_FALSE(javelin::app::shouldReportStateChangeIncident(policy, 1));
     CHECK_FALSE(javelin::app::shouldReportStateChangeIncident(policy, 2));
     CHECK(javelin::app::shouldReportStateChangeIncident(policy, 3));
-    CHECK_FALSE(javelin::app::shouldReportStateChangeIncident(policy, 4));
+    // The threshold failure can land inside the network recovery grace; later failures must still
+    // surface a push-only outage.
+    CHECK(javelin::app::shouldReportStateChangeIncident(policy, 4));
+    CHECK(javelin::app::shouldReportStateChangeIncident(policy, 9));
 }
 
 TEST_CASE("state-change recovery threshold is clamped to one", "[app][sync][recovery]")
@@ -35,14 +38,14 @@ TEST_CASE("state-change recovery threshold is clamped to one", "[app][sync][reco
     CHECK(javelin::app::shouldReportStateChangeIncident(
         {.failedConnectionAttemptsBeforeIncident = 0}, 1));
     CHECK_FALSE(javelin::app::shouldReportStateChangeIncident(
-        {.failedConnectionAttemptsBeforeIncident = 0}, 2));
+        {.failedConnectionAttemptsBeforeIncident = 0}, 0));
 }
 
 TEST_CASE("secondary Identity changes survive subscription filtering", "[app][sync][identity]")
 {
     const javelin::jmap::sync::StateChangeSubscription subscription{
         .accountId = "owner-account",
-        .lastState = {},
+        .resumeToken = {},
         .types = {"Email", "Mailbox", "Identity"},
         .groupwareAccountIds = {"owner-account", "identity-account"},
     };
@@ -54,6 +57,27 @@ TEST_CASE("secondary Identity changes survive subscription filtering", "[app][sy
     CHECK(filtered == javelin::jmap::sync::AccountTypeStateMap{
                           {"owner-account", {{"Email", "mail-2"}}},
                           {"identity-account", {{"Identity", "identity-2"}}}});
+}
+
+TEST_CASE("shared calendar notification changes survive subscription filtering",
+          "[app][sync][calendar]")
+{
+    const javelin::jmap::sync::StateChangeSubscription subscription{
+        .accountId = "owner-account",
+        .resumeToken = {},
+        .types = {"Email", "CalendarEvent", "CalendarEventNotification", "ParticipantIdentity"},
+        .groupwareAccountIds = {"owner-account", "shared-calendar"},
+    };
+    const auto filtered = javelin::jmap::sync::subscribedStateChanges(
+        subscription, {{"shared-calendar",
+                        {{"CalendarEventNotification", "notifications-2"},
+                         {"ParticipantIdentity", "participants-2"},
+                         {"Email", "shared-mail-2"}}}});
+
+    CHECK(filtered == javelin::jmap::sync::AccountTypeStateMap{
+                          {"shared-calendar",
+                           {{"CalendarEventNotification", "notifications-2"},
+                            {"ParticipantIdentity", "participants-2"}}}});
 }
 
 TEST_CASE("contact state changes are routed away from mail refresh", "[app][sync]")
@@ -156,4 +180,18 @@ TEST_CASE("mailbox watch updates only materialize newly watched mailboxes", "[ap
                                                    explicitlyRequested, "sent"));
     CHECK_FALSE(javelin::app::shouldRefreshMailboxWindow(false, std::vector<std::string>{},
                                                          explicitlyRequested, "archive"));
+}
+
+TEST_CASE("superseded mailbox refresh retries back off and stop", "[app][sync][supersession]")
+{
+    using std::chrono::milliseconds;
+    CHECK_FALSE(javelin::app::supersededMailboxRefreshDelay(0, milliseconds{750}).has_value());
+    CHECK(javelin::app::supersededMailboxRefreshDelay(1, milliseconds{750}) == milliseconds{750});
+    CHECK(javelin::app::supersededMailboxRefreshDelay(2, milliseconds{750}) == milliseconds{1500});
+    CHECK(javelin::app::supersededMailboxRefreshDelay(
+              javelin::app::maxSupersededMailboxRefreshRetries, milliseconds{750}) ==
+          milliseconds{750 << (javelin::app::maxSupersededMailboxRefreshRetries - 1)});
+    CHECK_FALSE(javelin::app::supersededMailboxRefreshDelay(
+                    javelin::app::maxSupersededMailboxRefreshRetries + 1, milliseconds{750})
+                    .has_value());
 }

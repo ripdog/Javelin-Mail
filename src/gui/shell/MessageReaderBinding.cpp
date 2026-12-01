@@ -2,6 +2,7 @@
 
 #include "app/MailApplicationEventsPorts.h"
 #include "gui/messageview/MessageViewContainer.h"
+#include "gui/shell/ComposeTabController.h"
 #include "gui/shell/MessageCommandController.h"
 #include "gui/shell/MessageContentController.h"
 #include "gui/shell/MessageFileController.h"
@@ -77,7 +78,8 @@ namespace javelin::gui::shell
     }
 
     void connectMessageReaderCommands(MessageViewContainer& reader, MessageFileController& files,
-                                      MessageCommandController& commands)
+                                      MessageCommandController& commands,
+                                      ComposeTabController& compose)
     {
         QObject::connect(
             &reader, &MessageViewContainer::saveAttachmentRequested, &files,
@@ -124,5 +126,9 @@ namespace javelin::gui::shell
                                           : std::optional<std::string>{mailboxId.toStdString()},
                                       emailId.toStdString(), false);
             });
+        QObject::connect(
+            &reader, &MessageViewContainer::cancelScheduledSendRequested, &compose,
+            [&compose](const QString& accountId, const QString& submissionId)
+            { compose.cancelScheduledSend(accountId.toStdString(), submissionId.toStdString()); });
     }
 } // namespace javelin::gui::shell

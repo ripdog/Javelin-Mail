@@ -85,3 +85,27 @@ TEST_CASE("shallow tables are preserved for the Qt document", "[gui][compose]")
     const QString source = QStringLiteral("<table><tr><td>cell</td></tr></table>");
     CHECK(javelin::gui::compose::htmlForQtDocument(source) == source);
 }
+
+TEST_CASE("table tags with a quoted greater-than sign stay whole", "[gui][compose]")
+{
+    const auto html = javelin::gui::compose::htmlForQtDocument(QStringLiteral(
+        "<table><tr><td><table><tr><td><table><tr><td title=\"a>b\">deep</td></tr></table>"
+        "</td></tr></table></td></tr></table>"));
+
+    CHECK_FALSE(html.contains(QStringLiteral("b\">")));
+    CHECK(html.contains(QStringLiteral("<div>deep</div>")));
+}
+
+TEST_CASE("an unclosed inner table ends with its cell", "[gui][compose]")
+{
+    // The second inner table is left unclosed; the outer cell's end tag ends it, so the later
+    // sibling table still sits at the second level and is preserved.
+    const auto html = javelin::gui::compose::htmlForQtDocument(QStringLiteral(
+        "<table id=\"outer\"><tr><td><table id=\"open\"><tr><td>left</td></tr></td>"
+        "<td><table id=\"later\"><tr><td>right</td></tr></table></td></tr></table>"));
+
+    CHECK(html.contains(QStringLiteral("<table id=\"later\">")));
+    CHECK(html.count(QStringLiteral("<table"), Qt::CaseInsensitive) == 3);
+    CHECK(html.count(QStringLiteral("</table"), Qt::CaseInsensitive) == 3);
+    CHECK_FALSE(html.contains(QStringLiteral("<div>")));
+}

@@ -6,6 +6,40 @@
 
 namespace javelin::jmap::sync
 {
+    namespace
+    {
+        // Forwards to the real consumer and keeps the latest resume token, so a stream that ends
+        // in a transport error still reconnects from the last token it delivered.
+        class ResumeTrackingConsumer final : public StateChangeConsumer
+        {
+          public:
+            ResumeTrackingConsumer(StateChangeConsumer& consumer,
+                                   std::optional<PushResumeToken>& resumeToken)
+                : m_consumer(consumer), m_resumeToken(resumeToken)
+            {
+            }
+
+            [[nodiscard]] QCoro::Task<void> onStateChange(StateChangeEvent event) override
+            {
+                return m_consumer.onStateChange(std::move(event));
+            }
+
+            [[nodiscard]] QCoro::Task<void> onCalendarAlert(CalendarAlertEvent event) override
+            {
+                return m_consumer.onCalendarAlert(std::move(event));
+            }
+
+            void onResumeToken(const PushResumeToken& token) override
+            {
+                m_resumeToken = token;
+                m_consumer.onResumeToken(token);
+            }
+
+          private:
+            StateChangeConsumer& m_consumer;
+            std::optional<PushResumeToken>& m_resumeToken;
+        };
+    } // namespace
 
     void StateChangeCancellation::cancel()
     {
@@ -56,7 +90,7 @@ namespace javelin::jmap::sync
                            StateChangeCancellation& cancellation) const
     {
         StateChangeRunSummary summary{
-            .lastState = subscription.lastState,
+            .resumeToken = subscription.resumeToken,
             .successfulSubscriptions = 0,
             .transientFailures = 0,
             .cancelled = false,
@@ -64,6 +98,7 @@ namespace javelin::jmap::sync
         };
 
         std::size_t consecutiveFailures = 0;
+        std::size_t consecutiveShortStreams = 0;
         while (!cancellation.isCancelled())
         {
             if (m_statusCallback)
@@ -71,7 +106,10 @@ namespace javelin::jmap::sync
                 m_statusCallback(StateChangeConnectionStatus::Connecting);
             }
 
-            const auto result = co_await m_source.consume(subscription, m_consumer, cancellation);
+            const auto streamStartedAt = std::chrono::steady_clock::now();
+            ResumeTrackingConsumer consumer{m_consumer, subscription.resumeToken};
+            const auto result = co_await m_source.consume(subscription, consumer, cancellation);
+            summary.resumeToken = subscription.resumeToken;
             if (std::holds_alternative<javelin::jmap::api::TransportError>(result))
             {
                 const auto& error = std::get<javelin::jmap::api::TransportError>(result);
@@ -116,9 +154,26 @@ namespace javelin::jmap::sync
 
             consecutiveFailures = 0;
             const auto& streamSummary = std::get<StateChangeStreamSummary>(result);
-            subscription.lastState = streamSummary.lastState;
-            summary.lastState = streamSummary.lastState;
+            if (streamSummary.resumeToken.has_value())
+                subscription.resumeToken = streamSummary.resumeToken;
+            summary.resumeToken = subscription.resumeToken;
             summary.successfulSubscriptions += streamSummary.updateCount;
+            if (cancellation.isCancelled())
+                break;
+
+            const auto lifetime = std::chrono::steady_clock::now() - streamStartedAt;
+            if (lifetime >= m_backoffPolicy.minimumHealthyStreamLifetime)
+            {
+                consecutiveShortStreams = 0;
+                continue;
+            }
+            const auto delay = m_backoffPolicy.delayForAttempt(++consecutiveShortStreams);
+            qDebug().noquote()
+                << "State-change stream closed after"
+                << std::chrono::duration_cast<std::chrono::milliseconds>(lifetime).count()
+                << "ms; reconnecting after" << delay.count() << "ms";
+            if (delay.count() > 0)
+                co_await m_sleeper.sleepFor(delay);
         }
 
         if (cancellation.isCancelled())

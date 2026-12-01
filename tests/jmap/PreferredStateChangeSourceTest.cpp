@@ -16,6 +16,15 @@
 
 namespace
 {
+    [[nodiscard]] javelin::jmap::sync::PushResumeToken eventSourceToken(std::string value)
+    {
+        return {.mechanism = javelin::jmap::sync::PushMechanism::EventSource,
+                .value = std::move(value)};
+    }
+} // namespace
+
+namespace
+{
     void ensureApplication()
     {
         if (QCoreApplication::instance() != nullptr)
@@ -120,7 +129,7 @@ namespace
     {
         return {
             .accountId = std::move(accountId),
-            .lastState = "state-1",
+            .resumeToken = eventSourceToken("state-1"),
             .types = {"Email", "Mailbox"},
             .groupwareAccountIds = {},
         };
@@ -135,7 +144,7 @@ TEST_CASE("a new preferred state-change source attempts websocket", "[jmap][sync
     auto websocket = std::make_unique<FakeSource>(javelin::jmap::sync::StateChangeStreamSummary{});
     auto* websocketPointer = websocket.get();
     auto fallback = std::make_unique<FakeSource>(javelin::jmap::sync::StateChangeStreamSummary{
-        .lastState = "state-2",
+        .resumeToken = eventSourceToken("state-2"),
         .updateCount = 1,
     });
     auto* fallbackPointer = fallback.get();
@@ -166,7 +175,7 @@ TEST_CASE("preferred state changes remember websocket failure only in the curren
     });
     auto* websocketPointer = websocket.get();
     auto fallback = std::make_unique<FakeSource>(javelin::jmap::sync::StateChangeStreamSummary{
-        .lastState = "state-2",
+        .resumeToken = eventSourceToken("state-2"),
         .updateCount = 1,
     });
     auto* fallbackPointer = fallback.get();

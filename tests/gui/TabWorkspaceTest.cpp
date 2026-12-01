@@ -19,6 +19,11 @@ namespace
         return {.content = javelin::gui::shell::SearchTabState{}};
     }
 
+    [[nodiscard]] javelin::gui::shell::TabState outboxTab()
+    {
+        return {.content = javelin::gui::shell::OutboxTabState{}};
+    }
+
     [[nodiscard]] javelin::gui::shell::TabState composeTab(std::string accountId = "account-a")
     {
         return {.content = javelin::gui::shell::ComposeTabState{
@@ -141,4 +146,16 @@ TEST_CASE("tab workspace exposes one selection state for every tab kind", "[gui]
     const auto& restored = javelin::gui::shell::tabSelection(std::as_const(tab));
     CHECK(restored.emailId == std::optional<std::string>{"email-a"});
     CHECK(restored.selectedEmailIds == std::vector<std::string>{"email-a", "email-b"});
+}
+
+TEST_CASE("outbox tabs are closeable message lists", "[gui][tabs]")
+{
+    auto outbox = outboxTab();
+
+    CHECK(javelin::gui::shell::tabKind(outbox) == javelin::gui::shell::TabKind::Outbox);
+    CHECK(javelin::gui::shell::tabCanClose(outbox, 1));
+    CHECK(javelin::gui::shell::tabExpandedThreadIds(outbox) != nullptr);
+    CHECK(javelin::gui::shell::messageListSession(outbox) == nullptr);
+    CHECK_FALSE(javelin::gui::shell::tabAccountId(outbox).has_value());
+    CHECK_FALSE(javelin::gui::shell::tabMailboxId(outbox).has_value());
 }

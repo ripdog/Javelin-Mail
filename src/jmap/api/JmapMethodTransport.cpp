@@ -42,6 +42,9 @@ namespace javelin::jmap::api::detail
         std::optional<std::string> title;
         std::optional<std::string> detail;
         std::optional<int> status;
+        // RFC 7807 problem `type` and the RFC 8620 §3.6.1 `limit` of a RequestError.
+        std::optional<std::string> problemType;
+        std::optional<std::string> limit;
     };
 } // namespace javelin::jmap::api::detail
 
@@ -50,7 +53,7 @@ template <> struct glz::meta<javelin::jmap::api::detail::WebSocketMessageHeader>
     using T = javelin::jmap::api::detail::WebSocketMessageHeader;
     static constexpr auto value =
         glz::object("@type", &T::type, "requestId", &T::requestId, "title", &T::title, "detail",
-                    &T::detail, "status", &T::status);
+                    &T::detail, "status", &T::status, "type", &T::problemType, "limit", &T::limit);
 };
 
 namespace javelin::jmap::api::detail
@@ -711,6 +714,23 @@ namespace javelin::jmap::api
                                     decodingError("Failed to parse JMAP WebSocket request error"),
                                     true, false);
                             }
+                            if (header.problemType.has_value())
+                            {
+                                // The server processed none of the request (RFC 8620 §3.6.1).
+                                co_return finish(
+                                    TransportError{
+                                        .code = TransportErrorCode::HttpFailure,
+                                        .message = requestErrorMessage(header).toStdString(),
+                                        .httpStatus = header.status,
+                                        .problem =
+                                            ProblemDetails{
+                                                .type = *header.problemType,
+                                                .limit = header.limit,
+                                                .detail = header.detail,
+                                            },
+                                    },
+                                    true, true);
+                            }
                             co_return finish(
                                 invalidResponseError(requestErrorMessage(header).toStdString()),
                                 true, true);
@@ -1023,6 +1043,10 @@ namespace javelin::jmap::api
 
         MethodRequestTrace trace{QString::fromStdString(nextMethodRequestId()),
                                  QStringLiteral("http"), detail::describeJmapRequest(request)};
+        std::optional<EndpointConcurrency> concurrency;
+        if (request.maxConcurrentRequests.has_value())
+            concurrency = EndpointConcurrency{.endpoint = "api " + request.apiUrl,
+                                              .limit = *request.maxConcurrentRequests};
         const auto result = co_await m_transport.send(HttpRequest{
             .method = HttpMethod::Post,
             .url = QUrl{QString::fromStdString(request.apiUrl)},
@@ -1037,6 +1061,7 @@ namespace javelin::jmap::api
             .authentication = {},
             .cancellation = std::move(request.cancellation),
             .dispatched = std::move(request.dispatched),
+            .concurrency = std::move(concurrency),
         });
         if (const auto* error = std::get_if<TransportError>(&result))
         {
@@ -1058,6 +1083,7 @@ namespace javelin::jmap::api
         HttpJmapMethodTransport& httpTransport;
         WebSocketFailureCooldowns& cooldowns;
         std::unordered_map<std::string, std::unique_ptr<WebSocketJmapConnection>> connections;
+        SessionStateObserver sessionStateObserver;
     };
 
     PreferredJmapMethodTransport::PreferredJmapMethodTransport(
@@ -1068,6 +1094,7 @@ namespace javelin::jmap::api
               .httpTransport = httpTransport,
               .cooldowns = cooldowns,
               .connections = {},
+              .sessionStateObserver = {},
           }))
     {
     }
@@ -1096,6 +1123,22 @@ namespace javelin::jmap::api
 
     QCoro::Task<JmapMethodTransportResult>
     PreferredJmapMethodTransport::call(JmapMethodRequest request)
+    {
+        auto apiUrl = request.apiUrl;
+        auto result = co_await dispatch(std::move(request));
+        if (const auto* envelope = std::get_if<ResponseEnvelope>(&result);
+            envelope != nullptr && !envelope->sessionState.empty() && m_impl->sessionStateObserver)
+            m_impl->sessionStateObserver(apiUrl, envelope->sessionState);
+        co_return result;
+    }
+
+    void PreferredJmapMethodTransport::setSessionStateObserver(SessionStateObserver observer)
+    {
+        m_impl->sessionStateObserver = std::move(observer);
+    }
+
+    QCoro::Task<JmapMethodTransportResult>
+    PreferredJmapMethodTransport::dispatch(JmapMethodRequest request)
     {
         if (request.accountId.empty())
         {

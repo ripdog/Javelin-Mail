@@ -22,6 +22,16 @@ namespace javelin::jmap::cache
         friend bool operator==(const MessageListTag&, const MessageListTag&) = default;
     };
 
+    // A pending (scheduled) RFC 8621 §7 EmailSubmission that the user can still cancel.
+    struct ScheduledSend
+    {
+        std::string submissionId;
+        // UTCDate at which the server releases the message for delivery.
+        std::string sendAt;
+
+        friend bool operator==(const ScheduledSend&, const ScheduledSend&) = default;
+    };
+
     struct MessageListItem
     {
         std::string emailId;
@@ -40,6 +50,7 @@ namespace javelin::jmap::cache
         std::optional<javelin::jmap::domain::EmailAddress> from;
         std::vector<std::string> mailboxNames;
         std::vector<MessageListTag> tags{};
+        std::optional<ScheduledSend> scheduledSend = std::nullopt;
     };
 
     struct SearchWindowPage

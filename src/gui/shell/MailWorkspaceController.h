@@ -44,7 +44,8 @@ namespace javelin::gui::shell
         [[nodiscard]] bool promoteSearch(TabState& tab);
         // Clears the workspace for a restore of the persisted tabs; finishRestore ends it.
         void prepareRestore(std::size_t tabCount);
-        void finishRestore();
+        // Ends the restore. firstAction runs before the actions queued by whenRestored.
+        void finishRestore(const std::function<void()>& firstAction = {});
         [[nodiscard]] bool restoring() const;
         // Runs action now, or once the restore finishes. Work that opens or reuses tabs must wait,
         // or its tab lands ahead of the restored ones and displaces the home tab.
@@ -58,8 +59,10 @@ namespace javelin::gui::shell
         [[nodiscard]] int openSearch(std::string accountId,
                                      javelin::jmap::search::EmailSearchCriteria criteria,
                                      std::size_t firstReusableIndex = 0);
+        [[nodiscard]] int openOutbox(std::string accountId, QString title);
         [[nodiscard]] int restoreMailbox(MailboxTabSessionSpec spec);
         [[nodiscard]] int restoreSearch(SearchTabSessionSpec spec);
+        [[nodiscard]] int restoreOutbox(OutboxTabSessionSpec spec);
 
         void setActiveIndex(std::optional<int> index);
         [[nodiscard]] bool moveTab(int fromIndex, int toIndex);

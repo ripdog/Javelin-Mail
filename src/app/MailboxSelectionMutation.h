@@ -8,6 +8,7 @@
 
 #include <QString>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
@@ -46,6 +47,7 @@ namespace javelin::app
     [[nodiscard]] MailboxSelectionMutationPlanResult planMailboxSelectionMutation(
         const MailboxSelectionMutationIntent& intent, const std::vector<std::string>& emailIds,
         const std::vector<javelin::jmap::domain::Email>& emails,
-        const std::vector<javelin::jmap::cache::MailboxTreeItem>& mailboxes);
+        const std::vector<javelin::jmap::cache::MailboxTreeItem>& mailboxes,
+        std::optional<std::uint64_t> maxMailboxesPerEmail);
 
 } // namespace javelin::app

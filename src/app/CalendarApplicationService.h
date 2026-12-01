@@ -142,8 +142,10 @@ namespace javelin::app
         [[nodiscard]] bool noteCalendarEventMutation(
             std::string_view ownerAccountId,
             const javelin::jmap::calendar::CalendarMutationResult& mutationResult);
-        QCoro::Task<void> restoreVisibleCalendarMaterialization(std::string ownerAccountId,
-                                                                bool repairRequired);
+        void scheduleVisibleCalendarMaterialization(std::string ownerAccountId,
+                                                    bool repairRequired);
+        [[nodiscard]] QCoro::Task<void>
+        restoreVisibleCalendarMaterialization(std::string ownerAccountId, bool repairRequired);
 
         struct VisibleCalendarRange
         {

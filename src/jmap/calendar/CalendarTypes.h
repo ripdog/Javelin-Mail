@@ -2,6 +2,7 @@
 
 #include <compare>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -39,10 +40,32 @@ namespace javelin::jmap::calendar
         auto operator<=>(const TimeZoneId&) const = default;
     };
 
+    /// JSON members the model does not interpret: properties keyed by name, or, inside a
+    /// recurrence override, PatchObject entries keyed by path. Each value is compact JSON text.
+    /// Writes return them unchanged, so editing an event never deletes data another client
+    /// stored (RFC 8984 §3.3).
+    struct UnmodelledJson
+    {
+        std::map<std::string, std::string> values;
+
+        bool operator==(const UnmodelledJson&) const = default;
+    };
+
+    /// RFC 8984 §4.2.5 Location, keyed by its id in CalendarEvent::locations.
+    struct Location
+    {
+        std::optional<std::string> name;
+        UnmodelledJson otherProperties;
+
+        bool operator==(const Location&) const = default;
+    };
+
     enum class AlertTriggerKind
     {
         Offset,
         Absolute,
+        /// RFC 8984 §4.5.2 UnknownTrigger: preserved for other clients, never evaluated.
+        Unknown,
     };
 
     struct Alert
@@ -54,6 +77,13 @@ namespace javelin::jmap::calendar
         std::optional<Duration> offset;
         std::optional<UtcInstant> when;
         std::optional<UtcInstant> acknowledged;
+        /// RFC 8984 §4.5.2 relatedTo: related alert ids mapped to their relation types. A snooze
+        /// relates to the alert it postpones (draft-ietf-jmap-calendars-26 §6.3).
+        std::map<std::string, std::map<std::string, bool>> relatedTo = {};
+        /// Trigger members outside the model. An Unknown trigger keeps all of them, "@type"
+        /// included.
+        UnmodelledJson otherTriggerProperties = {};
+        UnmodelledJson otherProperties = {};
 
         bool operator==(const Alert&) const = default;
     };
@@ -181,6 +211,9 @@ namespace javelin::jmap::calendar
         std::optional<std::string> title;
         std::unordered_map<std::string, Attendee> participantOverrides;
         std::unordered_map<std::string, std::string> participantParticipationStatus;
+        /// Override entries outside the modelled subset, such as "description",
+        /// "locations/<id>/name" or "participants/<id>": null.
+        UnmodelledJson otherPatches = {};
 
         bool operator==(const RecurrenceOverride&) const = default;
     };
@@ -195,7 +228,8 @@ namespace javelin::jmap::calendar
         std::unordered_map<std::string, bool> calendarIds;
         std::string title;
         std::optional<std::string> description;
-        std::optional<std::string> location;
+        /// Ordered by location id so the primary location is stable.
+        std::map<std::string, Location> locations = {};
         LocalDateTime start;
         Duration duration;
         std::optional<TimeZoneId> timeZone;
@@ -211,6 +245,9 @@ namespace javelin::jmap::calendar
         std::optional<RecurrenceRule> recurrenceRule;
         std::unordered_map<std::string, RecurrenceOverride> recurrenceOverrides;
         std::vector<Attendee> attendees;
+        /// Top-level JSCalendar properties outside the model, such as "privacy", "sequence" or
+        /// "virtualLocations".
+        UnmodelledJson otherProperties = {};
 
         bool operator==(const CalendarEvent&) const = default;
     };

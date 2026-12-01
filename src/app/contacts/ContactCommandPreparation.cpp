@@ -5,6 +5,8 @@
 
 #include <QUuid>
 
+#include <optional>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -27,6 +29,25 @@ namespace javelin::app
         {
             return QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
         }
+
+        // RFC 8620 PatchObject from one card document to another. Paths outside the change are
+        // never named, so a whole-document snapshot cannot revert concurrent edits elsewhere.
+        [[nodiscard]] std::optional<std::string> exactContactPatch(const std::string_view before,
+                                                                   const std::string_view after)
+        {
+            const auto preparedBefore =
+                javelin::jmap::contacts::prepareContactDocument(before, false);
+            const auto preparedAfter =
+                javelin::jmap::contacts::prepareContactDocument(after, false);
+            if (!std::holds_alternative<std::string>(preparedBefore) ||
+                !std::holds_alternative<std::string>(preparedAfter))
+                return std::nullopt;
+            auto patch = javelin::jmap::api::makePatchObject(std::get<std::string>(preparedBefore),
+                                                             std::get<std::string>(preparedAfter));
+            if (!std::holds_alternative<std::string>(patch))
+                return std::nullopt;
+            return std::get<std::string>(std::move(patch));
+        }
     } // namespace
 
     PreparedAddressBookSetRequest prepareAddressBookMutation(AddressBookCommand command)
@@ -48,12 +69,16 @@ namespace javelin::app
                 }
                 else if constexpr (std::is_same_v<Command, UpdateAddressBookCommand>)
                 {
-                    if (concreteCommand.addressBook.id.empty())
+                    if (concreteCommand.addressBook.id.empty() ||
+                        concreteCommand.base.id != concreteCommand.addressBook.id)
                         return invalidContactCommand(
-                            "Updating an address book requires an address book id.");
-                    request.update.emplace(
-                        concreteCommand.addressBook.id,
-                        javelin::jmap::api::addressBookUpdateDocument(concreteCommand.addressBook));
+                            "Updating an address book requires its id and the edited original.");
+                    auto patch = javelin::jmap::api::addressBookUpdateDocument(
+                        concreteCommand.base, concreteCommand.addressBook);
+                    if (!patch.has_value())
+                        return invalidContactCommand(
+                            "The address book update cannot be represented as a JMAP patch.");
+                    request.update.emplace(concreteCommand.addressBook.id, std::move(*patch));
                 }
                 else if constexpr (std::is_same_v<Command, DeleteAddressBookCommand>)
                 {
@@ -109,24 +134,20 @@ namespace javelin::app
         {
             return invalidContactCommand("The contact being updated is no longer cached.");
         }
+        else if (command.baseDocument.empty())
+        {
+            return invalidContactCommand("Updating a contact requires the document it edits.");
+        }
         else
         {
-            const auto before =
-                javelin::jmap::contacts::prepareContactDocument(*currentDocument, false);
-            const auto after = javelin::jmap::contacts::prepareContactDocument(
-                std::get<std::string>(document), false);
-            if (!std::holds_alternative<std::string>(before) ||
-                !std::holds_alternative<std::string>(after))
-                return invalidContactCommand(
-                    "The contact update cannot be represented as a JMAP patch.");
-            auto patch = javelin::jmap::api::makePatchObject(std::get<std::string>(before),
-                                                             std::get<std::string>(after));
-            if (!std::holds_alternative<std::string>(patch))
+            // Diff against the editor's base rather than the current cache: the patch must carry
+            // only the user's edits, and the journal rebases it over refreshed state.
+            auto patch = exactContactPatch(command.baseDocument, std::get<std::string>(document));
+            if (!patch.has_value())
                 return invalidContactCommand(
                     "The contact update cannot be represented as a JMAP patch.");
             request.update.emplace(std::move(*command.contactId),
-                                   javelin::jmap::api::ContactDocument{
-                                       .json = std::get<std::string>(std::move(patch))});
+                                   javelin::jmap::api::ContactDocument{.json = std::move(*patch)});
         }
         return request;
     }
@@ -146,9 +167,14 @@ namespace javelin::app
                 javelin::jmap::contacts::setContactStarred(contact.document, command.starred);
             if (const auto* message = std::get_if<std::string_view>(&document))
                 return invalidContactCommand(*message);
-            request.update.emplace(
-                std::move(contact.id),
-                javelin::jmap::api::ContactDocument{.json = std::get<std::string>(document)});
+            // Only the keyword paths change; a full document would leave an emptied keywords map
+            // untouched on the server and assert every other property from the snapshot.
+            auto patch = exactContactPatch(contact.document, std::get<std::string>(document));
+            if (!patch.has_value())
+                return invalidContactCommand(
+                    "The contact star change cannot be represented as a JMAP patch.");
+            request.update.emplace(std::move(contact.id),
+                                   javelin::jmap::api::ContactDocument{.json = std::move(*patch)});
         }
         return request;
     }
@@ -234,9 +260,14 @@ namespace javelin::app
                 std::move(contact), command.addressBookId, generatedUid());
             if (const auto* message = std::get_if<std::string_view>(&document))
                 return invalidContactCommand(*message);
+            // A JSContact Card requires @type and version (RFC 9553 §2.1).
+            const auto prepared = javelin::jmap::contacts::prepareContactDocument(
+                std::get<std::string>(document), true);
+            if (const auto* message = std::get_if<std::string_view>(&prepared))
+                return invalidContactCommand(*message);
             request.create.emplace(
                 "import-" + std::to_string(index + 1),
-                javelin::jmap::api::ContactDocument{.json = std::get<std::string>(document)});
+                javelin::jmap::api::ContactDocument{.json = std::get<std::string>(prepared)});
         }
         return request;
     }
@@ -247,6 +278,7 @@ namespace javelin::app
             return invalidContactCommand(
                 "Merging contacts requires an account, a primary contact, and duplicates.");
 
+        const std::string primaryDocument = command.primary.document;
         std::string mergedDocument = std::move(command.primary.document);
         javelin::jmap::api::ContactCardSetRequest request;
         request.accountId = std::move(command.accountId);
@@ -262,9 +294,12 @@ namespace javelin::app
             mergedDocument = std::get<std::string>(merged);
             request.destroy.push_back(duplicate.id);
         }
-        request.update.emplace(
-            std::move(command.primary.id),
-            javelin::jmap::api::ContactDocument{.json = std::move(mergedDocument)});
+        auto patch = exactContactPatch(primaryDocument, mergedDocument);
+        if (!patch.has_value())
+            return invalidContactCommand(
+                "The merged contact cannot be represented as a JMAP patch.");
+        request.update.emplace(std::move(command.primary.id),
+                               javelin::jmap::api::ContactDocument{.json = std::move(*patch)});
         return request;
     }
 } // namespace javelin::app

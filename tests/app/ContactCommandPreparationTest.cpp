@@ -71,6 +71,36 @@ TEST_CASE("address book commands prepare set requests outside the GUI", "[app][c
     CHECK(removeRequest.onDestroyRemoveContents);
 }
 
+TEST_CASE("address book updates send only the changed properties", "[app][contacts]")
+{
+    auto base = editableAddressBook();
+    base.description = "Old";
+    auto cleared = base;
+    cleared.description = std::nullopt;
+    auto update = javelin::app::prepareAddressBookMutation(javelin::app::UpdateAddressBookCommand{
+        .accountId = "contacts-account",
+        .addressBook = cleared,
+        .base = base,
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::api::AddressBookSetRequest>(update));
+    const auto& clearPatch =
+        std::get<javelin::jmap::api::AddressBookSetRequest>(update).update.at("book-1").json;
+    CHECK(clearPatch == R"({"description":null})");
+
+    auto unsubscribed = base;
+    unsubscribed.isSubscribed = false;
+    auto subscription =
+        javelin::app::prepareAddressBookMutation(javelin::app::UpdateAddressBookCommand{
+            .accountId = "contacts-account",
+            .addressBook = unsubscribed,
+            .base = base,
+        });
+    REQUIRE(std::holds_alternative<javelin::jmap::api::AddressBookSetRequest>(subscription));
+    CHECK(std::get<javelin::jmap::api::AddressBookSetRequest>(subscription)
+              .update.at("book-1")
+              .json == R"({"isSubscribed":false})");
+}
+
 TEST_CASE("new contacts receive a uid during command preparation", "[app][contacts]")
 {
     auto contact = editableContact({});
@@ -80,6 +110,7 @@ TEST_CASE("new contacts receive a uid during command preparation", "[app][contac
             .accountId = "a1",
             .contactId = std::nullopt,
             .contact = std::move(contact),
+            .baseDocument = {},
         },
         std::nullopt);
 
@@ -99,6 +130,7 @@ TEST_CASE("contact save commands prepare protocol requests outside the GUI", "[a
             .accountId = "contacts-account",
             .contactId = std::nullopt,
             .contact = editableContact(),
+            .baseDocument = {},
         },
         std::nullopt);
     REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(create));
@@ -114,6 +146,7 @@ TEST_CASE("contact save commands prepare protocol requests outside the GUI", "[a
             .accountId = "contacts-account",
             .contactId = "contact-1",
             .contact = editableContact(),
+            .baseDocument = cached,
         },
         cached);
     REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(update));
@@ -132,6 +165,7 @@ TEST_CASE("clearing a contact field prepares an explicit removal patch", "[app][
             .accountId = "contacts-account",
             .contactId = "contact-1",
             .contact = std::move(contact),
+            .baseDocument = cached,
         },
         cached);
     REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(prepared));
@@ -161,6 +195,7 @@ TEST_CASE("contact updates include working-document edits absent from the cached
             .accountId = "contacts-account",
             .contactId = "contact-1",
             .contact = std::move(contact),
+            .baseDocument = cached,
         },
         cached);
     REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(prepared));
@@ -173,6 +208,38 @@ TEST_CASE("contact updates include working-document edits absent from the cached
     CHECK(std::get<std::string>(projected).find("blob-1") != std::string::npos);
 }
 
+TEST_CASE("contact updates carry only the editor's changes, not concurrent cache changes",
+          "[app][contacts]")
+{
+    // The editor opened on phone number 1; another client changed it to 2 before the save.
+    const std::string base =
+        R"({"id":"contact-1","uid":"contact-uid","kind":"individual","addressBookIds":{"book-1":true},"name":{"full":"Old Name"},"phones":{"p":{"number":"1"}},"notes":{"n":{"note":"a"}}})";
+    const std::string current =
+        R"({"id":"contact-1","uid":"contact-uid","kind":"individual","addressBookIds":{"book-1":true},"name":{"full":"Old Name"},"phones":{"p":{"number":"2"}},"notes":{"n":{"note":"b"}}})";
+    auto parsed = javelin::jmap::contacts::contactEditorData(base);
+    REQUIRE(std::holds_alternative<javelin::jmap::contacts::ContactEditorData>(parsed));
+    auto contact = std::get<javelin::jmap::contacts::ContactEditorData>(std::move(parsed));
+    contact.fullName = "Alice Example";
+    auto prepared = javelin::app::prepareSaveContact(
+        {
+            .accountId = "contacts-account",
+            .contactId = "contact-1",
+            .contact = std::move(contact),
+            .baseDocument = base,
+        },
+        current);
+    REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(prepared));
+    const auto& patch =
+        std::get<javelin::jmap::api::ContactCardSetRequest>(prepared).update.at("contact-1").json;
+    CHECK(patch.find("Alice Example") != std::string::npos);
+    CHECK(patch.find("phones") == std::string::npos);
+    CHECK(patch.find("notes") == std::string::npos);
+
+    const auto projected = javelin::jmap::api::applyPatchObject(current, patch);
+    REQUIRE(std::holds_alternative<std::string>(projected));
+    CHECK(std::get<std::string>(projected).find(R"("number":"2")") != std::string::npos);
+}
+
 TEST_CASE("contact updates fail clearly without a cached card", "[app][contacts]")
 {
     auto prepared = javelin::app::prepareSaveContact(
@@ -180,6 +247,7 @@ TEST_CASE("contact updates fail clearly without a cached card", "[app][contacts]
             .accountId = "contacts-account",
             .contactId = "contact-1",
             .contact = editableContact(),
+            .baseDocument = {},
         },
         std::nullopt);
     REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(prepared));
@@ -261,6 +329,22 @@ TEST_CASE("contact import commands reject duplicate cached UIDs", "[app][contact
         QStringLiteral("already present")));
 }
 
+TEST_CASE("imported contacts are created as complete JSContact cards", "[app][contacts]")
+{
+    auto result = javelin::app::prepareImportContacts({
+        .accountId = "contacts-account",
+        .addressBookId = "book-1",
+        .contacts = {editableContact("imported-uid")},
+        .knownUids = {},
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(result));
+    const auto& request = std::get<javelin::jmap::api::ContactCardSetRequest>(result);
+    REQUIRE(request.create.size() == 1);
+    const auto& document = request.create.begin()->second.json;
+    CHECK(document.find(R"("@type":"Card")") != std::string::npos);
+    CHECK(document.find(R"("version":"1.0")") != std::string::npos);
+}
+
 TEST_CASE("contact merge commands update the primary and destroy duplicates", "[app][contacts]")
 {
     auto result = javelin::app::prepareMergeContacts({
@@ -279,4 +363,36 @@ TEST_CASE("contact merge commands update the primary and destroy duplicates", "[
     REQUIRE(request.destroy == std::vector<std::string>{"contact-2"});
     REQUIRE(request.update.contains("contact-1"));
     CHECK(request.update.at("contact-1").json.find("alice@example.test") != std::string::npos);
+}
+
+TEST_CASE("contact star changes patch only the keyword paths", "[app][contacts]")
+{
+    const std::string document =
+        R"({"uid":"u","kind":"individual","addressBookIds":{"book-1":true},"name":{"full":"Alice"},"keywords":{"starred":true}})";
+    auto unstar = javelin::app::prepareSetContactsStarred({
+        .accountId = "contacts-account",
+        .contacts = {{.id = "c1", .document = document}},
+        .starred = false,
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(unstar));
+    const auto& unstarPatch =
+        std::get<javelin::jmap::api::ContactCardSetRequest>(unstar).update.at("c1").json;
+    CHECK(unstarPatch.find("Alice") == std::string::npos);
+    const auto unstarred = javelin::jmap::api::applyPatchObject(document, unstarPatch);
+    REQUIRE(std::holds_alternative<std::string>(unstarred));
+    CHECK(std::get<std::string>(unstarred).find("starred") == std::string::npos);
+
+    auto star = javelin::app::prepareSetContactsStarred({
+        .accountId = "contacts-account",
+        .contacts =
+            {{.id = "c1",
+              .document =
+                  R"({"uid":"u","kind":"individual","addressBookIds":{"book-1":true},"name":{"full":"Alice"}})"}},
+        .starred = true,
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::api::ContactCardSetRequest>(star));
+    const auto& starPatch =
+        std::get<javelin::jmap::api::ContactCardSetRequest>(star).update.at("c1").json;
+    CHECK(starPatch.find("Alice") == std::string::npos);
+    CHECK(starPatch.find("starred") != std::string::npos);
 }

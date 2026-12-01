@@ -2482,6 +2482,67 @@ TEST_CASE("batched mailbox reconciliation splits calls at the server's request l
     CHECK(canonicalWindow(databaseContext.connection, archiveMailboxId).queryState == "archive-2");
 }
 
+TEST_CASE("batched mailbox reconciliation splits calls at the server's request size limit",
+          "[jmap][sync][refresh][batch][limits]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    const auto refreshWithSizeLimit = [](const std::uint64_t maxSizeRequest, const bool split)
+    {
+        auto databaseContext = makeDatabaseContext();
+        seedAccount(databaseContext.connection);
+        seedStaleCanonicalWindow(databaseContext.connection, inboxMailboxId, "inbox-1", {}, 0);
+        seedStaleCanonicalWindow(databaseContext.connection, archiveMailboxId, "archive-1", {}, 0);
+
+        FakeTransport transport;
+        if (split)
+        {
+            transport.queuedResults.push_back(responseWith(
+                {queryChangesResponse(inboxMailboxId, "inbox-1", "inbox-2", "", "", 0)}));
+            transport.queuedResults.push_back(responseWith(
+                {queryChangesResponse(archiveMailboxId, "archive-1", "archive-2", "", "", 0)}));
+        }
+        else
+        {
+            transport.queuedResults.push_back(responseWith({
+                queryChangesResponse(inboxMailboxId, "inbox-1", "inbox-2", "", "", 0),
+                queryChangesResponse(archiveMailboxId, "archive-1", "archive-2", "", "", 0),
+            }));
+        }
+        const javelin::jmap::api::CoreRequestLimits limits{
+            .maxSizeRequest = maxSizeRequest,
+            .maxConcurrentRequests = 4,
+            .maxCallsInRequest = 16,
+            .maxObjectsInGet = 100,
+            .maxObjectsInSet = 100,
+        };
+        javelin::jmap::api::MethodCaller caller{transport};
+        javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                             makeRequestContext(limits)};
+        const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+            "account-1", {{.mailboxId = inboxMailboxId}, {.mailboxId = archiveMailboxId}}, {}));
+        REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+        CHECK(std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result).mailboxes.size() ==
+              2);
+        CHECK(canonicalWindow(databaseContext.connection, archiveMailboxId).queryState ==
+              "archive-2");
+        return transport.requests;
+    };
+
+    // Both calls fit one request under a generous limit; one byte less forces a second request.
+    const auto combined = refreshWithSizeLimit(1'000'000, false);
+    REQUIRE(combined.size() == 1);
+    CHECK(methodCount(combined[0], "Email/queryChanges") == 2);
+    const auto combinedSize = static_cast<std::uint64_t>(combined[0].body.size());
+
+    const auto split = refreshWithSizeLimit(combinedSize - 1, true);
+    REQUIRE(split.size() == 2);
+    CHECK(methodCount(split[0], "Email/queryChanges") == 1);
+    CHECK(methodCount(split[1], "Email/queryChanges") == 1);
+    for (const auto& request : split)
+        CHECK(static_cast<std::uint64_t>(request.body.size()) < combinedSize);
+}
+
 TEST_CASE("batched mailbox reconciliation discards the whole batch after a concurrent commit",
           "[jmap][sync][refresh][batch][supersession]")
 {
@@ -2610,8 +2671,8 @@ TEST_CASE("batched mailbox reconciliation keeps an unknown mutation when two mai
           projected->keywords.end());
 }
 
-TEST_CASE("batched mailbox reconciliation fails a mailbox whose addition Email/get omits",
-          "[jmap][sync][refresh][batch][failure]")
+TEST_CASE("batched mailbox reconciliation re-queries a mailbox whose addition Email/get omits",
+          "[jmap][sync][refresh][batch][fallback]")
 {
     ApplicationGuard application;
     Q_UNUSED(application);
@@ -2637,6 +2698,20 @@ TEST_CASE("batched mailbox reconciliation fails a mailbox whose addition Email/g
             R"({"accountId":"account-1","state":"email-state-2","list":[],"notFound":["eml-gone"]})",
         .callId = "updated-emails-get:0",
     }}));
+    transport.queuedResults.push_back(responseWith({
+        {
+            .name = "Email/query",
+            .arguments =
+                R"({"accountId":"account-1","queryState":"inbox-3","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
+            .callId = "mailbox-query:mbx-inbox",
+        },
+        {
+            .name = "Email/get",
+            .arguments = emailGetArguments("email-state-2",
+                                           javelin::tests::loadFixture("jmap/entities/email.json")),
+            .callId = "thread-ids-get:mbx-inbox",
+        },
+    }));
 
     javelin::jmap::api::MethodCaller caller{transport};
     javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
@@ -2647,26 +2722,131 @@ TEST_CASE("batched mailbox reconciliation fails a mailbox whose addition Email/g
     REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
     const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
     CHECK_FALSE(summary.superseded);
-    REQUIRE(summary.failures.size() == 1);
-    CHECK(summary.failures.front().mailboxId == inboxMailboxId);
-    REQUIRE(summary.mailboxes.size() == 1);
-    CHECK(summary.mailboxes.front().mailboxId == archiveMailboxId);
+    CHECK(summary.failures.empty());
+    REQUIRE(summary.mailboxes.size() == 2);
+    CHECK_FALSE(outcomeFor(summary, inboxMailboxId).usedIncrementalRefresh);
+    CHECK(outcomeFor(summary, archiveMailboxId).usedIncrementalRefresh);
+    REQUIRE(transport.requests.size() == 3);
+    CHECK(methodCount(transport.requests.back(), "Email/query") == 1);
 
     const auto inboxWindow = canonicalWindow(databaseContext.connection, inboxMailboxId);
-    CHECK(inboxWindow.queryState == "inbox-1");
-    CHECK(inboxWindow.coverage == javelin::jmap::cache::QueryWindowCoverage::Stale);
+    CHECK(inboxWindow.queryState == "inbox-3");
+    CHECK(inboxWindow.coverage == javelin::jmap::cache::QueryWindowCoverage::Server);
     CHECK(inboxWindow.emailIds == std::vector<std::string>{"eml-1"});
-    javelin::jmap::cache::SyncStateRepository states{databaseContext.connection};
-    const auto inboxState = states.find({.accountId = "account-1",
-                                         .objectType = "EmailQuery",
-                                         .queryKey = canonicalQueryKey(inboxMailboxId)});
-    REQUIRE(
-        std::holds_alternative<std::optional<javelin::jmap::cache::SyncStateRecord>>(inboxState));
-    const auto& inboxRecord =
-        std::get<std::optional<javelin::jmap::cache::SyncStateRecord>>(inboxState);
-    REQUIRE(inboxRecord.has_value());
-    CHECK(inboxRecord->stateToken == "inbox-1");
     CHECK(canonicalWindow(databaseContext.connection, archiveMailboxId).queryState == "archive-2");
+}
+
+TEST_CASE("batched mailbox reconciliation keeps the later round's copy of an Email",
+          "[jmap][sync][refresh][batch][ordering]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    seedStaleCanonicalWindow(databaseContext.connection, archiveMailboxId, "archive-1", {"eml-old"},
+                             1);
+
+    const auto earlier = javelin::tests::loadFixture("jmap/entities/email.json");
+    auto later = earlier;
+    const auto flagged = later.find(R"("$flagged": true)");
+    REQUIRE(flagged != std::string::npos);
+    later.replace(flagged, std::string_view{R"("$flagged": true)"}.size(),
+                  R"("$flagged": true, "$answered": true)");
+
+    FakeTransport transport;
+    // Round 1: the inbox has no window and is queried in full; the archive cannot rebase.
+    transport.queuedResults.push_back(responseWith({
+        {
+            .name = "error",
+            .arguments = R"({"type":"cannotCalculateChanges"})",
+            .callId = "mailbox-query-changes:mbx-archive",
+        },
+        {
+            .name = "Email/query",
+            .arguments =
+                R"({"accountId":"account-1","queryState":"inbox-1","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
+            .callId = "mailbox-query:mbx-inbox",
+        },
+        {
+            .name = "Email/get",
+            .arguments = emailGetArguments("email-state-1", earlier),
+            .callId = "thread-ids-get:mbx-inbox",
+        },
+    }));
+    // Round 2: the archive's full query returns a newer copy of the same Email.
+    transport.queuedResults.push_back(responseWith({
+        {
+            .name = "Email/query",
+            .arguments =
+                R"({"accountId":"account-1","queryState":"archive-2","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
+            .callId = "mailbox-query:mbx-archive",
+        },
+        {
+            .name = "Email/get",
+            .arguments = emailGetArguments("email-state-2", later),
+            .callId = "thread-ids-get:mbx-archive",
+        },
+    }));
+
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext()};
+    const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+        "account-1", {{.mailboxId = archiveMailboxId}, {.mailboxId = inboxMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+    CHECK(summary.failures.empty());
+    CHECK(summary.mailboxes.size() == 2);
+
+    javelin::jmap::cache::EmailRepository emails{databaseContext.connection};
+    const auto cached = emails.find("account-1", "eml-1");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Email>>(cached));
+    const auto& email = std::get<std::optional<javelin::jmap::domain::Email>>(cached);
+    REQUIRE(email.has_value());
+    CHECK(std::ranges::find(email->keywords, std::string{"$answered"}) != email->keywords.end());
+}
+
+TEST_CASE("batched mailbox reconciliation does not re-fetch an Email a full query returned",
+          "[jmap][sync][refresh][batch]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    seedAccount(databaseContext.connection);
+    seedStaleCanonicalWindow(databaseContext.connection, archiveMailboxId, "archive-1", {"eml-old"},
+                             1);
+
+    FakeTransport transport;
+    transport.queuedResults.push_back(responseWith({
+        queryChangesResponse(archiveMailboxId, "archive-1", "archive-2",
+                             R"({"id":"eml-1","index":0})", "", 2),
+        {
+            .name = "Email/query",
+            .arguments =
+                R"({"accountId":"account-1","queryState":"inbox-1","canCalculateChanges":true,"position":0,"ids":["eml-1"],"total":1})",
+            .callId = "mailbox-query:mbx-inbox",
+        },
+        {
+            .name = "Email/get",
+            .arguments = emailGetArguments("email-state-1",
+                                           javelin::tests::loadFixture("jmap/entities/email.json")),
+            .callId = "thread-ids-get:mbx-inbox",
+        },
+    }));
+
+    javelin::jmap::api::MethodCaller caller{transport};
+    javelin::jmap::sync::MailboxRefreshExecutor executor{databaseContext.connection, caller,
+                                                         makeRequestContext()};
+    const auto result = QCoro::waitFor(executor.refreshCollapsedMailboxes(
+        "account-1", {{.mailboxId = archiveMailboxId}, {.mailboxId = inboxMailboxId}}, {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::sync::MailboxBatchRefreshSummary>(result));
+    const auto& summary = std::get<javelin::jmap::sync::MailboxBatchRefreshSummary>(result);
+    CHECK(summary.failures.empty());
+    CHECK(summary.mailboxes.size() == 2);
+    CHECK(outcomeFor(summary, archiveMailboxId).usedIncrementalRefresh);
+    CHECK(transport.requests.size() == 1);
 }
 
 TEST_CASE("batched mailbox reconciliation never rebases an offline mirror window",

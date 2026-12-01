@@ -257,6 +257,79 @@ TEST_CASE("clearing structured contact fields removes their map entries",
     CHECK(std::get<std::string>(projected) == editedJson);
 }
 
+TEST_CASE("saving an unchanged contact editor keeps data the editor does not show",
+          "[jmap][contacts][document]")
+{
+    const std::string document =
+        R"({"uid":"u","kind":"individual","addressBookIds":{"b":true},"name":{"full":"A"},"organizations":{"o1":{"name":"X"},"o2":{"name":"Y"}},"notes":{"n1":{"note":"a"},"n2":{"note":"b"}},"anniversaries":{"w":{"kind":"wedding","date":{"@type":"PartialDate","year":2001,"month":6,"day":1}}},"addresses":{"home":{"components":[{"kind":"locality","value":"Auckland"}]}}})";
+    const auto parsed = javelin::jmap::contacts::contactEditorData(document);
+    REQUIRE(std::holds_alternative<javelin::jmap::contacts::ContactEditorData>(parsed));
+    auto fields = std::get<javelin::jmap::contacts::ContactEditorData>(parsed);
+
+    const auto unchanged = javelin::jmap::contacts::applyContactEditorData(fields, false);
+    REQUIRE(std::holds_alternative<std::string>(unchanged));
+    const auto unchangedPatch =
+        javelin::jmap::api::makePatchObject(document, std::get<std::string>(unchanged));
+    REQUIRE(std::holds_alternative<std::string>(unchangedPatch));
+    CHECK(std::get<std::string>(unchangedPatch) == "{}");
+
+    // Editing the shown note and adding a birthday leaves the second note and the wedding date.
+    fields.notes = "edited";
+    fields.birthday = "1985-04-12";
+    const auto edited = javelin::jmap::contacts::applyContactEditorData(fields, false);
+    REQUIRE(std::holds_alternative<std::string>(edited));
+    const auto patch = javelin::jmap::api::makePatchObject(document, std::get<std::string>(edited));
+    REQUIRE(std::holds_alternative<std::string>(patch));
+    const auto& patchJson = std::get<std::string>(patch);
+    CHECK(patchJson.find("notes/n1/note") != std::string::npos);
+    CHECK(patchJson.find("n2") == std::string::npos);
+    CHECK(patchJson.find("o2") == std::string::npos);
+    CHECK(patchJson.find("anniversaries/w") == std::string::npos);
+    CHECK(patchJson.find(R"("anniversaries":null)") == std::string::npos);
+
+    // Clearing the shown organization removes that entry alone.
+    fields.organization.clear();
+    const auto cleared = javelin::jmap::contacts::applyContactEditorData(fields, false);
+    REQUIRE(std::holds_alternative<std::string>(cleared));
+    const auto& clearedJson = std::get<std::string>(cleared);
+    CHECK(clearedJson.find(R"("o1")") == std::string::npos);
+    CHECK(clearedJson.find(R"("o2":{"name":"Y"})") != std::string::npos);
+}
+
+TEST_CASE("contacts with a timestamp birth date remain editable", "[jmap][contacts][document]")
+{
+    const std::string document =
+        R"({"uid":"u","kind":"individual","addressBookIds":{"b":true},"name":{"full":"A"},"anniversaries":{"b":{"kind":"birth","date":{"@type":"Timestamp","utc":"1985-04-12T00:00:00Z"}}}})";
+    const auto parsed = javelin::jmap::contacts::contactEditorData(document);
+    REQUIRE(std::holds_alternative<javelin::jmap::contacts::ContactEditorData>(parsed));
+    auto fields = std::get<javelin::jmap::contacts::ContactEditorData>(parsed);
+    fields.fullName = "B";
+    const auto edited = javelin::jmap::contacts::applyContactEditorData(fields, false);
+    REQUIRE(std::holds_alternative<std::string>(edited));
+    CHECK(std::get<std::string>(edited).find("1985-04-12T00:00:00Z") != std::string::npos);
+}
+
+TEST_CASE("renaming a contact replaces stale name components", "[jmap][contacts][document]")
+{
+    const std::string document =
+        R"({"uid":"u","addressBookIds":{"b":true},"name":{"components":[{"kind":"given","value":"Joe"},{"kind":"surname","value":"Bloggs"}],"isOrdered":true}})";
+    const auto parsed = javelin::jmap::contacts::contactEditorData(document);
+    REQUIRE(std::holds_alternative<javelin::jmap::contacts::ContactEditorData>(parsed));
+    auto fields = std::get<javelin::jmap::contacts::ContactEditorData>(parsed);
+    CHECK(fields.fullName == "Joe Bloggs");
+
+    const auto unchanged = javelin::jmap::contacts::applyContactEditorData(fields, false);
+    REQUIRE(std::holds_alternative<std::string>(unchanged));
+    CHECK(std::get<std::string>(unchanged).find("Bloggs") != std::string::npos);
+    CHECK(std::get<std::string>(unchanged).find(R"("full")") == std::string::npos);
+
+    fields.fullName = "Joe Smith";
+    const auto renamed = javelin::jmap::contacts::applyContactEditorData(fields, false);
+    REQUIRE(std::holds_alternative<std::string>(renamed));
+    CHECK(std::get<std::string>(renamed).find("Bloggs") == std::string::npos);
+    CHECK(std::get<std::string>(renamed).find(R"("full":"Joe Smith")") != std::string::npos);
+}
+
 TEST_CASE("contact group documents and membership patches preserve RFC paths",
           "[jmap][contacts][groups]")
 {
@@ -266,6 +339,8 @@ TEST_CASE("contact group documents and membership patches preserve RFC paths",
     const auto& json = std::get<std::string>(document);
     CHECK(json.find(R"("kind":"group")") != std::string::npos);
     CHECK(json.find(R"("members":{})") != std::string::npos);
+    CHECK(json.find(R"("@type":"Card")") != std::string::npos);
+    CHECK(json.find(R"("version":"1.0")") != std::string::npos);
 
     const auto add = javelin::jmap::contacts::contactGroupMembershipPatch("member/with~path", true);
     REQUIRE(std::holds_alternative<std::string>(add));
@@ -289,6 +364,19 @@ TEST_CASE("contact group documents and membership patches preserve RFC paths",
     CHECK(std::get<std::string>(addMany).find(R"("members/one":true)") != std::string::npos);
     CHECK(std::get<std::string>(addMany).find(R"("members/two~1with~0path":true)") !=
           std::string::npos);
+
+    // A group created elsewhere may have no members map; a members/<uid> path would be invalid.
+    const std::string withoutMembers =
+        R"({"uid":"uid-group-1","kind":"group","addressBookIds":{"book-1":true},"name":{"full":"Friends"}})";
+    const std::vector<std::string> first{"uid-card-1"};
+    const auto initial =
+        javelin::jmap::contacts::contactGroupMembershipPatch(withoutMembers, first, true);
+    REQUIRE(std::holds_alternative<std::string>(initial));
+    CHECK(std::get<std::string>(initial) == R"({"members":{"uid-card-1":true}})");
+    const auto withMembers =
+        javelin::jmap::contacts::contactGroupMembershipPatch(json, first, true);
+    REQUIRE(std::holds_alternative<std::string>(withMembers));
+    CHECK(std::get<std::string>(withMembers) == R"({"members/uid-card-1":true})");
 }
 
 TEST_CASE("contact action rights require every membership to be writable",

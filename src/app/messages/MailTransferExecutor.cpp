@@ -1409,7 +1409,7 @@ namespace javelin::app
                             }
                             if (!std::ranges::contains(setResponse.updated, existingId))
                             {
-                                if (std::ranges::contains(setResponse.notUpdated, existingId))
+                                if (setResponse.notUpdated.contains(existingId))
                                 {
                                     const QString message = i18n(
                                         "The destination rejected adding the existing message to "

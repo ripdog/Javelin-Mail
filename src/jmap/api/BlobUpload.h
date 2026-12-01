@@ -6,6 +6,7 @@
 
 #include <QCoroTask>
 
+#include <QByteArray>
 #include <QIODevice>
 #include <QString>
 
@@ -32,6 +33,7 @@ namespace javelin::jmap::api
     {
         std::string uploadUrl;
         std::optional<std::uint64_t> maxSizeUpload;
+        std::optional<std::uint64_t> maxConcurrentUpload;
     };
 
     using BlobUploadContextResult = std::variant<BlobUploadContext, ProtocolError>;
@@ -51,6 +53,13 @@ namespace javelin::jmap::api
                          std::string authenticationAccountId, std::string accountId,
                          std::string accessToken, QIODevice& device, std::uint64_t contentLength,
                          std::string mediaType, CancellationToken cancellation = {},
+                         std::function<void()> dispatched = {});
+
+    [[nodiscard]] QCoro::Task<BlobUploadResult>
+    uploadBlobFromMemory(AbstractTransport& transport, BlobUploadContext context,
+                         std::string authenticationAccountId, std::string accountId,
+                         std::string accessToken, QByteArray payload, std::string mediaType,
+                         CancellationToken cancellation = {},
                          std::function<void()> dispatched = {});
 
 } // namespace javelin::jmap::api

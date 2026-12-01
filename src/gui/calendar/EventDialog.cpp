@@ -133,6 +133,7 @@ namespace javelin::gui::calendar
         m_endDate = new QDateEdit(endRow);
         m_endDate->setCalendarPopup(true);
         m_endTime = createTimeEditor(endRow, i18n("End time"));
+        m_endTime->setObjectName(QStringLiteral("eventEndTime"));
         endLayout->addWidget(m_endDate, 1);
         endLayout->addWidget(m_endTime);
         const auto now = QDateTime::currentDateTime();
@@ -145,6 +146,7 @@ namespace javelin::gui::calendar
         m_timeZone->setCurrentText(QString::fromUtf8(QTimeZone::systemTimeZoneId()));
         m_description = new QPlainTextEdit(this);
         m_location = new QLineEdit(this);
+        m_location->setObjectName(QStringLiteral("eventLocation"));
         m_recurrence = new QComboBox(this);
         m_recurrence->addItem(i18n("Does not repeat"), QStringLiteral("none"));
         m_recurrence->addItem(i18nc("@item recurrence frequency", "Daily"),
@@ -299,7 +301,8 @@ namespace javelin::gui::calendar
             m_timeZone->setCurrentText(QString::fromStdString(event.timeZone->value));
         m_description->setPlainText(event.description ? QString::fromStdString(*event.description)
                                                       : QString{});
-        m_location->setText(event.location ? QString::fromStdString(*event.location) : QString{});
+        const auto location = javelin::jmap::calendar::primaryLocationName(event);
+        m_location->setText(location ? QString::fromStdString(*location) : QString{});
 
         auto recurrenceKey = QStringLiteral("none");
         if (event.recurrenceRule)
@@ -396,19 +399,45 @@ namespace javelin::gui::calendar
         result.showWithoutTime = m_allDay->isChecked();
         const auto start = enteredDateTime(m_startDate, m_startTime).value();
         const auto end = enteredDateTime(m_endDate, m_endTime).value();
-        result.start.value = start.toString(Qt::ISODate).toStdString();
-        result.duration.value =
-            (result.showWithoutTime ? QStringLiteral("P%1D").arg(start.date().daysTo(end.date()))
-                                    : QStringLiteral("PT%1S").arg(start.secsTo(end)))
-                .toStdString();
+        // The editor works in minutes. Untouched timing keeps the event's own encoding: "PT1H"
+        // re-encoded as "PT3600S" would be a change to a non-per-user property, which makes the
+        // server bump the sequence and notify attendees (draft-ietf-jmap-calendars-26 §5.9).
+        const auto toMinute = [](QDateTime value)
+        {
+            value.setTime(QTime{value.time().hour(), value.time().minute()});
+            return value;
+        };
+        const auto originalStart =
+            QDateTime::fromString(QString::fromStdString(m_event.start.value), Qt::ISODate);
+        const bool startUnchanged = originalStart.isValid() && toMinute(originalStart) == start;
+        const auto originalSeconds =
+            durationSeconds(QString::fromStdString(m_event.duration.value));
+        const bool timingUnchanged =
+            startUnchanged && result.showWithoutTime == m_event.showWithoutTime &&
+            originalSeconds.has_value() && toMinute(originalStart.addSecs(*originalSeconds)) == end;
+        if (!startUnchanged)
+            result.start.value = start.toString(Qt::ISODate).toStdString();
+        if (!timingUnchanged)
+            result.duration.value =
+                (result.showWithoutTime
+                     ? QStringLiteral("P%1D").arg(start.date().daysTo(end.date()))
+                     : QStringLiteral("PT%1S").arg(start.secsTo(end)))
+                    .toStdString();
         if (m_timeZoneEdited || (result.id.empty() && !result.timeZone))
             result.timeZone = javelin::jmap::calendar::TimeZoneId{
                 .value = m_timeZone->currentText().toStdString()};
         const auto description = m_description->toPlainText().trimmed();
-        result.description =
-            description.isEmpty() ? std::nullopt : std::optional{description.toStdString()};
+        const bool descriptionUnchanged =
+            QString::fromStdString(m_event.description.value_or(std::string{})).trimmed() ==
+            description;
+        if (!descriptionUnchanged)
+            result.description =
+                description.isEmpty() ? std::nullopt : std::optional{description.toStdString()};
         const auto location = m_location->text().trimmed();
-        result.location = location.isEmpty() ? std::nullopt : std::optional{location.toStdString()};
+        const auto originalLocation = javelin::jmap::calendar::primaryLocationName(m_event);
+        if (QString::fromStdString(originalLocation.value_or(std::string{})).trimmed() != location)
+            javelin::jmap::calendar::setPrimaryLocationName(
+                result, location.isEmpty() ? std::nullopt : std::optional{location.toStdString()});
         if (m_recurrenceEdited)
         {
             const auto recurrenceKey = m_recurrence->currentData().toString();

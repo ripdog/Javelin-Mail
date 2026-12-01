@@ -104,6 +104,7 @@ namespace javelin::gui::messageview
         void mailtoActivated(QString uri);
         void contentRequired(QString accountId, QString emailId);
         void notJunkRequested(QString accountId, QString mailboxId, QString emailId);
+        void cancelScheduledSendRequested(QString accountId, QString submissionId);
         void readerActionsAvailabilityChanged(bool available);
         void titleChanged(QString title);
 
@@ -116,9 +117,10 @@ namespace javelin::gui::messageview
         void startSnapshotLoad(javelin::jmap::cache::MessageViewReader& messageViewReader,
                                bool requestContentIfMissing);
         void updatePresentation(bool reloadBody = true);
-        void updateSenderRemoteContentPermit();
+        void applyRemoteContentPolicy();
         void updateRemoteContentButton();
         void updateJunkBanner();
+        void updateScheduledSendBanner();
         void updateUnsubscribeBanner();
         void updateAuthActionBanner();
         void updateLanguageBanner();
@@ -165,6 +167,7 @@ namespace javelin::gui::messageview
         QAction* m_remoteContentAction = nullptr;
         KMessageWidget* m_remoteContentBanner = nullptr;
         KMessageWidget* m_junkBanner = nullptr;
+        KMessageWidget* m_scheduledSendBanner = nullptr;
         KMessageWidget* m_unsubscribeBanner = nullptr;
         KMessageWidget* m_authActionBanner = nullptr;
         KMessageWidget* m_translationBanner = nullptr;

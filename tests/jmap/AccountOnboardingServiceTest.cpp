@@ -376,6 +376,8 @@ TEST_CASE("public JMAP discovery reports server capabilities before accounts are
         QCoro::waitFor(service.discover({.emailAddress = QStringLiteral("alice@localhost")}));
 
     REQUIRE(result.succeeded);
+    // The authenticated Session fetch goes straight to where the redirect led.
+    CHECK(result.sessionUrl == finalSessionUrl.toString());
     const auto feature = [&](const javelin::app::OnboardingFeatureKind kind)
         -> const javelin::app::OnboardingFeature*
     {

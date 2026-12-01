@@ -13,6 +13,7 @@ namespace javelin::jmap::api
     enum class SessionParseErrorCode
     {
         JsonParseFailed,
+        RequiredFieldInvalid,
         CapabilityValidationFailed,
     };
 

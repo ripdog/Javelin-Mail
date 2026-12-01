@@ -84,7 +84,7 @@ TEST_CASE("calendar owner and invitation classification are independent of isOri
 TEST_CASE("calendar editability follows write-all write-own and invitation rights")
 {
     javelin::jmap::calendar::CalendarEvent event;
-    event.isOrigin = false;
+    event.isOrigin = true;
     const javelin::jmap::calendar::CalendarRights writeOwn{.mayWriteOwn = true};
     const javelin::jmap::calendar::CalendarRights writeAll{.mayWriteAll = true};
     const javelin::jmap::calendar::CalendarRights readOnly;
@@ -95,11 +95,52 @@ TEST_CASE("calendar editability follows write-all write-own and invitation right
 
     event.attendees = {attendee("owner", "owner@example.test", true),
                        attendee("me", "alice@example.test")};
-    CHECK_FALSE(
-        javelin::jmap::calendar::eventEditableWithRights(event, writeAll, "alice@example.test"));
     CHECK(javelin::jmap::calendar::eventEditableWithRights(event, writeAll, "other@example.test"));
     CHECK_FALSE(
         javelin::jmap::calendar::eventEditableWithRights(event, writeOwn, "other@example.test"));
+
+    event.isOrigin = false;
+    CHECK_FALSE(
+        javelin::jmap::calendar::eventEditableWithRights(event, writeAll, "alice@example.test"));
+    CHECK_FALSE(
+        javelin::jmap::calendar::eventRemovableWithRights(event, writeAll, "alice@example.test"));
+    CHECK(javelin::jmap::calendar::eventRemovableWithRights(event, writeAll, "other@example.test"));
+}
+
+TEST_CASE("events whose scheduling is owned elsewhere permit only per-user edits")
+{
+    javelin::jmap::calendar::CalendarEvent event;
+    event.isOrigin = false;
+    const javelin::jmap::calendar::CalendarRights writeAll{.mayWriteAll = true,
+                                                           .mayWriteOwn = true};
+
+    CHECK_FALSE(
+        javelin::jmap::calendar::eventEditableWithRights(event, writeAll, "alice@example.test"));
+    CHECK(javelin::jmap::calendar::eventRemovableWithRights(event, writeAll, "alice@example.test"));
+}
+
+TEST_CASE("event local ends advance nominal weeks and days by wall-clock date")
+{
+    using javelin::jmap::calendar::localEndOf;
+    const javelin::jmap::calendar::TimeZoneId berlin{.value = "Europe/Berlin"};
+
+    const auto week = localEndOf({.value = "2026-03-02T09:00:00"}, {.value = "P1W"}, berlin);
+    REQUIRE(week.has_value());
+    CHECK(week->value == "2026-03-09T09:00:00");
+
+    // Berlin enters summer time at 02:00 on 29 March 2026: one nominal day keeps the wall-clock
+    // time, while 24 exact hours end one hour later on the wall clock.
+    const auto day = localEndOf({.value = "2026-03-28T09:00:00"}, {.value = "P1D"}, berlin);
+    REQUIRE(day.has_value());
+    CHECK(day->value == "2026-03-29T09:00:00");
+    const auto hours = localEndOf({.value = "2026-03-28T09:00:00"}, {.value = "PT24H"}, berlin);
+    REQUIRE(hours.has_value());
+    CHECK(hours->value == "2026-03-29T10:00:00");
+
+    const auto floating = localEndOf({.value = "2026-03-02T23:30:00"}, {.value = "PT1H"}, {});
+    REQUIRE(floating.has_value());
+    CHECK(floating->value == "2026-03-03T00:30:00");
+    CHECK_FALSE(localEndOf({.value = "2026-03-02T09:00:00"}, {.value = "-PT1H"}, berlin));
 }
 
 TEST_CASE("attendee edits preserve matching scheduling records and owners")
@@ -243,7 +284,7 @@ TEST_CASE("occurrence edits create an override without changing the base event")
     CHECK(occurrence.title == std::optional<std::string>{"Moved meeting"});
 }
 
-TEST_CASE("deleting one occurrence preserves its existing override as an exclusion")
+TEST_CASE("deleting one occurrence replaces its existing override with a bare exclusion")
 {
     javelin::jmap::calendar::CalendarEvent base;
     base.id = "series";
@@ -260,11 +301,12 @@ TEST_CASE("deleting one occurrence preserves its existing override as an exclusi
     const auto result =
         javelin::jmap::calendar::excludeOccurrence(base, {.value = "2026-07-14T09:00:00"});
 
+    // RFC 8984 §4.3.5: an excluded override MUST NOT patch any other property.
     const auto& occurrence = result.recurrenceOverrides.at("2026-07-14T09:00:00");
     CHECK(occurrence.excluded);
-    CHECK(occurrence.start ==
-          javelin::jmap::calendar::LocalDateTime{.value = "2026-07-14T10:00:00"});
-    CHECK(occurrence.title == std::optional<std::string>{"Changed"});
+    CHECK_FALSE(occurrence.start.has_value());
+    CHECK_FALSE(occurrence.duration.has_value());
+    CHECK_FALSE(occurrence.title.has_value());
 }
 
 TEST_CASE("occurrence edits only override properties that differ from the series")
@@ -375,4 +417,67 @@ TEST_CASE("acknowledging a removed calendar alert does not restore it")
 
     CHECK(acknowledged == event);
     CHECK_FALSE(acknowledged.alerts.contains("removed-10m"));
+}
+
+TEST_CASE("snoozing a calendar alert acknowledges it and adds a related absolute alert")
+{
+    javelin::jmap::calendar::CalendarEvent event;
+    event.id = "event-1";
+    event.useDefaultAlerts = false;
+    const javelin::jmap::calendar::Alert original{
+        .id = "alert-1",
+        .action = "display",
+        .triggerKind = javelin::jmap::calendar::AlertTriggerKind::Offset,
+        .relativeTo = "start",
+        .offset = javelin::jmap::calendar::Duration{.value = "-PT10M"},
+        .when = std::nullopt,
+        .acknowledged = std::nullopt};
+    event.alerts.emplace(original.id, original);
+
+    const auto snoozed =
+        javelin::jmap::calendar::snoozeAlert(event, original, {.value = "2026-07-28T04:05:06.000Z"},
+                                             {.value = "2026-07-28T04:10:06Z"}, "snooze-1");
+
+    REQUIRE(snoozed.alerts.size() == 2);
+    CHECK(snoozed.alerts.at("alert-1").acknowledged ==
+          javelin::jmap::calendar::UtcInstant{.value = "2026-07-28T04:05:06.000Z"});
+    const auto& snooze = snoozed.alerts.at("snooze-1");
+    CHECK(snooze.triggerKind == javelin::jmap::calendar::AlertTriggerKind::Absolute);
+    CHECK(snooze.when == javelin::jmap::calendar::UtcInstant{.value = "2026-07-28T04:10:06Z"});
+    CHECK(snooze.action == "display");
+    CHECK_FALSE(snooze.acknowledged.has_value());
+    CHECK(javelin::jmap::calendar::snoozedAlertId(snooze) == "alert-1");
+
+    // Snoozing the snooze alert replaces it with one that still points at the original alert.
+    const auto resnoozed =
+        javelin::jmap::calendar::snoozeAlert(snoozed, snooze, {.value = "2026-07-28T04:10:07.000Z"},
+                                             {.value = "2026-07-28T04:15:07Z"}, "snooze-2");
+    REQUIRE(resnoozed.alerts.size() == 2);
+    CHECK_FALSE(resnoozed.alerts.contains("snooze-1"));
+    CHECK(javelin::jmap::calendar::snoozedAlertId(resnoozed.alerts.at("snooze-2")) == "alert-1");
+
+    // Dismissing a snooze alert removes it rather than acknowledging it.
+    const auto dismissed = javelin::jmap::calendar::dismissAlert(
+        snoozed, snooze, {.value = "2026-07-28T04:10:07.000Z"});
+    REQUIRE(dismissed.alerts.size() == 1);
+    CHECK(dismissed.alerts.contains("alert-1"));
+}
+
+TEST_CASE("snoozing a removed calendar alert leaves the event unchanged")
+{
+    javelin::jmap::calendar::CalendarEvent event;
+    event.id = "event-1";
+    event.useDefaultAlerts = false;
+    const javelin::jmap::calendar::Alert removed{
+        .id = "removed-10m",
+        .action = "display",
+        .triggerKind = javelin::jmap::calendar::AlertTriggerKind::Offset,
+        .relativeTo = "start",
+        .offset = javelin::jmap::calendar::Duration{.value = "-PT10M"},
+        .when = std::nullopt,
+        .acknowledged = std::nullopt};
+
+    CHECK(javelin::jmap::calendar::snoozeAlert(
+              event, removed, {.value = "2026-07-28T04:05:06.000Z"},
+              {.value = "2026-07-28T04:10:06Z"}, "snooze-1") == event);
 }

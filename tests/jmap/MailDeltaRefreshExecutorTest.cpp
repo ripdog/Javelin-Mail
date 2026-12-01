@@ -66,6 +66,8 @@ namespace
         std::vector<javelin::jmap::api::HttpRequest> requests;
         std::vector<javelin::jmap::api::TransportResult> queuedResults;
         std::function<void(std::size_t)> onSend;
+        // Answers the separate notification-body Email/get when set, outside the queue.
+        std::function<javelin::jmap::api::TransportResult()> notificationBodies;
 
         [[nodiscard]] QCoro::Task<javelin::jmap::api::TransportResult>
         send(javelin::jmap::api::HttpRequest request) override
@@ -73,6 +75,8 @@ namespace
             requests.push_back(request);
             if (onSend)
                 onSend(requests.size());
+            if (notificationBodies && request.body.contains("\"notification-bodies\""))
+                co_return notificationBodies();
             REQUIRE_FALSE(queuedResults.empty());
             auto result = std::move(queuedResults.front());
             queuedResults.erase(queuedResults.begin());
@@ -442,6 +446,27 @@ namespace
     }
 
     [[nodiscard]] javelin::jmap::api::TransportResult
+    notificationBodyResponse(const std::string& objects)
+    {
+        const auto envelope = javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {
+                    {.name = "Email/get",
+                     .arguments = getArguments("email-state-2", objects),
+                     .callId = "notification-bodies"},
+                },
+            .createdIds = std::nullopt,
+            .sessionState = "session-state",
+        };
+        const auto serialized = javelin::jmap::api::serializeResponseEnvelope(envelope);
+        REQUIRE(serialized.has_value());
+        return javelin::jmap::api::HttpResponse{
+            .statusCode = 200,
+            .body = QByteArray::fromStdString(*serialized),
+        };
+    }
+
+    [[nodiscard]] javelin::jmap::api::TransportResult
     recoverableEmailDeltaResponse(const std::string_view errorType)
     {
         const auto envelope = javelin::jmap::api::ResponseEnvelope{
@@ -713,6 +738,11 @@ TEST_CASE("recoverable Mailbox gap preserves a valid Email creation transition",
         seedNotificationMailboxes(database.connection, {"inbox"});
 
         FakeTransport transport;
+        transport.notificationBodies = []
+        {
+            return notificationBodyResponse(
+                emailJsonWithIdentity("email-new", "thread-new", "inbox", false));
+        };
         transport.queuedResults.push_back(mailboxGapWithCreatedEmailResponse(errorType));
         transport.onSend = [&database](const std::size_t requestNumber)
         {
@@ -738,7 +768,8 @@ TEST_CASE("recoverable Mailbox gap preserves a valid Email creation transition",
         CHECK(summary.emailChanged);
         CHECK(summary.notificationEventsCreated);
         CHECK(summary.insertedEmailIds == std::vector<std::string>{"email-new"});
-        CHECK(transport.requests.size() == 1);
+        // The delta request, then the page of notification bodies for the created Email.
+        CHECK(transport.requests.size() == 2);
 
         javelin::jmap::cache::SyncStateRepository states{database.connection};
         const auto emailState =
@@ -1270,6 +1301,12 @@ TEST_CASE("notification enablement supersedes an in-flight Email delta and basel
     javelin::jmap::sync::MailDeltaRefreshExecutor executor{database.connection, caller,
                                                            requestContext()};
 
+    transport.notificationBodies = []
+    {
+        return notificationBodyResponse(
+            emailJsonWithIdentity("email-1", "thread-1", "inbox", false) + "," +
+            emailJsonWithIdentity("email-2", "thread-2", "inbox", false));
+    };
     transport.queuedResults.push_back(
         emailDeltaResponseAtStates("email-state-1", "email-state-2", R"("email-1")", {}, {},
                                    emailJsonWithIdentity("email-1", "thread-1", "inbox", false)));
@@ -1491,6 +1528,11 @@ TEST_CASE("account Email delta creates one event for a multi-mailbox unread arri
     seedNotificationMailboxes(database.connection, {"archive", "inbox"});
 
     FakeTransport transport;
+    transport.notificationBodies = []
+    {
+        return notificationBodyResponse(
+            emailJsonWithIdentityAndMailboxes("email-1", "thread-1", {"archive", "inbox"}, false));
+    };
     transport.queuedResults.push_back(emailDeltaResponse(
         R"("email-1")", {}, {},
         emailJsonWithIdentityAndMailboxes("email-1", "thread-1", {"archive", "inbox"}, false)));
@@ -1526,6 +1568,11 @@ TEST_CASE("duplicate state-change catch-up after notification commit does not du
     seedNotificationMailboxes(database.connection, {"inbox"});
 
     FakeTransport firstTransport;
+    firstTransport.notificationBodies = []
+    {
+        return notificationBodyResponse(
+            emailJsonWithIdentity("email-1", "thread-1", "inbox", false));
+    };
     firstTransport.queuedResults.push_back(
         emailDeltaResponseAtStates("email-state-1", "email-state-2", R"("email-1")", {}, {},
                                    emailJsonWithIdentity("email-1", "thread-1", "inbox", false)));
@@ -1576,6 +1623,8 @@ TEST_CASE("account Email delta creates a first event for genuine server mailbox 
     seedNotificationMailboxes(database.connection, {"inbox"});
 
     FakeTransport transport;
+    transport.notificationBodies = []
+    { return notificationBodyResponse(emailJson("inbox", false)); };
     transport.queuedResults.push_back(emailDeltaResponse({}, R"("email-1")", {}));
     transport.queuedResults.push_back(updatedEmailResponse("inbox", false));
     javelin::jmap::api::MethodCaller caller{transport};
@@ -1839,6 +1888,8 @@ TEST_CASE("account Email delta suppresses Javelin-imported created mail",
     seedImportProvenance(database.connection, "email-1");
 
     FakeTransport transport;
+    transport.notificationBodies = []
+    { return notificationBodyResponse(emailJson("inbox", false)); };
     transport.queuedResults.push_back(
         emailDeltaResponse(R"("email-1")", {}, {}, emailJson("inbox", false)));
     javelin::jmap::api::MethodCaller caller{transport};
@@ -1889,6 +1940,8 @@ TEST_CASE("account Email delta suppresses a batch of Javelin-imported unread mai
     seedImportProvenanceBatch(database.connection, importedIds);
 
     FakeTransport transport;
+    transport.notificationBodies = [&createdObjects]
+    { return notificationBodyResponse(createdObjects); };
     transport.queuedResults.push_back(emailDeltaResponse(createdIds, {}, {}, createdObjects));
     javelin::jmap::api::MethodCaller caller{transport};
     javelin::jmap::sync::MailDeltaRefreshExecutor executor{database.connection, caller,
@@ -1932,6 +1985,8 @@ TEST_CASE("notification event failure rolls back Email state and consumption",
         "BEGIN SELECT RAISE(FAIL,'forced notification outbox failure'); END")));
 
     FakeTransport transport;
+    transport.notificationBodies = []
+    { return notificationBodyResponse(emailJson("inbox", false)); };
     transport.queuedResults.push_back(
         emailDeltaResponse(R"("email-1")", {}, {}, emailJson("inbox", false)));
     javelin::jmap::api::MethodCaller caller{transport};
@@ -1980,6 +2035,11 @@ TEST_CASE("notification consumption prevents a second event after later re-entry
     javelin::jmap::sync::MailDeltaRefreshExecutor executor{database.connection, caller,
                                                            requestContext()};
 
+    transport.notificationBodies = []
+    {
+        return notificationBodyResponse(
+            emailJsonWithIdentityAndMailboxes("email-1", "thread-1", {"inbox"}, false));
+    };
     transport.queuedResults.push_back(
         emailDeltaResponseAtStates("email-state-1", "email-state-2", {}, R"("email-1")", {}));
     transport.queuedResults.push_back(
@@ -2461,20 +2521,26 @@ TEST_CASE("incoming Email delta commits selected bodies with the notification ev
         object += R"(,"textBody":[{"partId":"plain","type":"text/plain"}],"bodyValues":{}})";
     }
     FakeTransport transport;
-    transport.queuedResults.push_back(emailDeltaResponse(R"("email-1")", {}, {}, object));
+    transport.queuedResults.push_back(
+        emailDeltaResponse(R"("email-1")", {}, {}, emailJson("inbox", false)));
+    transport.queuedResults.push_back(notificationBodyResponse(object));
     javelin::jmap::api::MethodCaller caller{transport};
     javelin::jmap::sync::MailDeltaRefreshExecutor executor{database.connection, caller,
                                                            requestContext()};
     const auto result = QCoro::waitFor(executor.refresh("account-1", {.email = true}));
     REQUIRE(std::holds_alternative<javelin::jmap::sync::MailDeltaRefreshSummary>(result));
     CHECK(std::get<javelin::jmap::sync::MailDeltaRefreshSummary>(result).notificationEventsCreated);
-    REQUIRE(transport.requests.size() == 1);
-    const auto& request = transport.requests.front().body;
+    // The change page keeps the server's full size; bodies follow in their own bounded request.
+    REQUIRE(transport.requests.size() == 2);
+    const auto& delta = transport.requests.front().body;
+    CHECK_FALSE(delta.contains("fetchTextBodyValues"));
+    CHECK_FALSE(delta.contains("\"maxChanges\":32"));
+    const auto& request = transport.requests.back().body;
+    CHECK(request.contains("\"ids\":[\"email-1\"]"));
     CHECK(request.contains("\"fetchTextBodyValues\":true"));
     CHECK(request.contains("\"fetchHTMLBodyValues\":false"));
     CHECK(request.contains("\"fetchAllBodyValues\":false"));
     CHECK(request.contains("\"maxBodyValueBytes\":65536"));
-    CHECK(request.contains("\"maxChanges\":32"));
     javelin::jmap::cache::NotificationRepository notifications{database.connection};
     const auto pending = notifications.listPendingEvents("account-1");
     REQUIRE(std::holds_alternative<std::vector<javelin::jmap::cache::MailNotificationPendingEvent>>(
@@ -2568,44 +2634,57 @@ TEST_CASE("mixed Email updates fetch bodies only for possible new mailbox arriva
     arrivalJson.pop_back();
     arrivalJson +=
         R"(,"textBody":[{"partId":"1","type":"text/plain"}],"bodyValues":{"1":{"value":"Your sign in code is 123456.","isTruncated":false,"isEncodingProblem":false}}})";
-    auto envelope = javelin::jmap::api::ResponseEnvelope{
+    const auto metadata = javelin::jmap::api::ResponseEnvelope{
         .methodResponses =
             {
                 {.name = "Email/get",
-                 .arguments = getArguments("email-state-2", emailJson("inbox", true)),
+                 .arguments =
+                     getArguments("email-state-2",
+                                  emailJson("inbox", true) + "," +
+                                      emailJsonWithIdentity("email-2", "thread-2", "inbox", false)),
                  .callId = "relevant-updated-emails"},
             },
         .createdIds = std::nullopt,
         .sessionState = "session-state",
     };
-    bool valid = false;
-    SECTION("both subsets materialize")
-    {
-        valid = true;
-        envelope.methodResponses.push_back({.name = "Email/get",
-                                            .arguments = getArguments("email-state-2", arrivalJson),
-                                            .callId = "relevant-updated-bodies"});
-    }
-    SECTION("missing body subset cannot partially advance metadata or Email state")
-    {
-    }
-    auto serialized = javelin::jmap::api::serializeResponseEnvelope(envelope);
+    auto serialized = javelin::jmap::api::serializeResponseEnvelope(metadata);
     REQUIRE(serialized.has_value());
     FakeTransport transport;
     transport.queuedResults.push_back(emailDeltaResponse({}, R"("email-1","email-2")", {}));
     transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
         .statusCode = 200, .body = QByteArray::fromStdString(*serialized)});
+    bool valid = false;
+    SECTION("both subsets materialize")
+    {
+        valid = true;
+        transport.queuedResults.push_back(notificationBodyResponse(arrivalJson));
+    }
+    SECTION("a failed body request cannot partially advance metadata or Email state")
+    {
+        transport.queuedResults.push_back(javelin::jmap::api::TransportError{
+            .code = javelin::jmap::api::TransportErrorCode::NetworkFailure,
+            .message = "offline",
+        });
+    }
     javelin::jmap::api::MethodCaller caller{transport};
     javelin::jmap::sync::MailDeltaRefreshExecutor executor{database.connection, caller,
                                                            requestContext()};
     const auto result = QCoro::waitFor(executor.refresh("account-1", {.email = true}));
-    REQUIRE(transport.requests.size() == 2);
-    const auto request =
+    REQUIRE(transport.requests.size() == 3);
+    const auto metadataRequest =
+        javelin::jmap::api::parseRequestEnvelope(transport.requests.at(1).body.toStdString());
+    REQUIRE(metadataRequest.ok());
+    REQUIRE(metadataRequest.value->methodCalls.size() == 1);
+    CHECK(metadataRequest.value->methodCalls[0].arguments.find("fetchTextBodyValues") ==
+          std::string::npos);
+    // Only the Email that newly arrived in a notifying mailbox has its body fetched.
+    const auto bodyRequest =
         javelin::jmap::api::parseRequestEnvelope(transport.requests.back().body.toStdString());
-    REQUIRE(request.ok());
-    REQUIRE(request.value->methodCalls.size() == 2);
-    CHECK(request.value->methodCalls[0].arguments.find("fetchTextBodyValues") == std::string::npos);
-    CHECK(request.value->methodCalls[1].arguments.find("\"fetchTextBodyValues\":true") !=
+    REQUIRE(bodyRequest.ok());
+    REQUIRE(bodyRequest.value->methodCalls.size() == 1);
+    CHECK(bodyRequest.value->methodCalls[0].arguments.find("\"fetchTextBodyValues\":true") !=
+          std::string::npos);
+    CHECK(bodyRequest.value->methodCalls[0].arguments.find("\"ids\":[\"email-2\"]") !=
           std::string::npos);
     javelin::jmap::cache::NotificationRepository notifications{database.connection};
     const auto pending = notifications.listPendingEvents("account-1");

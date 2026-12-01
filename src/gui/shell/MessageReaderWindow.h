@@ -41,6 +41,7 @@ namespace javelin::gui::messageview
 
 namespace javelin::gui::shell
 {
+    class ComposeTabController;
     class MessageCommandController;
     class MessageFileController;
     class MessageReaderContentBinding;
@@ -56,6 +57,7 @@ namespace javelin::gui::shell
         javelin::app::MailApplicationEventsPort& mailEvents;
         MessageFileController& files;
         MessageCommandController& commands;
+        ComposeTabController& compose;
     };
 
     /// The message a standalone reader presents.

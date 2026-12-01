@@ -95,7 +95,7 @@ namespace
             .calendarIds = {{"calendar-1", true}},
             .title = std::move(title),
             .description = std::nullopt,
-            .location = std::nullopt,
+            .locations = {},
             .start = {.value = "2026-08-01T09:00:00"},
             .duration = {.value = "PT1H"},
             .timeZone = TimeZoneId{.value = "Pacific/Auckland"},

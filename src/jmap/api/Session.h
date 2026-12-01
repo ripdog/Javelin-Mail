@@ -1,6 +1,8 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -57,14 +59,34 @@ namespace javelin::jmap::api
         std::optional<WebSocketCapability> websocket;
     };
 
+    // RFC 8621 §1.3.1 account capability of urn:ietf:params:jmap:mail.
     struct MailAccountCapability
     {
+        std::optional<std::uint64_t> maxMailboxesPerEmail = std::nullopt;
+        std::optional<std::uint64_t> maxMailboxDepth = std::nullopt;
+        std::optional<std::uint64_t> maxSizeMailboxName = std::nullopt;
+        std::optional<std::uint64_t> maxSizeAttachmentsPerEmail = std::nullopt;
+        std::vector<std::string> emailQuerySortOptions = {};
         bool mayCreateTopLevelMailbox = false;
     };
+
+    // RFC 8621 §4.4.2: receivedAt is the one sort property every server supports.
+    [[nodiscard]] bool supportsEmailQuerySort(const MailAccountCapability& capability,
+                                              std::string_view property);
+
+    // RFC 8621 §1.3.2: SMTP submission extension keywords mapped to their EHLO arguments.
+    using SubmissionExtensions = std::map<std::string, std::vector<std::string>>;
 
     struct SubmissionCapability
     {
         std::uint64_t maxDelayedSend = 0;
+        SubmissionExtensions submissionExtensions = {};
+    };
+
+    struct ScheduledSendLimits
+    {
+        std::chrono::seconds maxDelay{0};
+        std::optional<std::chrono::sys_seconds> latest = std::nullopt;
     };
 
     struct ContactsCapability
@@ -160,6 +182,19 @@ namespace javelin::jmap::api
     [[nodiscard]] CapabilityValidationResult
     validateSessionCapabilities(const Session& session, const RequiredCapabilities& required);
     [[nodiscard]] std::optional<CoreRequestLimits> coreRequestLimits(const Session& session);
+    // Scheduled sending holds the message with RFC 4865 FUTURERELEASE, so it needs both a delayed
+    // send window and the advertised extension, bounded by the extension's own arguments.
+    [[nodiscard]] std::optional<ScheduledSendLimits>
+    scheduledSendLimits(const SubmissionCapability& capability);
+    // The persisted JSON form of the Mail capability, apart from mayCreateTopLevelMailbox.
+    [[nodiscard]] std::string
+    serializeMailCapabilityDetails(const MailAccountCapability& capability);
+    [[nodiscard]] std::optional<MailAccountCapability>
+    parseMailCapabilityDetails(std::string_view json, bool mayCreateTopLevelMailbox);
+    // The persisted JSON form of a submissionExtensions map.
+    [[nodiscard]] std::optional<SubmissionExtensions>
+    parseSubmissionExtensions(std::string_view json);
+    [[nodiscard]] std::string serializeSubmissionExtensions(const SubmissionExtensions& extensions);
 
     [[nodiscard]] std::string_view toString(CapabilityError error);
 

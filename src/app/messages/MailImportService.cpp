@@ -13,6 +13,7 @@
 #include "jmap/api/MethodCaller.h"
 #include "jmap/api/RequestBuilder.h"
 #include "jmap/api/ResponseReader.h"
+#include "jmap/api/Transport.h"
 #include "jmap/cache/AccountRepository.h"
 #include "jmap/cache/MailboxReadRepository.h"
 #include "jmap/cache/MailboxRepository.h"
@@ -35,7 +36,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QTimer>
+#include <QUrl>
 #include <QUuid>
 #include <QtConcurrentRun>
 
@@ -54,6 +57,8 @@ namespace javelin::app
 
         constexpr std::string_view jobPrefix = "mail-import:";
         constexpr std::size_t maximumChangePages = 32;
+        // Same-size candidates whose content is downloaded to identify an uncertain import.
+        constexpr std::size_t maximumContentComparisons = 4;
         constexpr std::uint64_t changesPageSize = 256;
         constexpr std::uint64_t synchronizationIntervalItems = 50;
 
@@ -315,6 +320,89 @@ namespace javelin::app
                 hash.addData(QByteArrayView{buffer.constData(), count});
             }
             return hash.result().toHex().toStdString();
+        }
+
+        [[nodiscard]] std::optional<std::string> hashFile(const QString& path)
+        {
+            QFile file{path};
+            if (!file.open(QIODevice::ReadOnly))
+                return std::nullopt;
+            QCryptographicHash hash{QCryptographicHash::Sha256};
+            if (!hash.addData(&file))
+                return std::nullopt;
+            return hash.result().toHex().toStdString();
+        }
+
+        // The outcome of comparing a server blob with an import source.
+        enum class BlobContent
+        {
+            Same,
+            Different,
+            Unavailable,
+        };
+
+        using BlobContentResult = std::variant<BlobContent, OperationError>;
+
+        // Downloads blobId and compares its SHA-256 digest with sourceSha256. A transport or HTTP
+        // failure is returned as an error so that a transient one can be retried; a blob the server
+        // no longer has, or a download that cannot be read back, is Unavailable.
+        [[nodiscard]] QCoro::Task<BlobContentResult>
+        compareBlobContent(javelin::jmap::api::AbstractTransport& transport,
+                           const javelin::jmap::api::Session& session,
+                           const AccountConnectionSettings& settings, std::string localAccountId,
+                           std::string remoteAccountId, std::string blobId,
+                           std::string sourceSha256)
+        {
+            QString url = QString::fromStdString(session.downloadUrl);
+            const auto expand = [&url](const QString& variable, const std::string& value)
+            {
+                url.replace(variable, QString::fromLatin1(
+                                          QUrl::toPercentEncoding(QString::fromStdString(value))));
+            };
+            expand(QStringLiteral("{accountId}"), remoteAccountId);
+            expand(QStringLiteral("{blobId}"), blobId);
+            expand(QStringLiteral("{name}"), "message.eml");
+            expand(QStringLiteral("{type}"), "message/rfc822");
+            QTemporaryDir directory;
+            if (!directory.isValid())
+                co_return OperationError{
+                    .code = OperationErrorCode::LocalStorageFailure,
+                    .message =
+                        i18n("Could not create a directory to verify the imported message.")};
+            const auto path = directory.filePath(QStringLiteral("candidate.eml"));
+            const auto downloaded = co_await transport.sendToFile(
+                {
+                    .method = javelin::jmap::api::HttpMethod::Get,
+                    .url = QUrl{url},
+                    .headers = {{.name = "Authorization",
+                                 .value = QByteArray{"Bearer "} +
+                                          QByteArray::fromStdString(settings.apiKey)}},
+                    .body = {},
+                    .authentication =
+                        javelin::jmap::api::BearerAuthentication{
+                            .accountId = std::move(localAccountId),
+                            .accessToken = settings.apiKey,
+                        },
+                    .cancellation = {},
+                    .dispatched = {},
+                },
+                path);
+            if (const auto* error = std::get_if<javelin::jmap::api::TransportError>(&downloaded))
+                co_return javelin::jmap::operationError(*error);
+            const auto& response = std::get<javelin::jmap::api::HttpFileResponse>(downloaded);
+            if (response.statusCode == 404)
+                co_return BlobContent::Unavailable;
+            if (response.statusCode < 200 || response.statusCode >= 300)
+                co_return javelin::jmap::operationError(javelin::jmap::api::TransportError{
+                    .code = javelin::jmap::api::TransportErrorCode::HttpFailure,
+                    .message = "JMAP blob download failed with HTTP status " +
+                               std::to_string(response.statusCode),
+                    .httpStatus = response.statusCode,
+                });
+            const auto digest = co_await QtConcurrent::run([path] { return hashFile(path); });
+            if (!digest.has_value())
+                co_return BlobContent::Unavailable;
+            co_return *digest == sourceSha256 ? BlobContent::Same : BlobContent::Different;
         }
 
         [[nodiscard]] bool sourceStillMatches(const MailImportItemRecord& item)
@@ -1622,21 +1710,79 @@ namespace javelin::app
             co_return std::nullopt;
         }
         const auto& response = std::get<javelin::jmap::api::EmailGetResponse>(read);
-        const javelin::jmap::domain::Email* match = nullptr;
-        bool multiple = false;
-        for (const auto& candidate : response.list)
+        // RFC 8621 §4.8 does not promise that the imported Email reuses the uploaded blob id, only
+        // its content. A matching blob id identifies the import directly; otherwise exactly one new
+        // Email in the destination with the uploaded size (and the requested receivedAt, when one
+        // was sent) must hold the uploaded content. Size alone could match a message delivered
+        // meanwhile, so each such candidate's content is compared with the source.
+        const auto requestedReceivedAt = item.receivedAt.transform(
+            [](const std::string& value)
+            { return QDateTime::fromString(QString::fromStdString(value), Qt::ISODateWithMs); });
+        const auto sameContent = [&item, &requestedReceivedAt](const auto& candidate)
         {
-            if (candidate.blobId != *item.uploadedBlobId ||
-                !std::ranges::contains(candidate.mailboxIds, *item.resolvedMailboxId))
-                continue;
-            if (match != nullptr)
+            if (candidate.size != item.decodedSize)
+                return false;
+            if (!requestedReceivedAt.has_value())
+                return true;
+            const auto receivedAt = QDateTime::fromString(
+                QString::fromStdString(candidate.receivedAt), Qt::ISODateWithMs);
+            return requestedReceivedAt->isValid() && receivedAt.isValid() &&
+                   receivedAt == *requestedReceivedAt;
+        };
+        const auto uniqueCandidate = [&response, &item](const auto& correlates)
+        {
+            const javelin::jmap::domain::Email* found = nullptr;
+            for (const auto& candidate : response.list)
             {
-                multiple = true;
-                break;
+                if (!std::ranges::contains(candidate.mailboxIds, *item.resolvedMailboxId) ||
+                    !correlates(candidate))
+                    continue;
+                if (found != nullptr)
+                    return static_cast<const javelin::jmap::domain::Email*>(nullptr);
+                found = &candidate;
             }
-            match = &candidate;
+            return found;
+        };
+        const auto* match = uniqueCandidate([&item](const auto& candidate)
+                                            { return candidate.blobId == *item.uploadedBlobId; });
+        if (match == nullptr && item.sourceSha256.has_value())
+        {
+            std::vector<const javelin::jmap::domain::Email*> sized;
+            for (const auto& candidate : response.list)
+            {
+                if (std::ranges::contains(candidate.mailboxIds, *item.resolvedMailboxId) &&
+                    sameContent(candidate))
+                    sized.push_back(&candidate);
+            }
+            if (sized.size() > maximumContentComparisons)
+                sized.clear();
+            bool unique = true;
+            for (const auto* candidate : sized)
+            {
+                const auto compared = co_await compareBlobContent(
+                    m_resourceTransport, session, *settings, operation.accountId,
+                    account.remoteAccountId, candidate->blobId, *item.sourceSha256);
+                if (const auto* error = std::get_if<OperationError>(&compared))
+                {
+                    const bool transient = retryable(*error);
+                    static_cast<void>(repository.setStatus(
+                        operation.operationId,
+                        transient ? waitStatus(*error) : MailImportStatus::BlockedUnknown,
+                        error->message));
+                    if (transient)
+                        co_return *error;
+                    co_return std::nullopt;
+                }
+                if (std::get<BlobContent>(compared) != BlobContent::Same)
+                    continue;
+                if (match != nullptr)
+                    unique = false;
+                match = candidate;
+            }
+            if (!unique)
+                match = nullptr;
         }
-        if (match != nullptr && !multiple)
+        if (match != nullptr)
         {
             if (const auto error =
                     repository.transitionItem(item.itemId, {.phase = MailImportItemPhase::Created,

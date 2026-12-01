@@ -4,6 +4,7 @@
 #include "jmap/cache/MessageAuthActionDetector.h"
 #include "jmap/cache/MimeMessageParser.h"
 #include "jmap/cache/RawMessageSourceReadRepository.h"
+#include "jmap/cache/ScheduledSendReadRepository.h"
 #include "jmap/render/HtmlMessageDocumentBuilder.h"
 
 #include <QtConcurrentRun>
@@ -70,6 +71,11 @@ namespace javelin::jmap::cache
                                                 : QString{},
         });
 
+        auto scheduledResult =
+            ScheduledSendReadRepository{m_connection}.findForEmail(accountId, emailId);
+        if (auto* error = std::get_if<DatabaseError>(&scheduledResult))
+            return std::move(*error);
+
         MessageViewSnapshot snapshot{
             .email = *email,
             .plainTextBody = std::move(plainTextBody),
@@ -78,6 +84,7 @@ namespace javelin::jmap::cache
             .authActionDetection = authActionDetection,
             .unsubscribeUrl = parsed.unsubscribeUrl,
             .attachments = parsed.attachments,
+            .scheduledSend = std::get<std::optional<ScheduledSend>>(std::move(scheduledResult)),
         };
 
         if (snapshot.htmlBody.has_value())

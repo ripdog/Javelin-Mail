@@ -1,6 +1,7 @@
 #pragma once
 
 #include "jmap/cache/MessageAuthActionDetector.h"
+#include "jmap/cache/MessageListReadTypes.h"
 #include "jmap/domain/MailEntities.h"
 #include "jmap/render/HtmlMessageDocumentBuilder.h"
 #include "storage/DatabaseError.h"
@@ -52,6 +53,7 @@ namespace javelin::jmap::cache
         MessageAuthActionDetection authActionDetection;
         std::optional<std::string> unsubscribeUrl;
         std::vector<MessageAttachment> attachments;
+        std::optional<ScheduledSend> scheduledSend = std::nullopt;
     };
 
     using MessageViewResult = std::variant<std::optional<MessageViewSnapshot>, DatabaseError>;

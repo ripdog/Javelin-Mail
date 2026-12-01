@@ -1,3 +1,4 @@
+#include "jmap/api/BlobUpload.h"
 #include "jmap/sieve/SieveMutationEngine.h"
 #include "jmap/sieve/SieveProtocolClient.h"
 
@@ -36,14 +37,6 @@ namespace javelin::jmap::sieve::detail
         std::vector<std::string> notFound;
     };
 
-    struct UploadResponse
-    {
-        std::string accountId;
-        std::string blobId;
-        std::string type;
-        std::uint64_t size = 0;
-    };
-
     struct ValidateRequest
     {
         std::string accountId;
@@ -69,7 +62,7 @@ namespace javelin::jmap::sieve::detail
 
     struct ScriptCreate
     {
-        std::string name;
+        std::optional<std::string> name;
         std::string blobId;
     };
 
@@ -87,7 +80,8 @@ namespace javelin::jmap::sieve::detail
     struct SetResponse
     {
         std::string accountId;
-        std::string oldState;
+        // RFC 8620 §5.3: null when the server does not know the previous state.
+        std::optional<std::string> oldState;
         std::string newState;
         std::optional<std::unordered_map<std::string, SetError>> notUpdated;
         std::optional<std::unordered_map<std::string, SieveScript>> created;
@@ -126,13 +120,6 @@ template <> struct glz::meta<javelin::jmap::sieve::detail::GetResponse>
     using T = javelin::jmap::sieve::detail::GetResponse;
     static constexpr auto value = glz::object("accountId", &T::accountId, "state", &T::state,
                                               "list", &T::list, "notFound", &T::notFound);
-};
-
-template <> struct glz::meta<javelin::jmap::sieve::detail::UploadResponse>
-{
-    using T = javelin::jmap::sieve::detail::UploadResponse;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "blobId", &T::blobId,
-                                              "type", &T::type, "size", &T::size);
 };
 
 template <> struct glz::meta<javelin::jmap::sieve::detail::ValidateRequest>
@@ -303,7 +290,9 @@ namespace javelin::jmap::sieve
             { return QString::fromUtf8(QUrl::toPercentEncoding(QString::fromStdString(value))); };
             url.replace(QStringLiteral("{accountId}"), encoded(accountId));
             url.replace(QStringLiteral("{blobId}"), encoded(script.blobId));
-            url.replace(QStringLiteral("{name}"), encoded(script.name + ".siv"));
+            // An unnamed script still needs a filename; its id is stable and unique.
+            url.replace(QStringLiteral("{name}"),
+                        encoded(script.name.value_or(script.id) + ".siv"));
             url.replace(QStringLiteral("{type}"), QStringLiteral("application%2Fsieve"));
             return url;
         }
@@ -312,37 +301,18 @@ namespace javelin::jmap::sieve
         upload(api::AbstractTransport& transport, const detail::ResolvedContext& context,
                QByteArray content)
         {
-            QString url = QString::fromStdString(context.session.uploadUrl);
-            url.replace(QStringLiteral("{accountId}"),
-                        QString::fromUtf8(QUrl::toPercentEncoding(
-                            QString::fromStdString(context.sieveAccountId))));
-            auto result = co_await transport.send({
-                .method = api::HttpMethod::Post,
-                .url = QUrl{url},
-                .headers = {{.name = "Authorization",
-                             .value =
-                                 QByteArray{"Bearer "} +
-                                 QByteArray::fromStdString(context.credentials.token.accessToken)},
-                            {.name = "Accept", .value = "application/json"},
-                            {.name = "Content-Type", .value = "application/sieve"}},
-                .body = std::move(content),
-                .authentication =
-                    api::BearerAuthentication{
-                        .accountId = context.sieveAccountId,
-                        .accessToken = context.credentials.token.accessToken,
-                    },
-                .cancellation = {},
-                .dispatched = {},
-            });
+            auto uploadContext = api::blobUploadContext(context.session, context.sieveAccountId);
+            if (const auto* contextError = std::get_if<api::ProtocolError>(&uploadContext))
+                co_return operationError(*contextError);
+            auto result = co_await api::uploadBlobFromMemory(
+                transport, std::get<api::BlobUploadContext>(std::move(uploadContext)),
+                context.sieveAccountId, context.sieveAccountId,
+                context.credentials.token.accessToken, std::move(content), "application/sieve");
             if (const auto* transportError = std::get_if<api::TransportError>(&result))
                 co_return operationError(*transportError);
-            detail::UploadResponse response;
-            auto json = std::get<api::HttpResponse>(result).body.toStdString();
-            if (glz::read<glz::opts{.error_on_unknown_keys = false}>(response, json) ||
-                response.blobId.empty())
-                co_return error(OperationErrorCode::ProtocolViolation,
-                                QStringLiteral("The server returned an invalid upload response."));
-            co_return std::move(response.blobId);
+            if (const auto* protocolError = std::get_if<api::ProtocolError>(&result))
+                co_return operationError(*protocolError);
+            co_return std::move(std::get<api::BlobUploadResponse>(result).blobId);
         }
 
         [[nodiscard]] QCoro::Task<SieveValidationResult>
@@ -371,6 +341,33 @@ namespace javelin::jmap::sieve
                 .message = response.error->description
                                ? QString::fromStdString(*response.error->description)
                                : QStringLiteral("The server rejected the Sieve script.")};
+        }
+
+        // RFC 9661 §2.4 and §6.3.2 and RFC 8620 §5.3 SetErrors are expected, user-correctable
+        // outcomes rather than protocol faults.
+        [[nodiscard]] OperationError setError(const detail::SetError& rejected,
+                                              const QString& fallback)
+        {
+            const auto code = [&rejected]
+            {
+                const std::string_view type = rejected.type;
+                if (type == "invalidSieve" || type == "tooLarge" || type == "overQuota" ||
+                    type == "invalidProperties")
+                    return OperationErrorCode::InvalidUserInput;
+                if (type == "alreadyExists")
+                    return OperationErrorCode::Conflict;
+                if (type == "forbidden")
+                    return OperationErrorCode::PermissionDenied;
+                if (type == "sieveIsActive")
+                    return OperationErrorCode::PreconditionFailed;
+                if (type == "notFound")
+                    return OperationErrorCode::NotFound;
+                if (type == "stateMismatch")
+                    return OperationErrorCode::Conflict;
+                return OperationErrorCode::ProtocolViolation;
+            }();
+            return error(code, rejected.description ? QString::fromStdString(*rejected.description)
+                                                    : fallback);
         }
 
         [[nodiscard]] std::variant<std::vector<SieveScript>, OperationError>
@@ -423,26 +420,25 @@ namespace javelin::jmap::sieve
             }};
             if (const auto cacheError = transaction.advance(domains))
                 return operationError(*cacheError);
-            // Apply only this mutation's confirmed change over the current cache so projections of
-            // other active mutations, and restorations of rejected ones, are preserved.
-            const auto current = repository.list(record.accountId);
-            if (const auto* cacheError = std::get_if<cache::DatabaseError>(&current))
+            // Apply only this mutation's confirmed change to the confirmed scripts, then project
+            // the other active mutations over the result.
+            const auto confirmedResult = repository.confirmed(record.accountId);
+            if (const auto* cacheError = std::get_if<cache::DatabaseError>(&confirmedResult))
                 return operationError(*cacheError);
-            auto visibleScripts = std::get<std::vector<SieveScript>>(current);
+            auto confirmed = std::get<std::vector<SieveScript>>(confirmedResult);
             auto accepted = record;
             accepted.projectedScripts = std::move(acceptedScripts);
             if (createdScriptId.has_value())
-            {
-                std::erase_if(visibleScripts, [&record](const SieveScript& script)
-                              { return script.id == record.objectId; });
                 accepted.objectId = std::move(*createdScriptId);
-            }
-            visibleScripts = applySieveMutation(std::move(visibleScripts), accepted);
-            if (const auto cacheError =
-                    repository.replaceAll(transaction.cacheTransaction(), record.accountId,
-                                          visibleScripts, acceptedState))
+            confirmed = applySieveMutation(std::move(confirmed), accepted);
+            if (const auto cacheError = repository.replaceConfirmed(
+                    transaction.cacheTransaction(), record.accountId, confirmed, acceptedState))
                 return operationError(*cacheError);
             if (const auto cacheError = transaction.remove(record.mutationId))
+                return operationError(*cacheError);
+            SieveMutationJournal journal{connection, repository};
+            if (const auto cacheError =
+                    journal.rebuildEffective(transaction.cacheTransaction(), record.accountId))
                 return operationError(*cacheError);
             if (const auto cacheError = transaction.commit())
                 return operationError(*cacheError);
@@ -521,13 +517,25 @@ namespace javelin::jmap::sieve
         const auto& active = std::get<std::vector<SieveMutationRecord>>(activeResult);
         auto visibleScripts = responseValue.list;
         std::vector<const SieveMutationRecord*> acceptedUnknown;
+        std::vector<const SieveMutationRecord*> supersededUnknown;
         for (const auto& mutation : active)
         {
-            if (mutation.status == sync::MutationStatus::Unknown &&
-                sieveMutationReflected(responseValue.list, mutation))
+            if (mutation.status == sync::MutationStatus::Unknown)
             {
-                acceptedUnknown.push_back(&mutation);
-                continue;
+                const auto evidence = sieveMutationEvidence(responseValue.list, mutation);
+                if (evidence == SieveMutationEvidence::Reflected)
+                {
+                    acceptedUnknown.push_back(&mutation);
+                    continue;
+                }
+                // The original request may still complete while the server reports its base
+                // state, so only a later state can supersede the projection.
+                if (evidence == SieveMutationEvidence::Contradicted &&
+                    mutation.baseState != std::optional{responseValue.state})
+                {
+                    supersededUnknown.push_back(&mutation);
+                    continue;
+                }
             }
             visibleScripts = applySieveMutation(std::move(visibleScripts), mutation);
         }
@@ -537,7 +545,7 @@ namespace javelin::jmap::sieve
             co_return operationError(*cacheError);
         auto transaction =
             std::get<sync::MutationProjectionTransaction>(std::move(transactionResult));
-        if (!acceptedUnknown.empty())
+        if (!acceptedUnknown.empty() || !supersededUnknown.empty())
         {
             const std::array domains{sync::ConsistencyDomain{
                 .accountId = context.sieveAccountId,
@@ -553,10 +561,22 @@ namespace javelin::jmap::sieve
                 if (const auto cacheError = transaction.remove(mutation->mutationId))
                     co_return operationError(*cacheError);
             }
+            for (const auto* mutation : supersededUnknown)
+            {
+                if (const auto cacheError =
+                        transaction.transition(mutation->mutationId, sync::MutationStatus::Rejected,
+                                               std::nullopt, std::string_view{"superseded"}))
+                    co_return operationError(*cacheError);
+            }
+            if (const auto cacheError = transaction.retireTerminal())
+                co_return operationError(*cacheError);
         }
         if (const auto cacheError =
-                repository.replaceAll(transaction.cacheTransaction(), context.sieveAccountId,
-                                      visibleScripts, responseValue.state))
+                repository.replaceConfirmed(transaction.cacheTransaction(), context.sieveAccountId,
+                                            responseValue.list, responseValue.state))
+            co_return operationError(*cacheError);
+        if (const auto cacheError = repository.project(transaction.cacheTransaction(),
+                                                       context.sieveAccountId, visibleScripts))
             co_return operationError(*cacheError);
         if (const auto cacheError = transaction.commit())
             co_return operationError(*cacheError);
@@ -702,10 +722,11 @@ namespace javelin::jmap::sieve
             std::get<api::ResponseEnvelope>(called), "sieve-save", sieveSetMethod);
         if (const auto* parseError = std::get_if<OperationError>(&parsed))
         {
-            if (parseError->protocolType.has_value())
+            if (parseError->protocolType.has_value() &&
+                api::methodErrorLeftStateUnchanged(*parseError->protocolType))
             {
                 if (const auto cacheError =
-                        journal.restoreRejected(mutation, std::nullopt, *parseError->protocolType))
+                        journal.restoreRejected(mutation, *parseError->protocolType))
                     co_return operationError(*cacheError);
             }
             else if (const auto cacheError =
@@ -722,14 +743,10 @@ namespace javelin::jmap::sieve
                 if (rejected != response.notCreated->end())
                 {
                     if (const auto cacheError =
-                            journal.restoreRejected(mutation, std::nullopt, rejected->second.type))
+                            journal.restoreRejected(mutation, rejected->second.type))
                         co_return operationError(*cacheError);
-                    co_return error(rejected->second.type == "invalidSieve"
-                                        ? OperationErrorCode::InvalidUserInput
-                                        : OperationErrorCode::ProtocolViolation,
-                                    rejected->second.description
-                                        ? QString::fromStdString(*rejected->second.description)
-                                        : QStringLiteral("The server rejected the new script."));
+                    co_return setError(rejected->second,
+                                       QStringLiteral("The server rejected the new script."));
                 }
             }
             if (!response.created)
@@ -758,7 +775,8 @@ namespace javelin::jmap::sieve
                 co_return error(OperationErrorCode::ProtocolViolation,
                                 QStringLiteral("The server omitted the new script id."));
             }
-            if (createdScript.name.empty())
+            // A partial created object omits server-unchanged properties.
+            if (!createdScript.name.has_value())
                 createdScript.name = script.name;
             if (createdScript.blobId.empty())
                 createdScript.blobId = blobId;
@@ -778,14 +796,10 @@ namespace javelin::jmap::sieve
             if (rejected != response.notUpdated->end())
             {
                 if (const auto cacheError =
-                        journal.restoreRejected(mutation, std::nullopt, rejected->second.type))
+                        journal.restoreRejected(mutation, rejected->second.type))
                     co_return operationError(*cacheError);
-                co_return error(rejected->second.type == "invalidSieve"
-                                    ? OperationErrorCode::InvalidUserInput
-                                    : OperationErrorCode::ProtocolViolation,
-                                rejected->second.description
-                                    ? QString::fromStdString(*rejected->second.description)
-                                    : QStringLiteral("The server rejected the script update."));
+                co_return setError(rejected->second,
+                                   QStringLiteral("The server rejected the script update."));
             }
         }
         if (!response.updated || !response.updated->contains(serverScriptId))
@@ -806,7 +820,7 @@ namespace javelin::jmap::sieve
                     std::ranges::find(acceptedScripts, serverScriptId, &SieveScript::id);
                 if (found != acceptedScripts.end())
                 {
-                    if (!updated->second->name.empty())
+                    if (updated->second->name.has_value())
                         found->name = updated->second->name;
                     if (!updated->second->blobId.empty())
                         found->blobId = updated->second->blobId;
@@ -885,10 +899,11 @@ namespace javelin::jmap::sieve
                 std::get<api::ResponseEnvelope>(deactivated), "sieve-deactivate", sieveSetMethod);
             if (const auto* parseError = std::get_if<OperationError>(&parsed))
             {
-                if (parseError->protocolType.has_value())
+                if (parseError->protocolType.has_value() &&
+                    api::methodErrorLeftStateUnchanged(*parseError->protocolType))
                 {
-                    if (const auto cacheError = journal.restoreRejected(mutation, std::nullopt,
-                                                                        *parseError->protocolType))
+                    if (const auto cacheError =
+                            journal.restoreRejected(mutation, *parseError->protocolType))
                         co_return operationError(*cacheError);
                 }
                 else if (const auto cacheError =
@@ -897,10 +912,11 @@ namespace javelin::jmap::sieve
                 co_return *parseError;
             }
             const auto& response = std::get<detail::SetResponse>(parsed);
+            // The deactivation is confirmed even if the destruction that follows is rejected.
+            if (const auto cacheError =
+                    journal.confirmDeactivation(context.sieveAccountId, response.newState))
+                co_return operationError(*cacheError);
             mutation.baseState = response.newState;
-            const auto base = std::ranges::find(mutation.baseScripts, script.id, &SieveScript::id);
-            if (base != mutation.baseScripts.end())
-                base->isActive = false;
         }
 
         const auto destroyArguments = serialize(detail::SetRequest{
@@ -927,10 +943,11 @@ namespace javelin::jmap::sieve
             std::get<api::ResponseEnvelope>(destroyed), "sieve-delete", sieveSetMethod);
         if (const auto* parseError = std::get_if<OperationError>(&parsed))
         {
-            if (parseError->protocolType.has_value())
+            if (parseError->protocolType.has_value() &&
+                api::methodErrorLeftStateUnchanged(*parseError->protocolType))
             {
-                if (const auto cacheError = journal.restoreRejected(mutation, mutation.baseState,
-                                                                    *parseError->protocolType))
+                if (const auto cacheError =
+                        journal.restoreRejected(mutation, *parseError->protocolType))
                     co_return operationError(*cacheError);
             }
             else if (const auto cacheError =
@@ -944,13 +961,11 @@ namespace javelin::jmap::sieve
             const auto rejected = response.notDestroyed->find(script.id);
             if (rejected != response.notDestroyed->end())
             {
-                if (const auto cacheError = journal.restoreRejected(mutation, mutation.baseState,
-                                                                    rejected->second.type))
+                if (const auto cacheError =
+                        journal.restoreRejected(mutation, rejected->second.type))
                     co_return operationError(*cacheError);
-                co_return error(OperationErrorCode::ProtocolViolation,
-                                rejected->second.description
-                                    ? QString::fromStdString(*rejected->second.description)
-                                    : QStringLiteral("The server rejected the script deletion."));
+                co_return setError(rejected->second,
+                                   QStringLiteral("The server rejected the script deletion."));
             }
         }
         if (!response.destroyed ||
@@ -1033,10 +1048,11 @@ namespace javelin::jmap::sieve
             std::get<api::ResponseEnvelope>(called), "sieve-active", sieveSetMethod);
         if (const auto* parseError = std::get_if<OperationError>(&parsed))
         {
-            if (parseError->protocolType.has_value())
+            if (parseError->protocolType.has_value() &&
+                api::methodErrorLeftStateUnchanged(*parseError->protocolType))
             {
                 if (const auto cacheError =
-                        journal.restoreRejected(mutation, std::nullopt, *parseError->protocolType))
+                        journal.restoreRejected(mutation, *parseError->protocolType))
                     co_return operationError(*cacheError);
             }
             else if (const auto cacheError =

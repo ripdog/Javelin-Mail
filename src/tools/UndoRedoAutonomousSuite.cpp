@@ -13,6 +13,7 @@
 #include "daemon/DaemonServices.h"
 #include "jmap/api/CalendarMethods.h"
 #include "jmap/cache/IdentityRepository.h"
+#include "jmap/calendar/CalendarEventEditing.h"
 #include "jmap/contacts/ContactTypes.h"
 #include "jmap/submission/DraftSnapshotSerialization.h"
 #include "jmap/sync/MutationJournal.h"
@@ -800,7 +801,9 @@ namespace javelin::tools
                     .calendarIds = {{context.calendarId, true}},
                     .title = runTag + " calendar event",
                     .description = std::optional<std::string>{"Autonomous undo/redo fixture"},
-                    .location = std::optional<std::string>{"Undo Lab"},
+                    .locations = {{"location",
+                                   {.name = std::optional<std::string>{"Undo Lab"},
+                                    .otherProperties = {}}}},
                     .start = {.value = "2031-02-03T10:15:00"},
                     .duration = {.value = "PT45M"},
                     .timeZone =
@@ -847,7 +850,7 @@ namespace javelin::tools
                 auto after = *before;
                 after.title = runTag + " edited calendar event";
                 after.description = "Edited description";
-                after.location = "Redo Lab";
+                javelin::jmap::calendar::setPrimaryLocationName(after, "Redo Lab");
                 after.start.value = "2031-02-03T11:30:00";
                 after.duration.value = "PT1H15M";
                 const auto beforeJson = javelin::jmap::api::serializeCalendarEventDocument(*before);

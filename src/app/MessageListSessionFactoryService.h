@@ -8,11 +8,13 @@
 namespace javelin::app
 {
     class MailApplicationEventsPort;
+    class ScheduledSendRefreshPort;
 
     class MessageListSessionFactoryService final : public MessageListSessionFactoryPort
     {
       public:
         MessageListSessionFactoryService(MessageListMaterializationPort& materializationPort,
+                                         ScheduledSendRefreshPort& scheduledSendRefresh,
                                          MailApplicationEventsPort& events, QString databasePath);
 
         [[nodiscard]] MailboxSession*
@@ -26,9 +28,12 @@ namespace javelin::app
                             javelin::jmap::search::EmailSearchCriteria criteria,
                             javelin::jmap::query::EmailListSort sort, std::size_t windowSize,
                             std::optional<RestoredSearchState> restored, QObject* parent) override;
+        [[nodiscard]] OutboxSession* createOutboxSession(std::string accountId, QString title,
+                                                         QObject* parent) override;
 
       private:
         MessageListMaterializationPort& m_materializationPort;
+        ScheduledSendRefreshPort& m_scheduledSendRefresh;
         MailApplicationEventsPort& m_events;
         QString m_databasePath;
     };

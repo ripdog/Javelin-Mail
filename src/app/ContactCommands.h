@@ -20,6 +20,9 @@ namespace javelin::app
     {
         std::string accountId;
         javelin::jmap::api::AddressBook addressBook;
+        // The address book as the user saw it before the change; the update sends only the
+        // difference, so cleared fields become explicit nulls and untouched fields are not sent.
+        javelin::jmap::api::AddressBook base;
     };
 
     struct DeleteAddressBookCommand
@@ -70,6 +73,10 @@ namespace javelin::app
         std::string accountId;
         std::optional<std::string> contactId;
         javelin::jmap::contacts::ContactEditorData contact;
+        // The cached document the editor was opened from. An update sends only the change from
+        // this base to the edited document, so properties changed elsewhere while the editor was
+        // open are not patched back. Creation ignores it.
+        std::string baseDocument;
     };
 
     struct SetContactsStarredCommand

@@ -25,7 +25,7 @@ namespace
             .mayCreateTopLevelMailbox = true,
             .ownerAccountId = id,
             .hasSubmissionCapability = false,
-            .maxDelayedSendSeconds = 0,
+            .scheduledSendWindowSeconds = std::nullopt,
         };
     }
 

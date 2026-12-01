@@ -41,6 +41,10 @@ namespace javelin::gui::shell
                 {
                     return TabKind::Search;
                 }
+                else if constexpr (std::is_same_v<Content, OutboxTabState>)
+                {
+                    return TabKind::Outbox;
+                }
                 else if constexpr (std::is_same_v<Content, ComposeTabState>)
                 {
                     return TabKind::Compose;

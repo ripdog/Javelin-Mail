@@ -263,6 +263,33 @@ TEST_CASE("unchanged list refresh re-reads expanded member read state",
     CHECK(model.rowCount() == 2);
 }
 
+TEST_CASE("expanded Thread members load while unchanged list refreshes keep arriving",
+          "[gui][messages][model][optimistic]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto database = makeTestDatabase();
+    seedThreadContext(database.connection);
+    seedSecondThreadEmail(database.connection, true);
+
+    auto summary = item("email-1", "thread-1");
+    summary.mailboxThreadMessageCount = 2;
+    summary.globalThreadMessageCount = 2;
+
+    javelin::gui::messages::MessageListModel model{database.queries};
+    model.setItems("account-1", "mailbox-1", {summary});
+    REQUIRE(model.setThreadExpanded("thread-1", true));
+
+    // Every poll publishes another same-prefix commit before the pending member read is
+    // delivered, as a burst of cache commits does.
+    CHECK(waitUntil(
+        [&]
+        {
+            model.setItems("account-1", "mailbox-1", {summary});
+            return model.rowCount() == 2;
+        }));
+}
+
 TEST_CASE("optimistic list replacement retains expanded rows and selection geometry",
           "[gui][messages][model][selection][optimistic]")
 {

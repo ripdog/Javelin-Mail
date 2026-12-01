@@ -196,11 +196,25 @@ namespace
       public:
         QByteArray uploadedPayload;
         int uploadCalls = 0;
+        // The content served for every blob download, or nothing for a 404.
+        std::optional<QByteArray> downloadedPayload;
+        // An HTTP failure status answered instead of the content.
+        std::optional<int> downloadFailureStatus;
+        int downloadCalls = 0;
 
-        [[nodiscard]] QCoro::Task<javelin::jmap::api::TransportResult> send(HttpRequest) override
+        [[nodiscard]] QCoro::Task<javelin::jmap::api::TransportResult>
+        send(HttpRequest request) override
         {
-            co_return TransportError{.code = TransportErrorCode::NetworkFailure,
-                                     .message = "unexpected buffered HTTP request"};
+            if (request.method != javelin::jmap::api::HttpMethod::Get ||
+                !request.url.path().startsWith(QStringLiteral("/download/")))
+                co_return TransportError{.code = TransportErrorCode::NetworkFailure,
+                                         .message = "unexpected buffered HTTP request"};
+            ++downloadCalls;
+            if (downloadFailureStatus.has_value())
+                co_return HttpResponse{.statusCode = *downloadFailureStatus, .body = {}};
+            if (!downloadedPayload.has_value())
+                co_return HttpResponse{.statusCode = 404, .body = {}};
+            co_return HttpResponse{.statusCode = 200, .body = *downloadedPayload};
         }
 
         [[nodiscard]] QCoro::Task<javelin::jmap::api::TransportResult>
@@ -260,6 +274,8 @@ namespace
         std::string setArguments;
         bool membershipApplied = false;
         std::vector<std::string> reconciliationCreatedIds;
+        std::string candidateBlobId = "uploaded-blob";
+        std::uint64_t candidateSize = 57;
 
         [[nodiscard]] QCoro::Task<JmapMethodTransportResult>
         call(JmapMethodRequest request) override
@@ -307,8 +323,10 @@ namespace
                         if (!list.empty())
                             list += ',';
                         list +=
-                            std::string{R"({"id":")"} + id +
-                            R"(","blobId":"uploaded-blob","threadId":"candidate-thread","mailboxIds":{"archive":true},"keywords":{},"size":57,"receivedAt":"2026-08-22T00:00:00Z","hasAttachment":false,"subject":"Imported","from":[],"to":[],"cc":[],"bcc":[],"replyTo":[],"preview":"Imported"})";
+                            std::string{R"({"id":")"} + id + R"(","blobId":")" + candidateBlobId +
+                            R"(","threadId":"candidate-thread","mailboxIds":{"archive":true},"keywords":{},"size":)" +
+                            std::to_string(candidateSize) +
+                            R"(,"receivedAt":"2026-08-22T00:00:00Z","hasAttachment":false,"subject":"Imported","from":[],"to":[],"cc":[],"bcc":[],"replyTo":[],"preview":"Imported"})";
                     }
                     co_return ResponseEnvelope{
                         .methodResponses = {{
@@ -889,4 +907,102 @@ TEST_CASE("mail import service reconciles ambiguous Email import without replayi
     const auto progress = fixture.progress(admission.operationId);
     CHECK(progress.createdItems == 1);
     CHECK(progress.unknownItems == 0);
+}
+
+TEST_CASE("mail import reconciles an ambiguous import stored under a new blob id",
+          "[app][mail-import][service][ambiguity]")
+{
+    Fixture fixture;
+    fixture.methodTransport.behavior = ImportBehavior::DispatchedFailure;
+    const auto admission = fixture.start();
+    REQUIRE(spinUntil(
+        [&]
+        {
+            return fixture.operation(admission.operationId).status ==
+                   MailImportStatus::BlockedUnknown;
+        }));
+
+    fixture.methodTransport.reconciliationCreatedIds = {"other-email", "candidate-email"};
+    fixture.methodTransport.candidateBlobId = "server-blob-7";
+    const auto uploadedSize =
+        static_cast<std::uint64_t>(fixture.resourceTransport.uploadedPayload.size());
+    // The operation stays BlockedUnknown while the retried job runs, so its job settling as failed
+    // is what shows that reconciliation finished without correlating the import.
+    const auto settledBlocked = [&]
+    {
+        const auto job = fixture.scheduler.find(admission.jobId);
+        const auto* record = std::get_if<std::optional<WorkRecord>>(&job);
+        return record != nullptr && record->has_value() &&
+               (*record)->status == WorkStatus::Failed &&
+               fixture.operation(admission.operationId).status == MailImportStatus::BlockedUnknown;
+    };
+    SECTION("the uploaded content identifies the only new Email in the destination")
+    {
+        fixture.methodTransport.candidateSize = uploadedSize;
+        fixture.methodTransport.reconciliationCreatedIds = {"candidate-email"};
+        fixture.resourceTransport.downloadedPayload = fixture.resourceTransport.uploadedPayload;
+        REQUIRE_FALSE(fixture.scheduler.retry(admission.jobId).has_value());
+        REQUIRE(spinUntil(
+            [&]
+            {
+                return fixture.operation(admission.operationId).status ==
+                       MailImportStatus::Complete;
+            }));
+        CHECK(fixture.methodTransport.importCalls == 1);
+        CHECK(fixture.resourceTransport.downloadCalls == 1);
+        CHECK(fixture.progress(admission.operationId).createdItems == 1);
+    }
+    SECTION("a same-size Email with other content is not the imported message")
+    {
+        fixture.methodTransport.candidateSize = uploadedSize;
+        fixture.methodTransport.reconciliationCreatedIds = {"candidate-email"};
+        auto delivered = fixture.resourceTransport.uploadedPayload;
+        REQUIRE_FALSE(delivered.isEmpty());
+        delivered.back() = delivered.back() == 'x' ? 'y' : 'x';
+        fixture.resourceTransport.downloadedPayload = std::move(delivered);
+        REQUIRE_FALSE(fixture.scheduler.retry(admission.jobId).has_value());
+        REQUIRE(spinUntil([&] { return fixture.resourceTransport.downloadCalls == 1; }));
+        REQUIRE(spinUntil(settledBlocked));
+        CHECK(fixture.methodTransport.importCalls == 1);
+        CHECK(fixture.progress(admission.operationId).createdItems == 0);
+    }
+    SECTION("an unavailable server waits to compare the content again")
+    {
+        fixture.methodTransport.candidateSize = uploadedSize;
+        fixture.methodTransport.reconciliationCreatedIds = {"candidate-email"};
+        fixture.resourceTransport.downloadFailureStatus = 503;
+        REQUIRE_FALSE(fixture.scheduler.retry(admission.jobId).has_value());
+        REQUIRE(spinUntil(
+            [&]
+            {
+                return fixture.operation(admission.operationId).status ==
+                       MailImportStatus::WaitingForNetwork;
+            }));
+        CHECK(fixture.resourceTransport.downloadCalls == 1);
+        CHECK(fixture.progress(admission.operationId).createdItems == 0);
+    }
+    SECTION("several same-size candidates with the uploaded content stay blocked")
+    {
+        fixture.methodTransport.candidateSize = uploadedSize;
+        fixture.resourceTransport.downloadedPayload = fixture.resourceTransport.uploadedPayload;
+        REQUIRE_FALSE(fixture.scheduler.retry(admission.jobId).has_value());
+        REQUIRE(spinUntil([&] { return fixture.resourceTransport.downloadCalls == 2; }));
+        REQUIRE(spinUntil(settledBlocked));
+        CHECK(fixture.methodTransport.importCalls == 1);
+        CHECK(fixture.progress(admission.operationId).createdItems == 0);
+    }
+    SECTION("a different size is not the imported message")
+    {
+        fixture.methodTransport.candidateSize = uploadedSize + 1;
+        fixture.methodTransport.reconciliationCreatedIds = {"candidate-email"};
+        REQUIRE_FALSE(fixture.scheduler.retry(admission.jobId).has_value());
+        REQUIRE(spinUntil([&] { return fixture.methodTransport.candidateGetCalls == 1; }));
+        REQUIRE(spinUntil(
+            [&]
+            {
+                return fixture.operation(admission.operationId).status ==
+                       MailImportStatus::BlockedUnknown;
+            }));
+        CHECK(fixture.methodTransport.importCalls == 1);
+    }
 }

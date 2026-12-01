@@ -17,6 +17,7 @@
 #include "jmap/cache/MessageViewService.h"
 #include "jmap/cache/SessionRepository.h"
 #include "jmap/cache/SubmissionRepository.h"
+#include "jmap/cache/SyncStateRepository.h"
 #include "jmap/render/HtmlBodyEmbedding.h"
 #include "jmap/render/HtmlTextExtractor.h"
 #include "jmap/submission/DraftInlineImageStorage.h"
@@ -900,6 +901,17 @@ namespace javelin::jmap::submission
                                       : std::string{"application/octet-stream"};
         }
 
+        // Identifies an envelope recipient: the local part exactly as written, the domain without
+        // case (RFC 5321 2.4).
+        [[nodiscard]] std::string envelopeRecipientKey(const std::string_view email)
+        {
+            const auto separator = email.rfind('@');
+            if (separator == std::string_view::npos)
+                return std::string{email};
+            return std::string{email.substr(0, separator + 1)} +
+                   QString::fromUtf8(email.substr(separator + 1)).toCaseFolded().toStdString();
+        }
+
     } // namespace
 
     ComposeService::ComposeService(javelin::jmap::cache::DatabaseConnection& connection,
@@ -1512,7 +1524,7 @@ namespace javelin::jmap::submission
         if (const auto* error =
                 std::get_if<javelin::jmap::api::ResponseReaderError>(&responseResult))
         {
-            if (error->code == javelin::jmap::api::ResponseReaderErrorCode::MethodError)
+            if (javelin::jmap::api::isDefinitiveMethodError(*error))
             {
                 if (const auto rejectionError = draftJournal.rejectCreation(
                         draftMutation,
@@ -1530,9 +1542,10 @@ namespace javelin::jmap::submission
         if (!response.notCreated.empty() || response.created.empty())
         {
             if (const auto rejectionError = draftJournal.rejectCreation(
-                    draftMutation, response.notCreated.empty() ? std::optional<std::string_view>{}
-                                                               : std::optional<std::string_view>{
-                                                                     response.notCreated.front()}))
+                    draftMutation, response.notCreated.empty()
+                                       ? std::optional<std::string_view>{}
+                                       : std::optional<std::string_view>{
+                                             response.notCreated.begin()->second.type}))
                 co_return javelin::jmap::operationError(*rejectionError);
             co_return javelin::jmap::OperationError{
                 .code = javelin::jmap::OperationErrorCode::Conflict,
@@ -1591,8 +1604,7 @@ namespace javelin::jmap::submission
                     if (const auto* readerError =
                             std::get_if<javelin::jmap::api::ResponseReaderError>(&parsedDestroy))
                     {
-                        if (readerError->code ==
-                            javelin::jmap::api::ResponseReaderErrorCode::MethodError)
+                        if (javelin::jmap::api::isDefinitiveMethodError(*readerError))
                         {
                             if (const auto rejectionError = draftJournal.rejectDestruction(
                                     draftMutation, response.newState,
@@ -1610,17 +1622,20 @@ namespace javelin::jmap::submission
                     {
                         const auto& destroyResponse =
                             std::get<javelin::jmap::api::EmailSetResponse>(parsedDestroy);
+                        const auto destroyRejection =
+                            destroyResponse.notDestroyed.find(*draftMutation.replacedEmailId);
+                        // A replaced draft the server no longer has is already destroyed.
                         if (std::ranges::find(destroyResponse.destroyed,
                                               *draftMutation.replacedEmailId) !=
-                            destroyResponse.destroyed.end())
+                                destroyResponse.destroyed.end() ||
+                            (destroyRejection != destroyResponse.notDestroyed.end() &&
+                             destroyRejection->second.type == "notFound"))
                         {
                             if (const auto acceptedError = draftJournal.acceptDestruction(
                                     draftMutation, destroyResponse.newState))
                                 co_return javelin::jmap::operationError(*acceptedError);
                         }
-                        else if (std::ranges::find(destroyResponse.notDestroyed,
-                                                   *draftMutation.replacedEmailId) !=
-                                 destroyResponse.notDestroyed.end())
+                        else if (destroyRejection != destroyResponse.notDestroyed.end())
                         {
                             if (const auto rejectionError =
                                     draftJournal.rejectDestruction(draftMutation, response.newState,
@@ -1713,6 +1728,37 @@ namespace javelin::jmap::submission
         };
     }
 
+    std::optional<javelin::jmap::OperationError>
+    ComposeService::queueDraftDeletion(std::string accountId, std::string draftEmailId,
+                                       std::string operationGroupId)
+    {
+        const auto queued = m_emailMutationEngine.queue(
+            std::move(accountId), javelin::jmap::EmailMailboxMutation{
+                                      .emailId = std::move(draftEmailId),
+                                      .operationGroupId = std::move(operationGroupId),
+                                      .destroy = true,
+                                  });
+        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&queued))
+            return *error;
+        return std::nullopt;
+    }
+
+    QCoro::Task<std::optional<javelin::jmap::OperationError>>
+    ComposeService::submitQueuedDraftDeletion(javelin::jmap::LiveConnectionSettings settings,
+                                              std::string accountId, std::string operationGroupId)
+    {
+        auto submitted = co_await m_emailMutationEngine.submitPending(
+            std::move(settings), std::move(accountId), std::move(operationGroupId));
+        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&submitted))
+            co_return *error;
+        if (std::get<javelin::jmap::SubmittedEmailMutations>(submitted).failedEmailCount != 0)
+            co_return javelin::jmap::OperationError{
+                .code = javelin::jmap::OperationErrorCode::Conflict,
+                .message = QStringLiteral("The server rejected deleting the saved draft."),
+            };
+        co_return std::nullopt;
+    }
+
     QCoro::Task<std::variant<SendSummary, javelin::jmap::OperationError>>
     ComposeService::send(javelin::jmap::LiveConnectionSettings settings, DraftSnapshot snapshot)
     {
@@ -1756,8 +1802,9 @@ namespace javelin::jmap::submission
                 .message = QStringLiteral("This account does not support scheduled sending."),
             };
         }
-        const auto maxDelayedSend = account->second.accountCapabilities.submission->maxDelayedSend;
-        if (maxDelayedSend == 0)
+        const auto limits = javelin::jmap::api::scheduledSendLimits(
+            *account->second.accountCapabilities.submission);
+        if (!limits.has_value())
         {
             return javelin::jmap::OperationError{
                 .code = javelin::jmap::OperationErrorCode::PreconditionFailed,
@@ -1773,7 +1820,7 @@ namespace javelin::jmap::submission
             };
         }
         const auto delay = std::chrono::duration_cast<std::chrono::seconds>(sendAt - currentTime);
-        if (static_cast<std::uint64_t>(delay.count()) > maxDelayedSend)
+        if (delay > limits->maxDelay || (limits->latest.has_value() && sendAt > *limits->latest))
         {
             return javelin::jmap::OperationError{
                 .code = javelin::jmap::OperationErrorCode::PreconditionFailed,
@@ -1982,6 +2029,7 @@ namespace javelin::jmap::submission
             return std::nullopt;
         };
         std::optional<javelin::jmap::api::EmailSubmissionEnvelope> submissionEnvelope;
+        std::optional<std::string> scheduledSendAt;
         if (sendAt.has_value())
         {
             javelin::jmap::cache::IdentityRepository identities{m_connection};
@@ -2006,6 +2054,7 @@ namespace javelin::jmap::submission
             const auto holdUntil = QDateTime::fromSecsSinceEpoch(epochSeconds, QTimeZone::UTC)
                                        .toString(Qt::ISODate)
                                        .toStdString();
+            scheduledSendAt = holdUntil;
             javelin::jmap::api::EmailSubmissionEnvelope envelope{
                 .mailFrom =
                     javelin::jmap::api::EnvelopeAddress{
@@ -2019,7 +2068,11 @@ namespace javelin::jmap::submission
             {
                 for (const auto& address : addresses)
                 {
-                    if (!address.email.empty() && recipients.insert(address.email).second)
+                    // RFC 8621 7: the envelope holds the deduplicated set of addresses. Only the
+                    // domain is case-insensitive; RFC 5321 4.1.2 leaves the local part's case to
+                    // the receiving host, so a variant that differs there is a distinct recipient.
+                    if (!address.email.empty() &&
+                        recipients.insert(envelopeRecipientKey(address.email)).second)
                     {
                         envelope.rcptTo.push_back(javelin::jmap::api::EnvelopeAddress{
                             .email = address.email,
@@ -2101,7 +2154,7 @@ namespace javelin::jmap::submission
         if (const auto* error =
                 std::get_if<javelin::jmap::api::ResponseReaderError>(&submissionResult))
         {
-            if (error->code == javelin::jmap::api::ResponseReaderErrorCode::MethodError)
+            if (javelin::jmap::api::isDefinitiveMethodError(*error))
             {
                 const auto errorJson =
                     error->methodError.has_value()
@@ -2118,33 +2171,86 @@ namespace javelin::jmap::submission
 
         const auto& submissionResponse =
             std::get<javelin::jmap::api::EmailSubmissionSetResponse>(submissionResult);
-        if (!submissionResponse.notCreated.empty() || submissionResponse.created.empty())
+        // A scheduled send stays pending until its release time, so it can still be cancelled.
+        const auto createdSubmissionRecord =
+            [&draftSummary, &draftSnapshot,
+             &scheduledSendAt](std::string submissionId) -> javelin::jmap::cache::SubmissionRecord
         {
-            const javelin::jmap::api::SetError* setError = nullptr;
-            if (const auto error = submissionResponse.notCreated.find("send");
-                error != submissionResponse.notCreated.end())
-                setError = &error->second;
-            else if (!submissionResponse.notCreated.empty())
-                setError = &submissionResponse.notCreated.begin()->second;
-
-            const auto errorType = setError != nullptr && !setError->type.empty()
-                                       ? std::optional<std::string_view>{setError->type}
+            return {
+                .accountId = draftSummary.accountId,
+                .submissionId = std::move(submissionId),
+                .emailId = draftSummary.draftEmailId,
+                .threadId = std::nullopt,
+                .identityId = draftSnapshot->identityId,
+                .sendAt = scheduledSendAt,
+                .undoStatus =
+                    scheduledSendAt.has_value()
+                        ? std::optional{javelin::jmap::cache::SubmissionUndoStatus::Pending}
+                        : std::nullopt,
+                .deliveryStatusJson = std::nullopt,
+            };
+        };
+        const auto recordSubmissionState =
+            [this, &draftSummary,
+             &submissionResponse](javelin::jmap::sync::MutationProjectionTransaction& transaction)
+        {
+            javelin::jmap::cache::SyncStateRepository states{m_connection};
+            return states.upsert(transaction.cacheTransaction(),
+                                 {.accountId = draftSummary.accountId,
+                                  .objectType = "EmailSubmission",
+                                  .queryKey = {}},
+                                 submissionResponse.newState);
+        };
+        if (const auto rejected = submissionResponse.notCreated.find("send");
+            rejected != submissionResponse.notCreated.end())
+        {
+            const auto& setError = rejected->second;
+            const auto errorType = !setError.type.empty()
+                                       ? std::optional<std::string_view>{setError.type}
                                        : std::nullopt;
             if (const auto rejectionError = rejectGroup(errorType))
                 co_return *rejectionError;
 
             QString message = QStringLiteral("The server rejected the send request.");
-            if (setError != nullptr && setError->description.has_value() &&
-                !setError->description->empty())
+            if (setError.description.has_value() && !setError.description->empty())
                 message = QStringLiteral("The server rejected the send request: %1")
-                              .arg(QString::fromStdString(*setError->description));
-            else if (setError != nullptr && !setError->type.empty())
+                              .arg(QString::fromStdString(*setError.description));
+            else if (!setError.type.empty())
                 message = QStringLiteral("The server rejected the send request (%1).")
-                              .arg(QString::fromStdString(setError->type));
+                              .arg(QString::fromStdString(setError.type));
+            if (setError.invalidRecipients.has_value() && !setError.invalidRecipients->empty())
+            {
+                QStringList recipients;
+                for (const auto& recipient : *setError.invalidRecipients)
+                    recipients.append(QString::fromStdString(recipient));
+                message += QStringLiteral(" Invalid recipients: %1.")
+                               .arg(recipients.join(QStringLiteral(", ")));
+            }
+            if (setError.maxRecipients.has_value())
+                message += QStringLiteral(" The server accepts at most %1 recipients.")
+                               .arg(static_cast<qulonglong>(*setError.maxRecipients));
+            if (setError.maxSize.has_value())
+                message += QStringLiteral(" The server accepts messages of at most %1 bytes.")
+                               .arg(static_cast<qulonglong>(*setError.maxSize));
 
             co_return javelin::jmap::OperationError{
                 .code = javelin::jmap::OperationErrorCode::Conflict,
                 .message = std::move(message),
+            };
+        }
+        if (!submissionResponse.created.contains("send"))
+        {
+            // RFC 8620 §5.3 reports every create in created or notCreated. A response that does
+            // neither leaves the send outcome unknown; restoring the draft could duplicate it.
+            qWarning().noquote() << "EmailSubmission/set reported the send in neither created nor "
+                                    "notCreated; the outcome is unknown";
+            if (const auto transitionError =
+                    transitionGroup(javelin::jmap::sync::MutationStatus::Unknown))
+                co_return *transitionError;
+            co_return javelin::jmap::OperationError{
+                .code = javelin::jmap::OperationErrorCode::ProtocolViolation,
+                .message =
+                    QStringLiteral("The server did not report whether the message was sent."),
             };
         }
 
@@ -2166,8 +2272,7 @@ namespace javelin::jmap::submission
                     submissionMutationId, javelin::jmap::sync::MutationStatus::Accepted,
                     submissionResponse.newState))
                 co_return javelin::jmap::operationError(*cacheError);
-            const bool emailRejected =
-                error->code == javelin::jmap::api::ResponseReaderErrorCode::MethodError;
+            const bool emailRejected = javelin::jmap::api::isDefinitiveMethodError(*error);
             if (const auto cacheError = transaction.transition(
                     emailMutationId,
                     emailRejected ? javelin::jmap::sync::MutationStatus::Rejected
@@ -2183,17 +2288,12 @@ namespace javelin::jmap::submission
             }};
             if (const auto cacheError = transaction.advance(submissionDomain))
                 co_return javelin::jmap::operationError(*cacheError);
-            const auto createdSubmission = submissionResponse.created.begin()->second;
+            const auto createdSubmission = submissionResponse.created.at("send");
             javelin::jmap::cache::SubmissionRepository submissions{m_connection};
-            if (const auto cacheError = submissions.upsert(transaction.cacheTransaction(),
-                                                           {
-                                                               .accountId = draftSummary.accountId,
-                                                               .submissionId = createdSubmission.id,
-                                                               .emailId = draftSummary.draftEmailId,
-                                                               .threadId = std::nullopt,
-                                                               .undoStatus = std::nullopt,
-                                                               .deliveryStatusJson = std::nullopt,
-                                                           }))
+            if (const auto cacheError = submissions.upsert(
+                    transaction.cacheTransaction(), createdSubmissionRecord(createdSubmission.id)))
+                co_return javelin::jmap::operationError(*cacheError);
+            if (const auto cacheError = recordSubmissionState(transaction))
                 co_return javelin::jmap::operationError(*cacheError);
             if (emailRejected)
             {
@@ -2219,13 +2319,12 @@ namespace javelin::jmap::submission
         const auto& implicitEmailResponse =
             std::get<javelin::jmap::api::EmailSetResponse>(implicitEmailResult);
 
-        const auto createdSubmission = submissionResponse.created.begin()->second;
+        const auto createdSubmission = submissionResponse.created.at("send");
         const bool emailAccepted =
             std::ranges::find(implicitEmailResponse.updated, draftSummary.draftEmailId) !=
             implicitEmailResponse.updated.end();
         const bool emailRejected =
-            std::ranges::find(implicitEmailResponse.notUpdated, draftSummary.draftEmailId) !=
-            implicitEmailResponse.notUpdated.end();
+            implicitEmailResponse.notUpdated.contains(draftSummary.draftEmailId);
         auto transactionResult = javelin::jmap::sync::MutationProjectionTransaction::begin(
             m_connection, QStringLiteral("Accept Email submission operation"));
         if (const auto* cacheError =
@@ -2260,14 +2359,9 @@ namespace javelin::jmap::submission
             co_return javelin::jmap::operationError(*cacheError);
         javelin::jmap::cache::SubmissionRepository submissionRepository{m_connection};
         if (const auto cacheError = submissionRepository.upsert(
-                transaction.cacheTransaction(), {
-                                                    .accountId = draftSummary.accountId,
-                                                    .submissionId = createdSubmission.id,
-                                                    .emailId = draftSummary.draftEmailId,
-                                                    .threadId = std::nullopt,
-                                                    .undoStatus = std::nullopt,
-                                                    .deliveryStatusJson = std::nullopt,
-                                                }))
+                transaction.cacheTransaction(), createdSubmissionRecord(createdSubmission.id)))
+            co_return javelin::jmap::operationError(*cacheError);
+        if (const auto cacheError = recordSubmissionState(transaction))
             co_return javelin::jmap::operationError(*cacheError);
         if (emailRejected)
         {

@@ -13,6 +13,9 @@ namespace javelin::gui::mailboxes
                                                            const QString& accountId,
                                                            const std::optional<QString>& mailboxId,
                                                            const QModelIndex& parent = {});
+    [[nodiscard]] QModelIndex findOutboxIndex(const QAbstractItemModel& model,
+                                              const QString& accountId,
+                                              const QModelIndex& parent = {});
     [[nodiscard]] QModelIndex findMailboxIndexForRole(const QAbstractItemModel& model,
                                                       const QString& accountId, const QString& role,
                                                       const QModelIndex& parent = {});

@@ -164,6 +164,7 @@ namespace javelin::app::undo
                 {
                     .accountId = history->accountId,
                     .event = std::move(*desired),
+                    .base = *authoritative.event,
                     .operationGroupId = operationGroupId,
                     .ifInState = authoritative.state,
                     .materialization = std::nullopt,

@@ -4,6 +4,8 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
 #endif
+#include <glaze/glaze.hpp>
+
 #include <QCoroNetworkReply>
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
@@ -49,6 +51,29 @@ namespace javelin::jmap::api
                 return std::nullopt;
             return parseRetryAfter(reply.rawHeader(QByteArrayLiteral("Retry-After")),
                                    QDateTime::currentDateTimeUtc());
+        }
+
+        struct RawProblemDetails
+        {
+            std::string type;
+            std::optional<std::string> limit;
+            std::optional<std::string> detail;
+        };
+
+        [[nodiscard]] std::optional<ProblemDetails> problemDetails(QNetworkReply& reply,
+                                                                   const QByteArray& body)
+        {
+            const auto contentType =
+                reply.header(QNetworkRequest::ContentTypeHeader).toString().toLower();
+            if (!contentType.contains(QLatin1String("json")) || body.isEmpty())
+                return std::nullopt;
+            RawProblemDetails raw;
+            if (glz::read<glz::opts{.error_on_unknown_keys = false}>(raw, body.toStdString()) ||
+                raw.type.empty())
+                return std::nullopt;
+            return ProblemDetails{.type = std::move(raw.type),
+                                  .limit = std::move(raw.limit),
+                                  .detail = std::move(raw.detail)};
         }
 
         template <typename Response>
@@ -124,6 +149,8 @@ namespace javelin::jmap::api
                     statusCode.isValid() ? std::optional{statusCode.toInt()} : std::nullopt,
                 .networkError = static_cast<int>(reply.error()),
                 .retryAfter = retryAfter(reply),
+                .problem =
+                    statusCode.isValid() ? problemDetails(reply, reply.readAll()) : std::nullopt,
             };
         }
 
@@ -314,6 +341,18 @@ namespace javelin::jmap::api
         return std::chrono::seconds{std::max<qint64>(0, now.secsTo(date))};
     }
 
+    void clearConnectionPool(QNetworkAccessManager& networkAccessManager)
+    {
+        const auto replies =
+            networkAccessManager.findChildren<QNetworkReply*>(Qt::FindDirectChildrenOnly);
+        for (auto* reply : replies)
+        {
+            if (reply->isRunning())
+                reply->setProperty(networkInvalidatedProperty, true);
+        }
+        networkAccessManager.clearConnectionCache();
+    }
+
     QtNetworkTransport::QtNetworkTransport(QNetworkAccessManager& networkAccessManager)
         : m_networkAccessManager(networkAccessManager)
     {
@@ -347,7 +386,7 @@ namespace javelin::jmap::api
         // Clearing the pool cancels every in-flight request on the network access manager, so it
         // waits until the last remaining request has finished or been invalidated.
         if (m_activeReplies.empty())
-            m_networkAccessManager.clearConnectionCache();
+            clearConnectionPool(m_networkAccessManager);
     }
 
     void QtNetworkTransport::registerActiveReply(QNetworkReply* reply, const HttpRequest& request)
@@ -443,7 +482,7 @@ namespace javelin::jmap::api
                 // network is available again. Do not replay the request because a timed-out POST
                 // may have reached the server, but ensure the next request opens a fresh
                 // connection.
-                m_networkAccessManager.clearConnectionCache();
+                clearConnectionPool(m_networkAccessManager);
             }
             co_return mapReplyError(*reply);
         }
@@ -462,6 +501,7 @@ namespace javelin::jmap::api
                 .httpStatus = statusCode,
                 .networkError = static_cast<int>(reply->error()),
                 .retryAfter = retryAfter(*reply),
+                .problem = problemDetails(*reply, responseBody),
             };
         }
 
@@ -551,7 +591,7 @@ namespace javelin::jmap::api
             qCWarning(logTransport).noquote() << "network failure" << request.url.toString()
                                               << reply->error() << reply->errorString();
             if (reply->error() == QNetworkReply::TimeoutError)
-                m_networkAccessManager.clearConnectionCache();
+                clearConnectionPool(m_networkAccessManager);
             co_return mapReplyError(*reply);
         }
 
@@ -569,6 +609,7 @@ namespace javelin::jmap::api
                 .httpStatus = statusCode,
                 .networkError = static_cast<int>(reply->error()),
                 .retryAfter = retryAfter(*reply),
+                .problem = problemDetails(*reply, responseBody),
             };
         }
 
@@ -678,7 +719,7 @@ namespace javelin::jmap::api
             qCWarning(logTransport).noquote() << "network failure" << request.url.toString()
                                               << reply->error() << reply->errorString();
             if (reply->error() == QNetworkReply::TimeoutError)
-                m_networkAccessManager.clearConnectionCache();
+                clearConnectionPool(m_networkAccessManager);
             co_return mapReplyError(*reply);
         }
 

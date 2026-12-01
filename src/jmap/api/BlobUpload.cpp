@@ -78,6 +78,12 @@ namespace
                 },
             .cancellation = std::move(cancellation),
             .dispatched = std::move(dispatched),
+            .concurrency = context.maxConcurrentUpload.has_value()
+                               ? std::optional{javelin::jmap::api::EndpointConcurrency{
+                                     .endpoint = "upload " + context.uploadUrl,
+                                     .limit = *context.maxConcurrentUpload,
+                                 }}
+                               : std::nullopt,
         };
     }
 
@@ -143,6 +149,9 @@ namespace javelin::jmap::api
             .maxSizeUpload = session.capabilities.coreDetails.has_value()
                                  ? session.capabilities.coreDetails->maxSizeUpload
                                  : std::nullopt,
+            .maxConcurrentUpload = session.capabilities.coreDetails.has_value()
+                                       ? session.capabilities.coreDetails->maxConcurrentUpload
+                                       : std::nullopt,
         };
     }
 
@@ -212,6 +221,29 @@ namespace javelin::jmap::api
                                      mediaType, std::move(cancellation), std::move(dispatched));
         auto transportResult =
             co_await transport.sendFromDevice(std::move(request), device, contentLength);
+        co_return decodeUploadResult(std::move(transportResult), accountId);
+    }
+
+    QCoro::Task<BlobUploadResult>
+    uploadBlobFromMemory(AbstractTransport& transport, BlobUploadContext context,
+                         std::string authenticationAccountId, std::string accountId,
+                         std::string accessToken, QByteArray payload, std::string mediaType,
+                         CancellationToken cancellation, std::function<void()> dispatched)
+    {
+        if (accountId.empty() || authenticationAccountId.empty() || accessToken.empty())
+            co_return invalidRequest("Blob upload requires account and authentication identifiers");
+        if (mediaType.empty())
+            co_return invalidRequest("Blob upload requires a media type");
+        if (context.uploadUrl.empty())
+            co_return invalidRequest("Blob upload requires an upload URL");
+        if (context.maxSizeUpload.has_value() &&
+            static_cast<std::uint64_t>(payload.size()) > *context.maxSizeUpload)
+            co_return invalidRequest("Blob upload exceeds the server maxSizeUpload limit");
+
+        auto request = uploadRequest(context, authenticationAccountId, accountId, accessToken,
+                                     mediaType, std::move(cancellation), std::move(dispatched));
+        request.body = std::move(payload);
+        auto transportResult = co_await transport.send(std::move(request));
         co_return decodeUploadResult(std::move(transportResult), accountId);
     }
 

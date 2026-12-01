@@ -114,6 +114,7 @@ namespace javelin::app::undo
 
 namespace javelin::jmap::api
 {
+    class ConcurrencyLimitedTransport;
     class HttpJmapMethodTransport;
     class PreferredJmapMethodTransport;
     class RefreshingJmapMethodTransport;
@@ -140,7 +141,8 @@ namespace javelin::jmap::cache
 namespace javelin::jmap::submission
 {
     class ComposeService;
-}
+    class ScheduledSendService;
+} // namespace javelin::jmap::submission
 namespace javelin::jmap::calendar
 {
     class CalendarCacheReader;
@@ -240,6 +242,7 @@ namespace javelin::app
         std::unique_ptr<javelin::jmap::auth::AccountOnboardingService> m_onboardingService;
         std::unique_ptr<javelin::jmap::api::WebSocketFailureCooldowns> m_webSocketFailureCooldowns;
         std::unique_ptr<javelin::jmap::api::QtNetworkTransport> m_networkTransport;
+        std::unique_ptr<javelin::jmap::api::ConcurrencyLimitedTransport> m_limitedTransport;
         std::unique_ptr<javelin::jmap::api::RefreshingTransport> m_transport;
         std::unique_ptr<javelin::jmap::api::HttpJmapMethodTransport> m_httpMethodTransport;
         std::unique_ptr<javelin::jmap::api::PreferredJmapMethodTransport>
@@ -279,6 +282,7 @@ namespace javelin::app
             m_mailboxFilterRepository;
         std::unique_ptr<javelin::jmap::cache::SubmissionRepository> m_submissionRepository;
         std::unique_ptr<javelin::jmap::submission::ComposeService> m_jmapComposeService;
+        std::unique_ptr<javelin::jmap::submission::ScheduledSendService> m_scheduledSendService;
         std::unique_ptr<DeferredSendSubmitter> m_deferredSendSubmitter;
         std::unique_ptr<ComposeService> m_composeService;
         std::unique_ptr<ComposeCommandService> m_composeCommandService;

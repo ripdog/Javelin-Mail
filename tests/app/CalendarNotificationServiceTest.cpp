@@ -3,6 +3,7 @@
 
 #include "jmap/cache/CalendarNotificationRepository.h"
 #include "jmap/cache/CalendarRepository.h"
+#include "jmap/calendar/CalendarEventEditing.h"
 #include "storage/sqlite/DatabaseConnection.h"
 
 #include <QCoroTask>
@@ -17,8 +18,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -40,6 +43,7 @@ namespace
     {
       public:
         javelin::jmap::calendar::CalendarEvent event;
+        std::unordered_map<std::string, javelin::jmap::calendar::CalendarEvent> otherEvents;
         int authoritativeFetches = 0;
         std::string fetchedOwnerAccountId;
         std::string fetchedAccountId;
@@ -81,9 +85,10 @@ namespace
                 nextAuthoritativeError.reset();
                 co_return error;
             }
+            const auto other = eventId ? otherEvents.find(*eventId) : otherEvents.end();
             co_return javelin::jmap::calendar::AuthoritativeCalendarEvent{
                 .state = "event-state",
-                .event = event,
+                .event = other == otherEvents.end() ? event : other->second,
             };
         }
 
@@ -225,7 +230,7 @@ namespace
             .calendarIds = {{"work", true}},
             .title = "Uncached reminder",
             .description = std::nullopt,
-            .location = std::nullopt,
+            .locations = {},
             .start = {.value = "2026-09-03T10:00:00"},
             .duration = {.value = "PT30M"},
             .timeZone = javelin::jmap::calendar::TimeZoneId{.value = "Etc/UTC"},
@@ -559,6 +564,24 @@ TEST_CASE("snoozed pushed calendar alerts remain durable until their retry deadl
     CHECK_FALSE(status.claimed);
     REQUIRE(status.retryAt.has_value());
     CHECK(*status.retryAt > QDateTime::currentDateTimeUtc());
+
+    // The snooze is also written to the event (draft-ietf-jmap-calendars-26 §6.3).
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    REQUIRE(calendarEvents.updates == 1);
+    REQUIRE(calendarEvents.updatedCommand.has_value());
+    const auto& alerts = calendarEvents.updatedCommand->event.alerts;
+    REQUIRE(alerts.size() == 2);
+    REQUIRE(alerts.contains("alert-1"));
+    CHECK(alerts.at("alert-1").acknowledged.has_value());
+    const auto snooze =
+        std::ranges::find_if(alerts, [](const auto& entry) { return entry.first != "alert-1"; });
+    REQUIRE(snooze != alerts.end());
+    CHECK(snooze->second.triggerKind == javelin::jmap::calendar::AlertTriggerKind::Absolute);
+    REQUIRE(snooze->second.when.has_value());
+    const auto snoozedUntil =
+        QDateTime::fromString(QString::fromStdString(snooze->second.when->value), Qt::ISODate);
+    CHECK(std::abs(snoozedUntil.secsTo(*status.retryAt)) <= 1);
+    CHECK(javelin::jmap::calendar::snoozedAlertId(snooze->second) == "alert-1");
 }
 
 TEST_CASE("calendar alert push waits for calendar metadata before resolving default alerts",
@@ -753,6 +776,65 @@ TEST_CASE("dismissing several reminders of one event synchronizes them one at a 
         service.calendarAlertReceived(QStringLiteral("owner"), QStringLiteral("calendar-account"),
                                       QStringLiteral("event-1"), QStringLiteral("uid-1"), QString{},
                                       QString::fromLatin1(alertId));
+    loop.exec();
+    REQUIRE(deliveredKeys.size() == 2);
+    for (const auto& key : deliveredKeys)
+        service.deliveryAccepted(key);
+
+    for (const auto& key : deliveredKeys)
+        service.dismiss(key);
+    QTimer settle;
+    settle.setSingleShot(true);
+    QObject::connect(&settle, &QTimer::timeout, &loop, &QEventLoop::quit);
+    settle.start(500);
+    loop.exec();
+
+    CHECK(calendarEvents.updates == 2);
+    CHECK(calendarEvents.maxConcurrentUpdates == 1);
+}
+
+TEST_CASE("dismissing reminders of different events in one account synchronizes them in turn",
+          "[app][calendar][notification][push][dismiss]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open(
+        {.connectionName = QStringLiteral("calendar-notification-account-serial-dismiss"),
+         .databasePath = directory.filePath(QStringLiteral("cache.sqlite3"))});
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    seedCalendarMetadata(connection);
+
+    // Each acknowledgement is guarded by the account-wide CalendarEvent state (RFC 8620 §5.3), so
+    // concurrent dismissals of different events would invalidate each other.
+    FakeCalendarEvents calendarEvents;
+    calendarEvents.event = uncachedEvent();
+    auto secondEvent = uncachedEvent();
+    secondEvent.id = "event-2";
+    secondEvent.uid = "uid-2";
+    calendarEvents.otherEvents.emplace("event-2", secondEvent);
+    calendarEvents.updateDelayMs = 20;
+    javelin::app::CalendarNotificationService service{connection, calendarEvents, calendarEvents};
+    QEventLoop loop;
+    QStringList deliveredKeys;
+    QObject::connect(&service, &javelin::app::CalendarNotificationService::reminderDue, &loop,
+                     [&deliveredKeys, &loop](const QString& key, const QString&, const QString&)
+                     {
+                         deliveredKeys.push_back(key);
+                         if (deliveredKeys.size() == 2)
+                             loop.quit();
+                     });
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    timeout.start(2000);
+    service.calendarAlertReceived(QStringLiteral("owner"), QStringLiteral("calendar-account"),
+                                  QStringLiteral("event-1"), QStringLiteral("uid-1"), QString{},
+                                  QStringLiteral("alert-1"));
+    service.calendarAlertReceived(QStringLiteral("owner"), QStringLiteral("calendar-account"),
+                                  QStringLiteral("event-2"), QStringLiteral("uid-2"), QString{},
+                                  QStringLiteral("alert-1"));
     loop.exec();
     REQUIRE(deliveredKeys.size() == 2);
     for (const auto& key : deliveredKeys)

@@ -7,7 +7,9 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDateTimeEdit>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -227,18 +229,18 @@ TEST_CASE("event editor shows effective calendar defaults and preserves dormant 
         { return checkBox->text().contains(QStringLiteral("default notifications")); });
     REQUIRE(useDefaults != checkBoxes.end());
 
+    // The acknowledged copy of the default only records its dismissal (JMAP Calendars §6.2); it is
+    // not an event notification and must not become one when defaults are turned off.
     (*useDefaults)->setChecked(false);
     values = amounts();
-    REQUIRE(values.size() == 2);
-    CHECK(std::ranges::count(values, 10) == 1);
-    CHECK(std::ranges::count(values, 30) == 1);
+    REQUIRE(values.size() == 1);
+    CHECK(values.front() == 30);
 
     auto edited = dialog.eventDocument();
     CHECK_FALSE(edited.useDefaultAlerts);
     REQUIRE(edited.alerts.contains("event-30"));
-    REQUIRE(edited.alerts.contains("default-10"));
+    CHECK_FALSE(edited.alerts.contains("default-10"));
     CHECK(edited.alerts.at("event-30").acknowledged == dormantAlert.acknowledged);
-    CHECK(edited.alerts.at("default-10").acknowledged == acknowledgedDefault.acknowledged);
 
     (*useDefaults)->setChecked(true);
     values = amounts();
@@ -394,4 +396,73 @@ TEST_CASE("event default notification warning opens direct calendar configuratio
                                               QStringLiteral("Save failed"));
     CHECK_FALSE(warning->isHidden());
     CHECK(configure->isEnabled());
+}
+
+TEST_CASE("event editor keeps untouched timing, description and location encodings",
+          "[gui][calendar]")
+{
+    const javelin::jmap::calendar::Calendar calendar{
+        .accountId = "account",
+        .id = "calendar",
+        .name = "Calendar",
+        .description = std::nullopt,
+        .color = std::nullopt,
+        .sortOrder = 0,
+        .isSubscribed = true,
+        .isVisible = true,
+        .isDefault = true,
+        .timeZone = std::nullopt,
+        .defaultAlertsWithTime = {},
+        .defaultAlertsWithoutTime = {},
+        .myRights = {.mayWriteAll = true},
+    };
+    javelin::jmap::calendar::CalendarEvent event;
+    event.accountId = "account";
+    event.id = "event";
+    event.uid = "uid";
+    event.calendarIds = {{"calendar", true}};
+    event.title = "Event";
+    event.description = "  Agenda\n";
+    event.start = {.value = "2026-08-21T12:00:00"};
+    event.duration = {.value = "PT1H"};
+    event.timeZone = javelin::jmap::calendar::TimeZoneId{.value = "Pacific/Auckland"};
+    event.locations = {
+        {"L1",
+         {.name = "Room 1",
+          .otherProperties = {.values = {{"@type", R"("Location")"},
+                                         {"coordinates", R"("geo:1,2")"}}}}},
+    };
+
+    javelin::gui::calendar::EventDialog dialog{{calendar}};
+    dialog.setEvent(event);
+
+    SECTION("adding a reminder changes nothing else")
+    {
+        auto* add = dialog.findChild<QPushButton*>(QStringLiteral("addNotification"));
+        REQUIRE(add != nullptr);
+        add->click();
+        const auto edited = dialog.eventDocument();
+        CHECK(edited.alerts.size() == 1);
+        CHECK(edited.start == event.start);
+        CHECK(edited.duration.value == "PT1H");
+        CHECK(edited.description == event.description);
+        CHECK(edited.locations == event.locations);
+    }
+
+    SECTION("a changed end and location are re-encoded in place")
+    {
+        auto* end = dialog.findChild<QComboBox*>(QStringLiteral("eventEndTime"));
+        auto* location = dialog.findChild<QLineEdit*>(QStringLiteral("eventLocation"));
+        REQUIRE(end != nullptr);
+        REQUIRE(location != nullptr);
+        end->setCurrentText(QStringLiteral("13:30"));
+        location->setText(QStringLiteral("Room 2"));
+        const auto edited = dialog.eventDocument();
+        CHECK(edited.duration.value == "PT5400S");
+        REQUIRE(edited.locations.size() == 1);
+        REQUIRE(edited.locations.contains("L1"));
+        CHECK(edited.locations.at("L1").name == "Room 2");
+        CHECK(edited.locations.at("L1").otherProperties ==
+              event.locations.at("L1").otherProperties);
+    }
 }

@@ -135,7 +135,8 @@ namespace javelin::jmap::calendar
                                    const std::string_view eventState,
                                    const std::vector<CalendarEvent>& projectedEvents,
                                    const std::vector<Occurrence>& nonRecurringOccurrences,
-                                   const std::span<const std::string> destroyedIds)
+                                   const std::span<const std::string> destroyedIds,
+                                   const std::span<const CalendarMutationRecord> superseded)
     {
         if (records.empty())
         {
@@ -161,6 +162,15 @@ namespace javelin::jmap::calendar
             return *error;
         auto transaction =
             std::get<sync::MutationProjectionTransaction>(std::move(transactionResult));
+        std::vector<std::string> removedIds{destroyedIds.begin(), destroyedIds.end()};
+        for (const auto& record : superseded)
+        {
+            if (const auto error = transaction.remove(record.mutationId))
+                return error;
+            // A superseded create projected its own local event, which the new attempt replaces.
+            if (record.kind == CalendarMutationKind::Create)
+                removedIds.push_back(record.objectId);
+        }
         for (const auto& record : records)
         {
             const auto generic = genericRecord(record);
@@ -174,7 +184,8 @@ namespace javelin::jmap::calendar
         // the mutation is in flight.
         if (const auto error =
                 m_calendar.projectEvents(transaction.cacheTransaction(), accountId, eventState,
-                                         projectedEvents, nonRecurringOccurrences, destroyedIds))
+                                         projectedEvents, nonRecurringOccurrences, removedIds,
+                                         cache::CalendarEventStatePersistence::PreserveCursor))
             return error;
         return transaction.commit();
     }

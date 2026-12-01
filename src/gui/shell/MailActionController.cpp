@@ -198,6 +198,7 @@ namespace javelin::gui::shell
             .activeMailboxIsDrafts = mailboxId.has_value() && draftsMailbox.has_value() &&
                                      *mailboxId == draftsMailbox->id,
             .hasReadSelection = hasReadSelection,
+            .selectionIsScheduled = selectedScheduledSubmissionId().has_value(),
         });
 
         m_actions.newMessage.setEnabled(actions.newMessage);
@@ -205,6 +206,7 @@ namespace javelin::gui::shell
         m_actions.replyAll.setEnabled(actions.replyAll);
         m_actions.forward.setEnabled(actions.forward);
         m_actions.editDraft.setEnabled(actions.editDraft);
+        m_actions.cancelScheduledSend.setEnabled(actions.cancelScheduledSend);
         m_actions.archive.setEnabled(actions.archive);
         m_actions.markUnread.setEnabled(actions.markUnread);
         m_actions.star.setEnabled(actions.star);
@@ -215,7 +217,8 @@ namespace javelin::gui::shell
                                                          : i18nc("@action", "&Junk"));
         const bool messageListContext =
             m_activeTab != nullptr &&
-            (tabKind(*m_activeTab) == TabKind::Mailbox || tabKind(*m_activeTab) == TabKind::Search);
+            (tabKind(*m_activeTab) == TabKind::Mailbox ||
+             tabKind(*m_activeTab) == TabKind::Search || tabKind(*m_activeTab) == TabKind::Outbox);
         m_actions.tags.setEnabled(accountId.has_value() && messageListContext);
         m_actions.deleteFromMailbox.setEnabled(actions.deleteFromMailbox);
         m_actions.permanentDelete.setEnabled(actions.permanentDelete);
@@ -244,6 +247,23 @@ namespace javelin::gui::shell
         if (auto* menu = m_actions.copy.menu(); menu != nullptr)
             menu->clear();
         m_tagsMenu.clear();
+    }
+
+    std::optional<std::string> MailActionController::selectedScheduledSubmissionId() const
+    {
+        const auto* selectionModel = m_messageView.selectionModel();
+        if (selectionModel == nullptr)
+            return std::nullopt;
+        const auto rows = selectionModel->selectedRows();
+        if (rows.size() != 1)
+            return std::nullopt;
+        const auto submissionId =
+            rows.front()
+                .data(javelin::gui::messages::MessageListModel::ScheduledSubmissionIdRole)
+                .toString();
+        if (submissionId.isEmpty())
+            return std::nullopt;
+        return submissionId.toStdString();
     }
 
     void MailActionController::rebuildTransferMenu(QMenu& menu, const bool move)
@@ -354,6 +374,9 @@ namespace javelin::gui::shell
         {
             if (id == QStringLiteral("compose_edit_draft"))
                 return activeMailboxIsDrafts ? &m_actions.editDraft : nullptr;
+            if (id == QStringLiteral("cancel_scheduled_send"))
+                return m_actions.cancelScheduledSend.isEnabled() ? &m_actions.cancelScheduledSend
+                                                                 : nullptr;
             if (id == QStringLiteral("compose_reply"))
                 return &m_actions.reply;
             if (id == QStringLiteral("compose_reply_all"))

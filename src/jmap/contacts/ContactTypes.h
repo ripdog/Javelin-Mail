@@ -27,6 +27,8 @@ namespace javelin::jmap::contacts
         std::optional<std::string> label;
         std::optional<std::uint32_t> preference;
         std::unordered_map<std::string, bool> contexts;
+
+        friend bool operator==(const ContactEditorField&, const ContactEditorField&) = default;
     };
 
     struct ContactSummary
@@ -101,6 +103,11 @@ namespace javelin::jmap::contacts
     contactGroupMembershipPatch(std::string_view memberUid, bool included);
     [[nodiscard]] std::variant<std::string, std::string_view>
     contactGroupMembershipPatch(std::span<const std::string> memberUids, bool included);
+    /// Membership patch for the given cached group document. RFC 8620 §5.3 requires a patch
+    /// path's parents to exist, so a group without a members map receives the whole map.
+    [[nodiscard]] std::variant<std::string, std::string_view>
+    contactGroupMembershipPatch(std::string_view groupDocument,
+                                std::span<const std::string> memberUids, bool included);
     [[nodiscard]] ContactActionRights
     contactActionRights(bool accountReadOnly,
                         std::span<const javelin::jmap::api::AddressBook> addressBooks,

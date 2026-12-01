@@ -164,15 +164,27 @@ namespace javelin::app::undo
             if (current != nullptr)
                 target = *current;
             else
-                target.name = desiredName.value_or(std::string{});
+                target.name = desiredName;
             auto saved = co_await m_mailService.saveSieveScript(
                 history->accountId, std::move(target), QByteArray::fromStdString(*desiredContent),
                 undo ? CommandOrigin::Undo : CommandOrigin::Redo);
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&saved))
                 co_return failure(*error);
             const auto& script = std::get<javelin::jmap::sieve::SieveScript>(saved);
+            // A recreated script receives a new server id. Activation history recorded for the
+            // previous id belongs to this script, so carry it over to the new id.
+            const auto staleId =
+                current != nullptr ? std::optional{current->id} : history->previousScriptId;
+            const bool activate = desiredActive.has_value() &&
+                                  (desiredActive == script.id || desiredActive == staleId);
             history->currentScriptId = script.id;
-            if (desiredActive == script.id && !script.isActive)
+            for (auto* recorded : {&history->previousScriptId, &history->activeScriptIdBefore,
+                                   &history->activeScriptIdAfter})
+            {
+                if (staleId.has_value() && *recorded == staleId)
+                    *recorded = script.id;
+            }
+            if (activate && !script.isActive)
             {
                 auto activated = co_await m_mailService.setSieveScriptActive(
                     history->accountId, script, true,

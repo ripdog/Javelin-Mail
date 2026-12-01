@@ -54,6 +54,15 @@ namespace javelin::jmap::submission
         [[nodiscard]] QCoro::Task<std::variant<DraftDeleteSummary, javelin::jmap::OperationError>>
         deleteDraft(javelin::jmap::LiveConnectionSettings settings, std::string accountId,
                     std::string draftEmailId, std::string operationGroupId);
+        // Queues destroying a draft in the durable mail mutation queue, which owns submitting it
+        // and settling ambiguous outcomes; no connection is needed to queue it.
+        [[nodiscard]] std::optional<javelin::jmap::OperationError>
+        queueDraftDeletion(std::string accountId, std::string draftEmailId,
+                           std::string operationGroupId);
+        // Submits a deletion queued by queueDraftDeletion. A transient failure leaves it queued.
+        [[nodiscard]] QCoro::Task<std::optional<javelin::jmap::OperationError>>
+        submitQueuedDraftDeletion(javelin::jmap::LiveConnectionSettings settings,
+                                  std::string accountId, std::string operationGroupId);
         [[nodiscard]] QCoro::Task<std::variant<SendSummary, javelin::jmap::OperationError>>
         send(javelin::jmap::LiveConnectionSettings settings, DraftSnapshot snapshot);
         [[nodiscard]] QCoro::Task<std::variant<PreparedSend, javelin::jmap::OperationError>>

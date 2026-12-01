@@ -220,6 +220,7 @@ add_executable(javelin_jmap_domain_tests
     jmap/CalendarServiceTest.cpp
     jmap/ComposeRevisionGateTest.cpp
     jmap/ComposeServiceTest.cpp
+    jmap/ScheduledSendServiceTest.cpp
     jmap/ContactServiceTest.cpp
     jmap/DraftInlineImageStorageTest.cpp
     jmap/EmailSearchTest.cpp
@@ -294,6 +295,7 @@ add_executable(javelin_daemon_app_tests
     app/MessageSubjectTest.cpp
     app/OAuthRefreshSingleFlightTest.cpp
     app/OptimisticMutationPresentationTest.cpp
+    app/OutboxSessionTest.cpp
     app/PerformanceMetricsTest.cpp
     app/ProcessInstanceLockTest.cpp
     app/RemoteCodecTest.cpp
@@ -381,6 +383,7 @@ add_executable(javelin_daemon_integration_tests
     app/DaemonProcessTest.cpp
     app/DesktopAuthActionExecutorTest.cpp
     app/DesktopNotificationControllerTest.cpp
+    app/NetworkReachabilityPolicyTest.cpp
 )
 target_link_libraries(javelin_daemon_integration_tests
     PRIVATE

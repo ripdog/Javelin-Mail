@@ -408,10 +408,9 @@ namespace javelin::gui::compose
         const auto* account =
             std::get_if<std::optional<javelin::jmap::cache::CachedAccount>>(&result);
         if (account == nullptr || !account->has_value() ||
-            !account->value().hasSubmissionCapability ||
-            account->value().maxDelayedSendSeconds == 0)
+            !account->value().hasSubmissionCapability)
             return std::nullopt;
-        return account->value().maxDelayedSendSeconds;
+        return account->value().scheduledSendWindowSeconds;
     }
 
     bool ComposeTabWidget::canScheduleSend() const

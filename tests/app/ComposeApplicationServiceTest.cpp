@@ -19,7 +19,9 @@
 #include "jmap/cache/SessionRepository.h"
 #include "jmap/submission/ComposeService.h"
 #include "jmap/submission/DraftSnapshotSerialization.h"
+#include "jmap/submission/ScheduledSendService.h"
 #include "jmap/sync/EmailMutationEngine.h"
+#include "jmap/sync/EmailMutationJournal.h"
 
 #include <QCoroTask>
 
@@ -167,23 +169,25 @@ namespace
                     .sieveAccountId = std::nullopt,
                 },
         };
-        session.accounts.emplace(accountId,
-                                 javelin::jmap::api::Account{
-                                     .id = accountId,
-                                     .name = accountId,
-                                     .isPersonal = true,
-                                     .isReadOnly = false,
-                                     .accountCapabilities =
-                                         {
-                                             .mail = true,
-                                             .submission =
-                                                 javelin::jmap::api::SubmissionCapability{
-                                                     .maxDelayedSend = 86400,
-                                                 },
-                                             .contacts = std::nullopt,
-                                             .calendars = std::nullopt,
-                                         },
-                                 });
+        session.accounts.emplace(
+            accountId,
+            javelin::jmap::api::Account{
+                .id = accountId,
+                .name = accountId,
+                .isPersonal = true,
+                .isReadOnly = false,
+                .accountCapabilities =
+                    {
+                        .mail = true,
+                        .submission =
+                            javelin::jmap::api::SubmissionCapability{
+                                .maxDelayedSend = 86400,
+                                .submissionExtensions = {{"FUTURERELEASE", {"86400", ""}}},
+                            },
+                        .contacts = std::nullopt,
+                        .calendars = std::nullopt,
+                    },
+            });
         return session;
     }
 
@@ -259,6 +263,21 @@ namespace
         return std::get<std::optional<javelin::jmap::domain::Email>>(found).has_value();
     }
 
+    [[nodiscard]] std::optional<javelin::jmap::sync::MutationStatus>
+    queuedDestroyStatus(javelin::jmap::cache::DatabaseConnection& database,
+                        const std::string& emailId)
+    {
+        javelin::jmap::sync::EmailMutationJournal journal{database};
+        const auto records = journal.listForEmail("account-1", emailId);
+        REQUIRE(
+            std::holds_alternative<std::vector<javelin::jmap::sync::EmailMutationRecord>>(records));
+        for (const auto& record :
+             std::get<std::vector<javelin::jmap::sync::EmailMutationRecord>>(records))
+            if (record.patch.destroy)
+                return record.status;
+        return std::nullopt;
+    }
+
     [[nodiscard]] javelin::jmap::api::HttpResponse draftCreatedInSecondAccount()
     {
         return {
@@ -319,6 +338,7 @@ namespace
         javelin::app::DeferredSendRepository deferredSendRepository;
         UnusedSubmitter submitter;
         javelin::app::DeferredSendService deferredSendService;
+        javelin::jmap::submission::ScheduledSendService scheduledSendService;
         javelin::app::ComposeService service;
 
         Fixture()
@@ -331,8 +351,9 @@ namespace
               deferredSendRepository(database),
               deferredSendService(deferredSendRepository, submitter, connectionProvider,
                                   undoManager),
+              scheduledSendService(database, methodTransport),
               service(jmapService, errorCoordinator, workScheduler, connectionProvider,
-                      cacheChanges, undoManager, deferredSendService)
+                      cacheChanges, undoManager, deferredSendService, scheduledSendService)
         {
             REQUIRE(directory.isValid());
             REQUIRE_FALSE(undoManager.load().has_value());
@@ -384,7 +405,44 @@ TEST_CASE("saving a draft from a new sender account destroys the draft left unde
     CHECK(draftCached(fixture.emails, "account-2", "draft-new"));
 }
 
-TEST_CASE("a superseded draft is kept for retry when destroying it fails transiently",
+TEST_CASE("a superseded draft destroy that fails transiently stays queued for replay",
+          "[app][compose][draft]")
+{
+    Fixture fixture;
+    fixture.transport.results = {
+        draftCreatedInSecondAccount(),
+        javelin::jmap::api::HttpResponse{
+            .statusCode = 200,
+            .body = QByteArrayLiteral(
+                R"({"methodResponses":[["error",{"type":"serverUnavailable"},"queued-email-set"]],"sessionState":"session-2"})"),
+        },
+    };
+
+    const auto summary = fixture.save();
+
+    CHECK(summary.draftEmailId == "draft-new");
+    // The mail mutation queue owns the retry, so the compose session no longer carries it.
+    CHECK(summary.savedSnapshot.supersededDrafts.empty());
+    const auto stored = fixture.storedWorkingCopy();
+    CHECK(stored.supersededDrafts.empty());
+    CHECK(stored.draftEmailId == std::optional<std::string>{"draft-new"});
+    CHECK(queuedDestroyStatus(fixture.database, "draft-old") ==
+          javelin::jmap::sync::MutationStatus::Pending);
+
+    // A later replay of the account's queued mail mutations destroys it.
+    fixture.transport.results = {draftDestroyedInFirstAccount()};
+    const auto replayed = QCoro::waitFor(fixture.emailMutationEngine.submitPending(
+        {.sessionUrl = fixture.connectionProvider.settings.sessionUrl,
+         .loginEmail = fixture.connectionProvider.settings.loginEmail,
+         .apiKey = fixture.connectionProvider.settings.apiKey},
+        "account-1"));
+    REQUIRE(std::holds_alternative<javelin::jmap::SubmittedEmailMutations>(replayed));
+    CHECK(std::get<javelin::jmap::SubmittedEmailMutations>(replayed).updatedEmailCount == 1);
+    CHECK(fixture.transport.requests.back().body.contains("\"destroy\":[\"draft-old\"]"));
+    CHECK_FALSE(draftCached(fixture.emails, "account-1", "draft-old"));
+}
+
+TEST_CASE("a superseded draft destroy with an ambiguous outcome is left to reconciliation",
           "[app][compose][draft]")
 {
     Fixture fixture;
@@ -398,14 +456,10 @@ TEST_CASE("a superseded draft is kept for retry when destroying it fails transie
 
     const auto summary = fixture.save();
 
-    CHECK(summary.draftEmailId == "draft-new");
-    REQUIRE(summary.savedSnapshot.supersededDrafts.size() == 1);
-    CHECK(summary.savedSnapshot.supersededDrafts.front().accountId == "account-1");
-    CHECK(summary.savedSnapshot.supersededDrafts.front().emailId == "draft-old");
-    const auto stored = fixture.storedWorkingCopy();
-    REQUIRE(stored.supersededDrafts.size() == 1);
-    CHECK(stored.supersededDrafts.front().emailId == "draft-old");
-    CHECK(stored.draftEmailId == std::optional<std::string>{"draft-new"});
+    CHECK(summary.savedSnapshot.supersededDrafts.empty());
+    CHECK(fixture.storedWorkingCopy().supersededDrafts.empty());
+    CHECK(queuedDestroyStatus(fixture.database, "draft-old") ==
+          javelin::jmap::sync::MutationStatus::Unknown);
 }
 
 TEST_CASE("compose working copies keep drafts superseded by a sender account change",

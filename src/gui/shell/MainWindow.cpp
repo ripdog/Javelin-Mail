@@ -10,6 +10,7 @@
 #include "app/MessageListSession.h"
 #include "app/MessageListSessionFactory.h"
 #include "app/MessageNavigationPort.h"
+#include "app/OutboxSession.h"
 #include "app/PerformanceMetrics.h"
 #include "app/SearchSession.h"
 #include "app/UndoApplicationPorts.h"
@@ -185,6 +186,13 @@ namespace javelin::gui::shell
             // Empty mailbox id means an account-level node is selected.
             return mailboxId.isEmpty() ? std::optional<std::string>{std::nullopt}
                                        : std::optional<std::string>{mailboxId.toStdString()};
+        }
+
+        [[nodiscard]] bool currentIsOutbox(const QTreeView& mailboxView)
+        {
+            return mailboxView.currentIndex()
+                .data(javelin::gui::mailboxes::MailboxTreeModel::OutboxRole)
+                .toBool();
         }
 
         [[nodiscard]] std::optional<std::string> currentMailboxRole(const QTreeView& mailboxView)
@@ -1033,6 +1041,16 @@ namespace javelin::gui::shell
         connect(m_editDraftAction, &QAction::triggered, this, &MainWindow::editSelectedDraft);
         actionCollection()->addAction(QStringLiteral("compose_edit_draft"), m_editDraftAction);
 
+        m_cancelScheduledSendAction =
+            new QAction(QIcon::fromTheme(QStringLiteral("mail-send-cancel"),
+                                         QIcon::fromTheme(QStringLiteral("dialog-cancel"))),
+                        i18nc("@action", "&Cancel Scheduled Send"), this);
+        m_cancelScheduledSendAction->setEnabled(false);
+        connect(m_cancelScheduledSendAction, &QAction::triggered, this,
+                &MainWindow::cancelSelectedScheduledSend);
+        actionCollection()->addAction(QStringLiteral("cancel_scheduled_send"),
+                                      m_cancelScheduledSendAction);
+
         m_archiveAction =
             new QAction(thunderbirdIcon(QStringLiteral(":/icons/thunderbird-icons/archive.svg")),
                         i18nc("@action", "&Archive"), this);
@@ -1364,6 +1382,7 @@ namespace javelin::gui::shell
              .replyAll = *m_responseActions.replyAll,
              .forward = *m_responseActions.forward,
              .editDraft = *m_editDraftAction,
+             .cancelScheduledSend = *m_cancelScheduledSendAction,
              .archive = *m_archiveAction,
              .markUnread = *m_markUnreadAction,
              .star = *m_starAction,
@@ -1546,6 +1565,7 @@ namespace javelin::gui::shell
              .showFavourites = true,
              .favouriteMailboxes = javelin::gui::mailboxes::favouriteMailboxSet(
                  m_settings.workspaceSettings().favouriteMailboxes),
+             .showOutbox = true,
              .accountDisplayName = [this](const QStringView accountId)
              { return m_settings.accountForCachedId(accountId).displayName; }},
             this);
@@ -1874,7 +1894,7 @@ namespace javelin::gui::shell
         m_messageViewContainer = new javelin::gui::messageview::MessageViewContainer(
             m_settings, m_translationService, m_contactIdentityLookup, this);
         connectMessageReaderCommands(*m_messageViewContainer, *m_messageFileController,
-                                     *m_messageCommandController);
+                                     *m_messageCommandController, *m_composeTabController);
         connect(m_messageViewContainer,
                 &javelin::gui::messageview::MessageViewContainer::messageActivated, this,
                 [this](const QString& emailId)
@@ -2311,6 +2331,18 @@ namespace javelin::gui::shell
         composeResponse(*accountId, *emailId, mode);
     }
 
+    void MainWindow::cancelSelectedScheduledSend()
+    {
+        const auto accountId = activeAccountId();
+        auto submissionId = m_mailActionController->selectedScheduledSubmissionId();
+        if (!accountId.has_value() || !submissionId.has_value())
+        {
+            m_statusBar->showMessage(i18n("Select a scheduled message to cancel."), 5000);
+            return;
+        }
+        m_composeTabController->cancelScheduledSend(*accountId, std::move(*submissionId));
+    }
+
     void MainWindow::editSelectedDraft()
     {
         const auto accountId = activeAccountId();
@@ -2491,6 +2523,8 @@ namespace javelin::gui::shell
                     restoreMailboxTab(tab);
                 else if constexpr (std::is_same_v<Persisted, PersistedSearchTab>)
                     restoreSearchTab(std::move(tab));
+                else if constexpr (std::is_same_v<Persisted, PersistedOutboxTab>)
+                    restoreOutboxTab(tab);
                 else if constexpr (std::is_same_v<Persisted, PersistedContactsTab>)
                     restoreContactsTab(tab);
                 else if constexpr (std::is_same_v<Persisted, PersistedCalendarTab>)
@@ -2521,6 +2555,7 @@ namespace javelin::gui::shell
         {
         case TabKind::Mailbox:
         case TabKind::Search:
+        case TabKind::Outbox:
             return ToolbarContext::Mail;
         case TabKind::Compose:
             return ToolbarContext::Compose;
@@ -2728,6 +2763,18 @@ namespace javelin::gui::shell
                                               const QString title, std::optional<std::string> role,
                                               const bool refreshRemote)
     {
+        // Tabs opened while the persisted tabs are being recreated would land ahead of them.
+        if (m_mailWorkspaceController->restoring())
+        {
+            m_mailWorkspaceController->whenRestored(
+                [this, accountId = std::move(accountId), mailboxId = std::move(mailboxId), title,
+                 role = std::move(role), refreshRemote]() mutable
+                {
+                    openOrActivateMailboxTab(std::move(accountId), std::move(mailboxId), title,
+                                             std::move(role), refreshRemote);
+                });
+            return;
+        }
         const auto index = m_mailWorkspaceController->openMailbox(
             std::move(accountId), std::move(mailboxId), title, std::move(role));
         updateTabBar();
@@ -2738,6 +2785,18 @@ namespace javelin::gui::shell
                                               QString title, std::optional<std::string> role,
                                               const bool refreshRemote)
     {
+        // A home tab created mid-restore would duplicate the restored home tab.
+        if (m_mailWorkspaceController->restoring())
+        {
+            m_mailWorkspaceController->whenRestored(
+                [this, accountId = std::move(accountId), mailboxId = std::move(mailboxId),
+                 title = std::move(title), role = std::move(role), refreshRemote]() mutable
+                {
+                    activateMailboxInHomeTab(std::move(accountId), std::move(mailboxId),
+                                             std::move(title), std::move(role), refreshRemote);
+                });
+            return;
+        }
         const auto index = m_mailWorkspaceController->activateHomeMailbox(
             std::move(accountId), std::move(mailboxId), std::move(title), std::move(role));
         updateTabBar();
@@ -2758,6 +2817,21 @@ namespace javelin::gui::shell
     {
         const auto index =
             m_mailWorkspaceController->openSearch(std::move(accountId), std::move(criteria));
+        updateTabBar();
+        activateTab(index, refreshRemote);
+    }
+
+    void MainWindow::openOrActivateOutboxTab(std::string accountId, const bool refreshRemote)
+    {
+        if (m_mailWorkspaceController->restoring())
+        {
+            m_mailWorkspaceController->whenRestored(
+                [this, accountId = std::move(accountId), refreshRemote]() mutable
+                { openOrActivateOutboxTab(std::move(accountId), refreshRemote); });
+            return;
+        }
+        const auto index = m_mailWorkspaceController->openOutbox(std::move(accountId),
+                                                                 i18nc("@title:tab", "Outbox"));
         updateTabBar();
         activateTab(index, refreshRemote);
     }
@@ -2920,10 +2994,19 @@ namespace javelin::gui::shell
         return !m_tabs.empty() && std::holds_alternative<MailboxTabState>(m_tabs.front().content);
     }
 
-    void MainWindow::closeTabsOfRemovedAccounts()
+    void MainWindow::closeTabsOfRemovedAccounts(const QStringList& removedAccountIds)
     {
         if (!refreshAccountActionAccounts())
             return;
+
+        // The daemon deletes removed accounts' cache rows after Preferences closes, so the cache
+        // may still list them. Treat the accounts Preferences committed for removal as gone.
+        const auto isRemoved = [&removedAccountIds](const std::string& accountId)
+        { return removedAccountIds.contains(QString::fromStdString(accountId)); };
+        std::erase_if(m_accountActionAccounts, [&isRemoved](const AccountActionAccount& account)
+                      { return isRemoved(account.accountId); });
+        std::erase_if(m_mailAccountNames,
+                      [&isRemoved](const auto& entry) { return isRemoved(entry.first); });
 
         if (m_lastClosedTab != nullptr)
         {
@@ -2933,6 +3016,7 @@ namespace javelin::gui::shell
                     using Persisted = std::decay_t<decltype(tab)>;
                     if constexpr (std::is_same_v<Persisted, PersistedMailboxTab> ||
                                   std::is_same_v<Persisted, PersistedSearchTab> ||
+                                  std::is_same_v<Persisted, PersistedOutboxTab> ||
                                   std::is_same_v<Persisted, PersistedComposeTab>)
                         return tab.accountId;
                     else
@@ -2949,17 +3033,32 @@ namespace javelin::gui::shell
             }
         }
 
-        std::vector<std::optional<std::string>> tabAccountIds;
-        tabAccountIds.reserve(m_tabs.size());
-        for (const auto& tab : m_tabs)
-            tabAccountIds.push_back(tabAccountId(tab));
-        const auto removedTabs =
-            tabIndexesOfRemovedAccounts(tabAccountIds, m_accountActionAccounts);
-        if (removedTabs.empty())
+        const auto removedTabIndexes = [this]
+        {
+            std::vector<std::optional<std::string>> tabAccountIds;
+            tabAccountIds.reserve(m_tabs.size());
+            for (const auto& tab : m_tabs)
+                tabAccountIds.push_back(tabAccountId(tab));
+            return tabIndexesOfRemovedAccounts(tabAccountIds, m_accountActionAccounts);
+        };
+        const auto initiallyRemoved = removedTabIndexes().size();
+        if (initiallyRemoved == 0)
             return;
 
-        for (const auto index : removedTabs)
-            closeTabForReason(static_cast<int>(index), TabCloseReason::AccountRemoved);
+        // Closing a compose tab can run a nested confirmation loop that inserts or erases tabs, so
+        // each close resolves its index afresh. Tabs that stay open, such as a compose tab waiting
+        // for the daemon to discard its working copy, are skipped by rank on later passes.
+        std::size_t keptOpen = 0;
+        for (std::size_t attempt = 0; attempt < initiallyRemoved; ++attempt)
+        {
+            const auto removedTabs = removedTabIndexes();
+            if (removedTabs.size() <= keptOpen)
+                break;
+            closeTabForReason(static_cast<int>(removedTabs[keptOpen]),
+                              TabCloseReason::AccountRemoved);
+            if (removedTabIndexes().size() >= removedTabs.size())
+                ++keptOpen;
+        }
 
         // The mailbox tree selection drives the home tab, so reselect an Inbox once the tree has
         // been rebuilt without the removed account.
@@ -3039,8 +3138,10 @@ namespace javelin::gui::shell
         metrics.finish(QStringLiteral("loaded"), QStringLiteral("cache_ms=%1 apply_ms=%2")
                                                      .arg(cacheMilliseconds)
                                                      .arg(applyMilliseconds));
+        // An Outbox refresh always asks the server, like a Mailbox refresh from the server.
         if (m_mailWorkspaceController->stateStale(*tab) ||
-            (refreshRemote && tabKind(*tab) == TabKind::Mailbox))
+            (refreshRemote &&
+             (tabKind(*tab) == TabKind::Mailbox || tabKind(*tab) == TabKind::Outbox)))
         {
             const auto mode = refreshRemote && tabKind(*tab) == TabKind::Mailbox
                                   ? javelin::app::MessageListRefreshMode::RefreshFromServer
@@ -3085,6 +3186,12 @@ namespace javelin::gui::shell
         QElapsedTimer timer;
         timer.start();
         const auto accountId = currentAccountId(*m_mailboxView);
+        if (accountId.has_value() && currentIsOutbox(*m_mailboxView))
+        {
+            openOrActivateOutboxTab(*accountId, refreshRemote);
+            metrics.finish(QStringLiteral("outbox"));
+            return;
+        }
         const auto mailboxId = currentMailboxId(*m_mailboxView);
         if (!accountId.has_value() || !mailboxId.has_value())
         {
@@ -3113,7 +3220,18 @@ namespace javelin::gui::shell
 
     void MainWindow::openMailboxSelectionInTab(const bool refreshRemote)
     {
+        if (m_mailWorkspaceController->restoring())
+        {
+            m_mailWorkspaceController->whenRestored([this, refreshRemote]
+                                                    { openMailboxSelectionInTab(refreshRemote); });
+            return;
+        }
         const auto accountId = currentAccountId(*m_mailboxView);
+        if (accountId.has_value() && currentIsOutbox(*m_mailboxView))
+        {
+            openOrActivateOutboxTab(*accountId, refreshRemote);
+            return;
+        }
         const auto mailboxId = currentMailboxId(*m_mailboxView);
         if (!accountId.has_value() || !mailboxId.has_value())
         {
@@ -3295,13 +3413,29 @@ namespace javelin::gui::shell
     void MainWindow::showSortMenu()
     {
         QMenu menu{this};
+        // RFC 8621 §1.3.1: the account lists the Email/query sort properties it supports.
+        std::optional<std::vector<std::string>> sortOptions;
+        if (const auto accountId = activeAccountId(); accountId.has_value())
+        {
+            const auto accountResult = m_accountReader.findById(*accountId);
+            if (const auto* account =
+                    std::get_if<std::optional<javelin::jmap::cache::CachedAccount>>(&accountResult);
+                account != nullptr && account->has_value())
+            {
+                sortOptions = (*account)->emailQuerySortOptions;
+            }
+        }
         const auto addPropertyAction =
-            [this, &menu](const QString& label,
-                          const javelin::jmap::query::EmailListSortProperty property)
+            [this, &menu, &sortOptions](const QString& label,
+                                        const javelin::jmap::query::EmailListSortProperty property)
         {
             auto* action = menu.addAction(label);
             action->setCheckable(true);
             action->setChecked(m_emailListSort.property == property);
+            action->setEnabled(
+                !sortOptions.has_value() ||
+                property == javelin::jmap::query::EmailListSortProperty::ReceivedAt ||
+                std::ranges::contains(*sortOptions, javelin::jmap::query::propertyName(property)));
             connect(action, &QAction::triggered, this,
                     [this, property]
                     {
@@ -3557,6 +3691,7 @@ namespace javelin::gui::shell
             .mailEvents = m_mailEvents,
             .files = *m_messageFileController,
             .commands = *m_messageCommandController,
+            .compose = *m_composeTabController,
         };
     }
 
@@ -3680,6 +3815,13 @@ namespace javelin::gui::shell
     {
         if (!m_pendingInitialMailboxAccountId.has_value())
             return;
+
+        // The restored home tab, once recreated, supersedes the initial Inbox selection.
+        if (m_mailWorkspaceController->restoring())
+        {
+            m_mailWorkspaceController->whenRestored([this] { selectPendingInitialMailbox(); });
+            return;
+        }
 
         if (hasHomeMailboxTab() || currentMailboxId(*m_mailboxView).has_value())
         {
@@ -3921,7 +4063,7 @@ namespace javelin::gui::shell
             dialog.selectConfiguredAccount(connectionId);
         const bool accepted = dialog.exec() == QDialog::Accepted;
         // Apply followed by Cancel can also remove accounts.
-        closeTabsOfRemovedAccounts();
+        closeTabsOfRemovedAccounts(dialog.committedRemovedAccountIds());
         m_mailboxModel->refresh();
         if (accepted)
         {
@@ -4007,7 +4149,8 @@ namespace javelin::gui::shell
             return;
         }
         if (index.data(javelin::gui::mailboxes::MailboxTreeModel::MailboxPendingCreateRole)
-                .toBool())
+                .toBool() ||
+            index.data(javelin::gui::mailboxes::MailboxTreeModel::OutboxRole).toBool())
             return;
 
         m_mailboxView->setCurrentIndex(index);
@@ -4384,6 +4527,8 @@ namespace javelin::gui::shell
                         restoreMailboxTab(persisted);
                     else if constexpr (std::is_same_v<Persisted, PersistedSearchTab>)
                         restoreSearchTab(std::move(persisted));
+                    else if constexpr (std::is_same_v<Persisted, PersistedOutboxTab>)
+                        restoreOutboxTab(persisted);
                     else if constexpr (std::is_same_v<Persisted, PersistedComposeTab>)
                     {
                         if (workingCopy.has_value())
@@ -4403,29 +4548,9 @@ namespace javelin::gui::shell
 
         if (m_tabs.empty())
         {
-            for (int rootRow = 0; rootRow < m_mailboxModel->rowCount(); ++rootRow)
-            {
-                const auto rootIndex = m_mailboxModel->index(rootRow, 0);
-                // Favourite shortcuts are a convenience view; start in the first account.
-                if (!rootIndex.isValid() || m_mailboxModel->rowCount(rootIndex) <= 0 ||
-                    rootIndex.data(javelin::gui::mailboxes::MailboxTreeModel::AccountIdRole)
-                        .toString()
-                        .isEmpty())
-                {
-                    continue;
-                }
-
-                const auto mailboxIndex = m_mailboxModel->index(0, 0, rootIndex);
-                if (!mailboxIndex.isValid())
-                {
-                    continue;
-                }
-
-                m_mailboxView->setCurrentIndex(mailboxIndex);
-                activateMailboxSelection(true);
-                break;
-            }
-            m_mailWorkspaceController->finishRestore();
+            // Nothing was restored, so the first mailbox opens as an ordinary activation, ahead of
+            // the actions that waited for the restore.
+            m_mailWorkspaceController->finishRestore([this] { activateFirstMailbox(); });
             co_return;
         }
 
@@ -4434,6 +4559,33 @@ namespace javelin::gui::shell
         updateTabBar();
         activateTab(*m_activeTabIndex, false);
         m_mailWorkspaceController->finishRestore();
+    }
+
+    void MainWindow::activateFirstMailbox()
+    {
+        for (int rootRow = 0; rootRow < m_mailboxModel->rowCount(); ++rootRow)
+        {
+            const auto rootIndex = m_mailboxModel->index(rootRow, 0);
+            // Favourite shortcuts are a convenience view; start in the first account.
+            if (!rootIndex.isValid() || m_mailboxModel->rowCount(rootIndex) <= 0 ||
+                rootIndex.data(javelin::gui::mailboxes::MailboxTreeModel::AccountIdRole)
+                    .toString()
+                    .isEmpty())
+            {
+                continue;
+            }
+
+            const auto mailboxIndex = m_mailboxModel->index(0, 0, rootIndex);
+            if (!mailboxIndex.isValid() ||
+                mailboxIndex.data(javelin::gui::mailboxes::MailboxTreeModel::OutboxRole).toBool())
+            {
+                continue;
+            }
+
+            m_mailboxView->setCurrentIndex(mailboxIndex);
+            activateMailboxSelection(true);
+            break;
+        }
     }
 
     void MainWindow::restoreMailboxTab(const PersistedMailboxTab& tab)
@@ -4460,6 +4612,19 @@ namespace javelin::gui::shell
             .restored = std::move(plan.restored),
         });
         tabSelection(m_tabs[static_cast<std::size_t>(index)]) = std::move(plan.selection);
+    }
+
+    void MainWindow::restoreOutboxTab(const PersistedOutboxTab& tab)
+    {
+        const auto index = m_mailWorkspaceController->restoreOutbox({
+            .accountId = tab.accountId,
+            .title = tab.common.title.isEmpty() ? i18nc("@title:tab", "Outbox") : tab.common.title,
+        });
+        tabSelection(m_tabs[static_cast<std::size_t>(index)]) = {
+            .threadId = tab.common.selection.threadId,
+            .emailId = tab.common.selection.emailId,
+            .selectedEmailIds = {},
+        };
     }
 
     void MainWindow::restoreComposeTab(const PersistedComposeTab& tab,

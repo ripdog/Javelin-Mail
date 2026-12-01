@@ -236,6 +236,93 @@ TEST_CASE("email submission set responses preserve per-object errors", "[jmap][m
     CHECK(error.properties == std::vector<std::string>{"envelope"});
 }
 
+TEST_CASE("email submission cancellation sets only undoStatus", "[jmap][method][submission]")
+{
+    const auto json = javelin::jmap::api::serializeEmailSubmissionSetRequest({
+        .accountId = "u1",
+        .create = {},
+        .cancel = {{"submission-1", {}}},
+        .onSuccessUpdateEmail = {{"submission-1",
+                                  {{"mailboxIds/sent", nullptr},
+                                   {"mailboxIds/drafts", true},
+                                   {"keywords/$draft", true}}}},
+    });
+
+    REQUIRE(json.has_value());
+    CHECK(json->find(R"("update":{"submission-1":{"undoStatus":"canceled"}})") !=
+          std::string::npos);
+    CHECK(json->find(R"("create")") == std::string::npos);
+    CHECK(json->find(R"("mailboxIds/drafts":true)") != std::string::npos);
+    CHECK(json->find(R"("mailboxIds/sent":null)") != std::string::npos);
+}
+
+TEST_CASE("email submission set responses report updates", "[jmap][method][submission]")
+{
+    const auto result = javelin::jmap::api::parseEmailSubmissionSetResponse(
+        R"({"accountId":"u1","oldState":"s1","newState":"s2","updated":{"submission-1":null},"notUpdated":{"submission-2":{"type":"cannotUnsend"}}})");
+
+    REQUIRE(result.ok());
+    CHECK(result.value->updated == std::vector<std::string>{"submission-1"});
+    REQUIRE(result.value->notUpdated.contains("submission-2"));
+    CHECK(result.value->notUpdated.at("submission-2").type == "cannotUnsend");
+    CHECK(result.value->created.empty());
+}
+
+TEST_CASE("email submission queries filter pending submissions", "[jmap][method][submission]")
+{
+    const auto request = javelin::jmap::api::emailSubmissionQuery({
+        .accountId = "u1",
+        .undoStatus = javelin::jmap::api::EmailSubmissionUndoStatus::Pending,
+        .emailIds = std::nullopt,
+        .position = 0,
+        .limit = 50,
+    });
+
+    REQUIRE(request.has_value());
+    CHECK(request->name == "EmailSubmission/query");
+    CHECK(request->arguments.find(R"("filter":{"undoStatus":"pending"})") != std::string::npos);
+    CHECK(request->arguments.find(R"("limit":50)") != std::string::npos);
+    CHECK(request->arguments.find(R"("sort")") == std::string::npos);
+
+    const auto byEmail = javelin::jmap::api::emailSubmissionQuery({
+        .accountId = "u1",
+        .undoStatus = std::nullopt,
+        .emailIds = std::vector<std::string>{"email-1"},
+        .position = 0,
+        .limit = std::nullopt,
+    });
+    REQUIRE(byEmail.has_value());
+    CHECK(byEmail->arguments.find(R"("filter":{"emailIds":["email-1"]})") != std::string::npos);
+}
+
+TEST_CASE("email submission get responses parse the submission lifecycle",
+          "[jmap][method][submission]")
+{
+    const auto result = javelin::jmap::api::parseEmailSubmissionGetResponse(
+        R"({"accountId":"u1","state":"s2","list":[{"id":"submission-1","identityId":"identity-1","emailId":"email-1","threadId":"thread-1","sendAt":"2026-12-01T09:00:00Z","undoStatus":"pending","deliveryStatus":null},{"id":"submission-2","identityId":"identity-1","emailId":"email-2","threadId":"thread-2","sendAt":"2026-11-01T09:00:00Z","undoStatus":"final"},{"id":"submission-3","identityId":"identity-1","emailId":"email-3","threadId":"thread-3","sendAt":"2026-11-02T09:00:00Z","undoStatus":"canceled"}],"notFound":["submission-gone"]})");
+
+    REQUIRE(result.ok());
+    CHECK(result.value->state == "s2");
+    REQUIRE(result.value->list.size() == 3);
+    CHECK(result.value->list[0] ==
+          javelin::jmap::api::EmailSubmission{
+              .id = "submission-1",
+              .identityId = "identity-1",
+              .emailId = "email-1",
+              .threadId = "thread-1",
+              .sendAt = "2026-12-01T09:00:00Z",
+              .undoStatus = javelin::jmap::api::EmailSubmissionUndoStatus::Pending,
+          });
+    CHECK(result.value->list[1].undoStatus == javelin::jmap::api::EmailSubmissionUndoStatus::Final);
+    CHECK(result.value->list[2].undoStatus ==
+          javelin::jmap::api::EmailSubmissionUndoStatus::Canceled);
+    CHECK(result.value->notFound == std::vector<std::string>{"submission-gone"});
+
+    const auto invalid = javelin::jmap::api::parseEmailSubmissionGetResponse(
+        R"({"accountId":"u1","state":"s2","list":[{"id":"submission-1","identityId":"identity-1","emailId":"email-1","threadId":"thread-1","sendAt":"2026-12-01T09:00:00Z","undoStatus":"queued"}],"notFound":[]})");
+    CHECK_FALSE(invalid.ok());
+}
+
 TEST_CASE("identity changes responses preserve incremental ids", "[jmap][method][mail][identity]")
 {
     const auto result = javelin::jmap::api::parseIdentityChangesResponse(
@@ -748,7 +835,7 @@ TEST_CASE("PatchObject projection rejects paths forbidden by RFC 8620", "[jmap][
 TEST_CASE("email set responses parse updated and failed ids", "[jmap][method][mail]")
 {
     const auto result = javelin::jmap::api::parseEmailSetResponse(
-        R"({"accountId":"u1","oldState":"old-1","newState":"new-1","updated":{"eml-1":null},"notUpdated":{"eml-2":{"type":"forbidden"}}})");
+        R"({"accountId":"u1","oldState":"old-1","newState":"new-1","updated":{"eml-1":null},"notUpdated":{"eml-2":{"type":"forbidden","description":"read-only"}}})");
 
     REQUIRE(result.ok());
     REQUIRE(result.value.has_value());
@@ -756,7 +843,10 @@ TEST_CASE("email set responses parse updated and failed ids", "[jmap][method][ma
     CHECK(result.value->oldState == "old-1");
     CHECK(result.value->newState == "new-1");
     CHECK(result.value->updated == std::vector<std::string>{"eml-1"});
-    CHECK(result.value->notUpdated == std::vector<std::string>{"eml-2"});
+    REQUIRE(result.value->notUpdated.contains("eml-2"));
+    CHECK(result.value->notUpdated.at("eml-2").type == "forbidden");
+    CHECK(result.value->notUpdated.at("eml-2").description == "read-only");
+    CHECK(result.value->updatedWithServerChanges.empty());
 }
 
 TEST_CASE("email set responses accept nullable oldState and null updated maps",

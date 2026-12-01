@@ -281,3 +281,35 @@ TEST_CASE("search persistence stores a compact window manifest but no result pay
     CHECK_FALSE(settings.contains(QStringLiteral("search/queryState")));
     CHECK_FALSE(settings.contains(QStringLiteral("search/cachedItems")));
 }
+
+TEST_CASE("an outbox tab round-trips with its account and selection")
+{
+    PersistedMainWindowState expected;
+    expected.tabs.emplace_back(PersistedOutboxTab{
+        .common =
+            {
+                .title = QStringLiteral("Outbox"),
+                .selection = {.threadId = "thread", .emailId = "email"},
+            },
+        .accountId = "account",
+    });
+
+    const auto actual = deserializeMainWindowState(serializeMainWindowState(expected), {});
+
+    REQUIRE(actual.tabs.size() == 1);
+    const auto& outbox = std::get<PersistedOutboxTab>(actual.tabs[0]);
+    CHECK(outbox.accountId == "account");
+    CHECK(outbox.common.title == QStringLiteral("Outbox"));
+    CHECK(outbox.common.selection.emailId == std::optional<std::string>{"email"});
+}
+
+TEST_CASE("an outbox tab without an account is not restored")
+{
+    const QVariantMap settings{
+        {QStringLiteral("tabs/size"), 1},
+        {QStringLiteral("tabs/1/type"), QStringLiteral("outbox")},
+        {QStringLiteral("tabs/1/title"), QStringLiteral("Outbox")},
+    };
+
+    CHECK(deserializeMainWindowState(encodeSettings(settings), {}).tabs.empty());
+}

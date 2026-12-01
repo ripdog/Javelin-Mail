@@ -1,4 +1,5 @@
 #include "client/GuiDaemonSession.h"
+#include "client/RemoteActionClient.h"
 #include "protocol/LocalDaemonServer.h"
 #include "storage/sqlite/DatabaseConnection.h"
 
@@ -18,7 +19,9 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <variant>
+#include <vector>
 
 namespace
 {
@@ -72,6 +75,14 @@ namespace
 
         CommandReply handleCommand(CommandRequest request) override
         {
+            // Result acknowledgements follow every call and are not part of the invocation order.
+            if (const auto* action = std::get_if<RemoteActionCommand>(&request.command);
+                action != nullptr &&
+                action->action != javelin::protocol::actions::AcknowledgeRemoteActionResult::id)
+            {
+                const std::scoped_lock lock{m_commandMutex};
+                m_actions.push_back(action->action.value);
+            }
             return CommandAccepted{.id = request.id,
                                    .operation = std::nullopt,
                                    .epoch = {.value = 1},
@@ -165,9 +176,17 @@ namespace
         std::atomic<std::uint64_t> settingsRevision = 1;
         std::atomic_bool rejectUpdatesAsStale = false;
 
+        [[nodiscard]] std::vector<std::uint16_t> actions() const
+        {
+            const std::scoped_lock lock{m_commandMutex};
+            return m_actions;
+        }
+
       private:
         QString m_cachePath;
         SlowBootstrapStage m_slowStage = SlowBootstrapStage::Hello;
+        mutable std::mutex m_commandMutex;
+        std::vector<std::uint16_t> m_actions;
     };
 
     class SocketEndpointThread final
@@ -472,4 +491,68 @@ TEST_CASE("GUI settings snapshot is current after the daemon rejects an update a
     REQUIRE(error.has_value());
     CHECK(error->code == BoundaryErrorCode::StaleSettingsRevision);
     CHECK(session.settings().revision.value == 2);
+}
+
+TEST_CASE("GUI resubmits actions queued during recovery in invocation order",
+          "[app][gui][recovery]")
+{
+    ApplicationGuard application;
+    QTemporaryDir runtimeDirectory;
+    REQUIRE(runtimeDirectory.isValid());
+
+    const auto cachePath =
+        QDir{runtimeDirectory.path()}.filePath(QStringLiteral("javelin-cache.sqlite3"));
+    {
+        auto opened = javelin::jmap::cache::DatabaseConnection::open({
+            .connectionName = QStringLiteral("gui-recovery-writer-%1")
+                                  .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)),
+            .databasePath = cachePath,
+        });
+        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&opened))
+            FAIL(error->message.toStdString());
+    }
+
+    const auto socketPath = QDir{runtimeDirectory.path()}.filePath(QStringLiteral("javelind.sock"));
+    SlowBootstrapHandler handler{cachePath, SlowBootstrapStage::Hello};
+    SocketEndpointThread endpoint{
+        handler,
+        {.runtimeDirectory = runtimeDirectory.path(),
+         .socketPath = socketPath,
+         .limits = {},
+         .protocol = {.major = 5, .minor = 11},
+         .expectedBuild = BuildIdentity{.application = QStringLiteral("Javelin-Mail"),
+                                        .revision = QStringLiteral("test")},
+         .maximumQueuedFrames = 64,
+         .maximumQueuedBytes = 4 * 1024 * 1024,
+         .responseTimeoutMilliseconds = 2000,
+         .enforcePeerCredentials = true}};
+    REQUIRE_FALSE(endpoint.listen().has_value());
+
+    javelin::app::GuiDaemonSession session{{.runtimeDirectory = runtimeDirectory.path(),
+                                            .socketPath = socketPath,
+                                            .daemonExecutable = {},
+                                            .protocol = {.major = 5, .minor = 11},
+                                            .build = {.application = QStringLiteral("Javelin-Mail"),
+                                                      .revision = QStringLiteral("test")},
+                                            .startTimeoutMilliseconds = 50,
+                                            .responseTimeoutMilliseconds = 50,
+                                            .startDaemonIfMissing = false}};
+    javelin::app::RemoteActionClient client{session};
+    bool recovered = false;
+    QObject::connect(&session, &javelin::app::GuiDaemonSession::recoveryFinished,
+                     [&recovered] { recovered = true; });
+
+    // The slow Hello leaves the session recovering, so every invocation is held for resubmission.
+    REQUIRE(session.start().has_value());
+    REQUIRE_FALSE(session.isReady());
+    std::vector<std::uint16_t> invoked;
+    for (std::uint16_t action = 1; action <= 32; ++action)
+    {
+        invoked.push_back(action);
+        static_cast<void>(client.invoke({.value = action}, QByteArray{}));
+    }
+
+    processUntil([&] { return recovered && handler.actions().size() == invoked.size(); });
+    REQUIRE(recovered);
+    CHECK(handler.actions() == invoked);
 }

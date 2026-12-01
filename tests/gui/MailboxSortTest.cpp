@@ -51,6 +51,29 @@ TEST_CASE("mailbox display order puts special-use mailboxes before alphabetical 
                                           "trash", "alpha", "zebra"});
 }
 
+TEST_CASE("mailbox display order honours sortOrder within a role group", "[gui][mailbox]")
+{
+    auto alpha = mailbox("alpha", "Alpha");
+    alpha.sortOrder = 10;
+    auto beta = mailbox("beta", "Beta");
+    beta.sortOrder = 1;
+    auto gamma = mailbox("gamma", "gamma");
+    gamma.sortOrder = 10;
+    auto inbox = mailbox("inbox", "Inbox", "inbox");
+    inbox.sortOrder = 50;
+
+    const std::vector mailboxes{gamma, alpha, inbox, beta};
+    const auto presentation =
+        javelin::gui::mailboxes::buildMailboxPresentation("account-1", mailboxes);
+    const auto ordered = javelin::gui::mailboxes::flattenMailboxPresentation(presentation);
+    std::vector<std::string> ids;
+    for (const auto& row : ordered)
+        ids.push_back(row.node->mailbox.id);
+
+    // The special-use group stays first; plain mailboxes follow RFC 8621 sortOrder, then name.
+    CHECK(ids == std::vector<std::string>{"inbox", "beta", "alpha", "gamma"});
+}
+
 TEST_CASE("mailbox presentation carries hierarchy grouping and account identity",
           "[gui][mailbox][presentation]")
 {

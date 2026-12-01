@@ -477,15 +477,70 @@ namespace javelin::jmap::cache
                                 QStringView{u"verify="}, QStringView{u"verification="}});
         }
 
+        struct AnchorElement
+        {
+            QString attributes;
+            QString content;
+            qsizetype start = 0;
+            qsizetype end = 0;
+        };
+
+        [[nodiscard]] bool isAsciiWordCharacter(const QChar character)
+        {
+            const auto value = character.unicode();
+            return (value >= u'a' && value <= u'z') || (value >= u'A' && value <= u'Z') ||
+                   (value >= u'0' && value <= u'9') || value == u'_';
+        }
+
+        // Finds the next `<a ...>...</a>` element from `from`, as the pattern
+        // `<a\b([^>]*)>(.*?)</a\s*>` would, in one forward pass. A regular expression rescans the
+        // rest of the document for every unterminated anchor, which is quadratic on large HTML.
+        [[nodiscard]] std::optional<AnchorElement> nextAnchor(const QString& html, qsizetype from)
+        {
+            while (true)
+            {
+                const auto open = html.indexOf(u"<a", from, Qt::CaseInsensitive);
+                if (open < 0)
+                    return std::nullopt;
+                const auto nameEnd = open + 2;
+                if (nameEnd < html.size() && isAsciiWordCharacter(html.at(nameEnd)))
+                {
+                    from = nameEnd;
+                    continue;
+                }
+                const auto tagEnd = html.indexOf(u'>', nameEnd);
+                // Without a later `>` or `</a>`, no anchor further on can be complete either.
+                if (tagEnd < 0)
+                    return std::nullopt;
+                auto search = tagEnd + 1;
+                while (true)
+                {
+                    const auto close = html.indexOf(u"</a", search, Qt::CaseInsensitive);
+                    if (close < 0)
+                        return std::nullopt;
+                    auto cursor = close + 3;
+                    while (cursor < html.size() && html.at(cursor).isSpace())
+                        ++cursor;
+                    if (cursor < html.size() && html.at(cursor) == u'>')
+                        return AnchorElement{
+                            .attributes = html.mid(nameEnd, tagEnd - nameEnd),
+                            .content = html.mid(tagEnd + 1, close - tagEnd - 1),
+                            .start = open,
+                            .end = cursor + 1,
+                        };
+                    search = cursor;
+                }
+            }
+        }
+
         [[nodiscard]] std::optional<ScoredCandidate>
-        scoreLink(const QString& html, const QString& subject, const QRegularExpressionMatch& match)
+        scoreLink(const QString& html, const QString& subject, const AnchorElement& anchor)
         {
             static const QRegularExpression hrefPattern{
                 QStringLiteral("\\bhref\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))"),
                 QRegularExpression::CaseInsensitiveOption};
 
-            const auto attributes = match.captured(1);
-            const auto hrefMatch = hrefPattern.match(attributes);
+            const auto hrefMatch = hrefPattern.match(anchor.attributes);
             if (!hrefMatch.hasMatch())
                 return std::nullopt;
 
@@ -500,16 +555,16 @@ namespace javelin::jmap::cache
             }
             href = decodeHref(std::move(href));
             const auto url = QUrl::fromEncoded(href.toUtf8());
+            // Authentication links carry session tokens; plain HTTP links are never offered.
             if (!url.isValid() ||
-                (url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0 &&
-                 url.scheme().compare(QStringLiteral("http"), Qt::CaseInsensitive) != 0) ||
+                url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0 ||
                 url.host().isEmpty())
             {
                 return std::nullopt;
             }
 
             const auto anchorText =
-                javelin::jmap::render::plainTextFromHtml(match.captured(2)).simplified();
+                javelin::jmap::render::plainTextFromHtml(anchor.content).simplified();
             if (hasNegativeLinkText(anchorText))
             {
                 return ScoredCandidate{
@@ -522,8 +577,8 @@ namespace javelin::jmap::cache
                 };
             }
 
-            const auto contextStart = std::max<qsizetype>(0, match.capturedStart() - 240);
-            const auto contextEnd = std::min<qsizetype>(html.size(), match.capturedEnd() + 240);
+            const auto contextStart = std::max<qsizetype>(0, anchor.start - 240);
+            const auto contextEnd = std::min<qsizetype>(html.size(), anchor.end + 240);
             const auto context = javelin::jmap::render::plainTextFromHtml(
                                      html.mid(contextStart, contextEnd - contextStart))
                                      .simplified();
@@ -673,16 +728,11 @@ namespace javelin::jmap::cache
 
         if (!input.html.isEmpty())
         {
-            static const QRegularExpression anchorPattern{
-                QStringLiteral(R"(<a\b([^>]*)>(.*?)</a\s*>)"),
-                QRegularExpression::CaseInsensitiveOption |
-                    QRegularExpression::DotMatchesEverythingOption};
-
             const auto html = clipped(normalizedText(input.html), MaximumHtmlCharacters);
-            auto linkMatches = anchorPattern.globalMatch(html);
-            while (linkMatches.hasNext())
+            for (auto anchor = nextAnchor(html, 0); anchor.has_value();
+                 anchor = nextAnchor(html, anchor->end))
             {
-                const auto candidate = scoreLink(html, subject, linkMatches.next());
+                const auto candidate = scoreLink(html, subject, *anchor);
                 if (!candidate.has_value())
                     continue;
                 ++linkCandidates;
@@ -692,11 +742,8 @@ namespace javelin::jmap::cache
         }
 
         // Plain-first JMAP bodies can contain a usable URL without an HTML alternative.
-        static const QRegularExpression urlPattern{QStringLiteral(R"(https?://[^\s<>"']+)"),
+        static const QRegularExpression urlPattern{QStringLiteral(R"(https://[^\s<>"']+)"),
                                                    QRegularExpression::CaseInsensitiveOption};
-        static const QRegularExpression plainAnchorPattern{
-            QStringLiteral(R"(<a\b([^>]*)>(.*?)</a\s*>)"),
-            QRegularExpression::DotMatchesEverythingOption};
         const auto plainText = clipped(normalizedText(input.plainText), MaximumBodyCharacters);
         auto urls = urlPattern.globalMatch(plainText);
         while (urls.hasNext())
@@ -707,9 +754,29 @@ namespace javelin::jmap::cache
                 url.chop(1);
             const auto context =
                 contextAround(plainText, match.capturedStart(), match.capturedLength(), 240);
-            const auto html = context.toHtmlEscaped() +
-                              QStringLiteral("<a href=\"%1\">%1</a>").arg(url.toHtmlEscaped());
-            const auto candidate = scoreLink(html, subject, plainAnchorPattern.match(html));
+            // A bare URL has no anchor text of its own. Scoring the URL as its own label would let
+            // any ".../login" path count as authentication link text, so the words introducing the
+            // URL on the same line stand in for the label instead.
+            const auto lineStart =
+                plainText.lastIndexOf(QLatin1Char('\n'), match.capturedStart() - 1);
+            const auto labelStart = std::max(lineStart + 1, match.capturedStart() - qsizetype{80});
+            auto label = plainText.mid(labelStart, match.capturedStart() - labelStart).simplified();
+            if (label.isEmpty() && lineStart > 0)
+            {
+                // "Sign in:\nhttps://..." introduces the URL on the preceding line.
+                const auto previousLineStart =
+                    plainText.lastIndexOf(QLatin1Char('\n'), lineStart - 1);
+                const auto previousStart =
+                    std::max(previousLineStart + 1, lineStart - qsizetype{80});
+                label = plainText.mid(previousStart, lineStart - previousStart).simplified();
+            }
+            const auto html =
+                context.toHtmlEscaped() + QStringLiteral("<a href=\"%1\">%2</a>")
+                                              .arg(url.toHtmlEscaped(), label.toHtmlEscaped());
+            const auto anchor = nextAnchor(html, 0);
+            if (!anchor.has_value())
+                continue;
+            const auto candidate = scoreLink(html, subject, *anchor);
             if (!candidate)
                 continue;
             ++linkCandidates;

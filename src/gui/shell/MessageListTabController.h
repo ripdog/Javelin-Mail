@@ -45,6 +45,12 @@ namespace javelin::gui::shell
         std::optional<javelin::app::RestoredSearchState> restored;
     };
 
+    struct OutboxTabSessionSpec
+    {
+        std::string accountId;
+        QString title;
+    };
+
     struct MessageListTabOpenResult
     {
         std::size_t index = 0;
@@ -66,8 +72,12 @@ namespace javelin::gui::shell
         [[nodiscard]] MessageListTabOpenResult
         openOrCreateSearch(std::vector<TabState>& tabs, SearchTabSessionSpec spec,
                            std::size_t firstReusableIndex = 0);
+        [[nodiscard]] MessageListTabOpenResult
+        openOrCreateOutbox(std::vector<TabState>& tabs, OutboxTabSessionSpec spec,
+                           std::size_t firstReusableIndex = 0);
         [[nodiscard]] TabState createMailboxTab(MailboxTabSessionSpec spec);
         [[nodiscard]] TabState createSearchTab(SearchTabSessionSpec spec);
+        [[nodiscard]] TabState createOutboxTab(OutboxTabSessionSpec spec);
 
         void
         markTabsStaleForAccount(std::vector<TabState>& tabs, std::string_view accountId,

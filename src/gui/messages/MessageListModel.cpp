@@ -11,12 +11,14 @@
 #include <QFutureWatcher>
 #include <QLocale>
 #include <QMimeData>
+#include <QScopeGuard>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
 #include <QtConcurrentRun>
 
 #include <algorithm>
+#include <utility>
 
 namespace javelin::gui::messages
 {
@@ -292,6 +294,20 @@ namespace javelin::gui::messages
         if (role == IsSearchResultRole)
         {
             return !m_mailboxId.has_value();
+        }
+
+        if (role == ScheduledSubmissionIdRole)
+        {
+            return item.scheduledSend.has_value()
+                       ? QString::fromStdString(item.scheduledSend->submissionId)
+                       : QString{};
+        }
+
+        if (role == ScheduledSendAtRole)
+        {
+            return item.scheduledSend.has_value()
+                       ? QString::fromStdString(item.scheduledSend->sendAt)
+                       : QString{};
         }
 
         return {};
@@ -653,14 +669,17 @@ namespace javelin::gui::messages
         if (m_expandedThreadIds.empty())
             return;
 
-        ++m_generation;
+        // An in-flight read is not discarded: during a burst of commits that would discard every
+        // read, so it completes and is followed by one more read of the newer cache state.
         for (std::size_t threadIndex = 0; threadIndex < m_threads.size(); ++threadIndex)
         {
             auto& thread = m_threads[threadIndex];
             if (!isThreadExpanded(thread.summary.threadId))
                 continue;
-            thread.membersLoading = false;
-            startThreadMembersLoad(threadIndex, true);
+            if (thread.membersLoading)
+                thread.membersRefreshPending = true;
+            else
+                startThreadMembersLoad(threadIndex, true);
         }
     }
 
@@ -744,6 +763,17 @@ namespace javelin::gui::messages
                     return;
                 auto& loadedThread = m_threads[*resolvedThreadIndex];
                 loadedThread.membersLoading = false;
+                const auto rereadIfStale = qScopeGuard(
+                    [this, generation, threadId,
+                     refreshPending = std::exchange(loadedThread.membersRefreshPending, false)]
+                    {
+                        if (!refreshPending || generation != m_generation ||
+                            !isThreadExpanded(threadId))
+                            return;
+                        if (const auto threadIndex = findThreadIndex(threadId);
+                            threadIndex.has_value())
+                            startThreadMembersLoad(*threadIndex, true);
+                    });
                 const auto* snapshot =
                     std::get_if<javelin::app::MessageListThreadMembersSnapshot>(&result);
                 if (snapshot == nullptr)

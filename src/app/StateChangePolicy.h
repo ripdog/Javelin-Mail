@@ -4,7 +4,10 @@
 #include "jmap/sync/StateChangeSource.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -33,7 +36,23 @@ namespace javelin::app
     {
         const auto threshold =
             std::max<std::size_t>(1, policy.failedConnectionAttemptsBeforeIncident);
-        return consecutiveTransientFailures == threshold;
+        // Every failure from the threshold on is reported: the first may fall inside the network
+        // recovery grace, and ApplicationErrorCoordinator deduplicates an active service outage.
+        return consecutiveTransientFailures >= threshold;
+    }
+
+    // A mailbox refresh is superseded when local commits land while its response is in flight.
+    // Replacing it backs off exponentially and stops after a bounded number of attempts; the next
+    // state change or synchronization reconciles the mailboxes after that.
+    inline constexpr std::size_t maxSupersededMailboxRefreshRetries = 5;
+
+    [[nodiscard]] inline std::optional<std::chrono::milliseconds>
+    supersededMailboxRefreshDelay(const std::size_t retry,
+                                  const std::chrono::milliseconds baseDelay)
+    {
+        if (retry == 0 || retry > maxSupersededMailboxRefreshRetries)
+            return std::nullopt;
+        return baseDelay * (std::int64_t{1} << (retry - 1));
     }
 
     struct RoutedStateChanges

@@ -201,6 +201,11 @@ TEST_CASE("desktop authentication actions report unavailable clipboard service a
         executor.openLink(QStringLiteral("file:///tmp/auth"), {});
         REQUIRE(failed);
     }
+    SECTION("plain HTTP link")
+    {
+        executor.openLink(QStringLiteral("http://accounts.example.test/login?token=secret"), {});
+        REQUIRE(failed);
+    }
 }
 
 #include "DesktopAuthActionExecutorTest.moc"

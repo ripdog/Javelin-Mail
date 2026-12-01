@@ -57,6 +57,7 @@
 
 #include "jmap/AccountBootstrapClient.h"
 #include "jmap/MessageContentClient.h"
+#include "jmap/api/ConcurrencyLimitedTransport.h"
 #include "jmap/api/JmapMethodTransport.h"
 #include "jmap/api/SessionRefreshClient.h"
 #include "jmap/api/Transport.h"
@@ -86,6 +87,7 @@
 #include "jmap/sieve/SieveMutationEngine.h"
 #include "jmap/sieve/SieveProtocolClient.h"
 #include "jmap/submission/ComposeService.h"
+#include "jmap/submission/ScheduledSendService.h"
 #include "jmap/sync/EmailMutationEngine.h"
 #include "jmap/sync/MailboxMutationEngine.h"
 #include "jmap/sync/MutationJournal.h"
@@ -93,6 +95,7 @@
 #include <QCoroTask>
 
 #include <QDebug>
+#include <QPointer>
 
 #include <cstdint>
 #include <memory>
@@ -172,8 +175,12 @@ namespace javelin::app
             std::make_unique<javelin::jmap::api::WebSocketFailureCooldowns>();
         m_networkTransport =
             std::make_unique<javelin::jmap::api::QtNetworkTransport>(*m_networkAccessManager);
+        // Every HTTP request shares one limiter, so the server's advertised concurrency holds
+        // across all services working for an account.
+        m_limitedTransport =
+            std::make_unique<javelin::jmap::api::ConcurrencyLimitedTransport>(*m_networkTransport);
         m_transport =
-            std::make_unique<javelin::jmap::api::RefreshingTransport>(*m_networkTransport);
+            std::make_unique<javelin::jmap::api::RefreshingTransport>(*m_limitedTransport);
         m_httpMethodTransport =
             std::make_unique<javelin::jmap::api::HttpJmapMethodTransport>(*m_transport);
         m_preferredMethodTransport =
@@ -253,6 +260,8 @@ namespace javelin::app
         m_jmapComposeService = std::make_unique<javelin::jmap::submission::ComposeService>(
             m_databaseConnection, *m_transport, *m_methodTransport, *m_messageContentClient,
             *m_emailMutationEngine);
+        m_scheduledSendService = std::make_unique<javelin::jmap::submission::ScheduledSendService>(
+            m_databaseConnection, *m_methodTransport);
         m_deferredSendSubmitter =
             std::make_unique<ComposeDeferredSendSubmitter>(*m_jmapComposeService);
         m_errorCoordinator = std::make_unique<ApplicationErrorCoordinator>(*m_accountRepository);
@@ -267,6 +276,13 @@ namespace javelin::app
             *m_accountRuntimeManager, *m_errorCoordinator, *m_workScheduler,
             *m_mailboxMaintenanceRegistry);
         m_accountRuntimeManager->setMailQueryRefreshPort(*m_mailQueryApplicationService);
+        m_preferredMethodTransport->setSessionStateObserver(
+            [runtime = QPointer<AccountRuntimeManager>{m_accountRuntimeManager.get()}](
+                const std::string& apiUrl, const std::string& sessionState)
+            {
+                if (runtime)
+                    runtime->observeSessionState(apiUrl, sessionState);
+            });
         m_mailMutationApplicationService = std::make_unique<MailMutationApplicationService>(
             m_databaseConnection, *m_emailMutationEngine, *m_mailboxMutationEngine,
             *m_mailQueryClient, *m_mailboxRepository, *m_mailTagRepository,
@@ -500,7 +516,8 @@ namespace javelin::app
         m_undoManager->setExecutor(QStringLiteral("deferred_send"), m_deferredSendService.get());
         m_composeService = std::make_unique<ComposeService>(
             *m_jmapComposeService, *m_errorCoordinator, *m_workScheduler, *m_accountRuntimeManager,
-            *m_mailQueryApplicationService, *m_undoManager, *m_deferredSendService);
+            *m_mailQueryApplicationService, *m_undoManager, *m_deferredSendService,
+            *m_scheduledSendService);
         m_composeCommandService = std::make_unique<ComposeCommandService>(*m_composeService);
         m_draftHistoryExecutor =
             std::make_unique<javelin::app::undo::DraftHistoryExecutor>(*m_composeService);

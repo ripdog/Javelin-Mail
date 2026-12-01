@@ -248,10 +248,10 @@ namespace javelin::jmap::sync
         networkRequest.setRawHeader("Accept", "text/event-stream");
         networkRequest.setRawHeader("Authorization", QByteArray{"Bearer "} +
                                                          QByteArray::fromStdString(m_accessToken));
-        if (!subscription.lastState.empty())
+        if (const auto lastEventId =
+                resumeTokenFor(subscription.resumeToken, PushMechanism::EventSource))
         {
-            networkRequest.setRawHeader("Last-Event-ID",
-                                        QByteArray::fromStdString(subscription.lastState));
+            networkRequest.setRawHeader("Last-Event-ID", QByteArray::fromStdString(*lastEventId));
         }
 
         QPointer<QNetworkReply> reply{m_networkAccessManager.get(networkRequest)};
@@ -282,14 +282,20 @@ namespace javelin::jmap::sync
                                  m_activeReply.clear();
                          });
         QByteArray pendingBuffer;
+        // The event-stream format strips one leading U+FEFF from the stream.
+        bool byteOrderMarkChecked = false;
         std::string eventName;
-        std::string eventId;
+        // The last event id buffer persists across blocks; a block without an id field keeps the
+        // previous one.
+        std::string eventId = resumeTokenFor(subscription.resumeToken, PushMechanism::EventSource)
+                                  .value_or(std::string{});
+        bool eventIdSeen = false;
         std::string eventData;
 
-        const auto resetEvent = [&eventName, &eventId, &eventData]()
+        const auto resetEvent = [&eventName, &eventIdSeen, &eventData]()
         {
             eventName.clear();
-            eventId.clear();
+            eventIdSeen = false;
             eventData.clear();
         };
 
@@ -326,13 +332,13 @@ namespace javelin::jmap::sync
         const auto finalizeEvent =
             [&]() -> QCoro::Task<std::optional<javelin::jmap::api::TransportError>>
         {
-            if (eventName.empty() && eventId.empty() && eventData.empty())
+            if (eventName.empty() && !eventIdSeen && eventData.empty())
             {
                 co_return std::nullopt;
             }
 
-            auto parsed = parseEventSourcePushMessage(
-                stream.subscription(), stream.summary().lastState, eventName, eventId, eventData);
+            auto parsed =
+                parseEventSourcePushMessage(stream.subscription(), eventName, eventId, eventData);
             const bool parsedProtocolActivity = std::holds_alternative<PushPing>(parsed) ||
                                                 std::holds_alternative<StateChangeEvent>(parsed) ||
                                                 std::holds_alternative<CalendarAlertEvent>(parsed);
@@ -344,6 +350,10 @@ namespace javelin::jmap::sync
             auto outcome = co_await stream.accept(std::move(parsed));
             if (!std::holds_alternative<PushStreamProtocolFailure>(outcome))
                 protocolActivityReceived = protocolActivityReceived || parsedProtocolActivity;
+            // The block boundary sets the last event id even when nothing is dispatched.
+            if (!parsedEventId.empty())
+                stream.recordResumeToken(
+                    {.mechanism = PushMechanism::EventSource, .value = parsedEventId});
             if (const auto* ping = std::get_if<PushStreamPing>(&outcome))
             {
                 activity.setTimeout(pushActivityTimeout(ping->interval));
@@ -354,12 +364,13 @@ namespace javelin::jmap::sync
             }
             if (const auto* error = std::get_if<PushStreamProtocolFailure>(&outcome))
             {
-                qWarning().noquote() << "State-change source invalid event payload"
+                // A dropped push event is harmless (RFC 8620 §7): the next StateChange or the
+                // reconnect catch-up refresh reconciles through /changes.
+                qWarning().noquote() << "State-change source ignored an invalid event"
                                      << QString::fromStdString(parsedEventName)
                                      << QString::fromStdString(parsedEventId)
+                                     << QString::fromStdString(error->message)
                                      << summarizeBody(QByteArray::fromStdString(parsedEventData));
-                co_return makeTransportError(
-                    javelin::jmap::api::TransportErrorCode::ResponseDecodingFailed, error->message);
             }
 
             co_return std::nullopt;
@@ -460,20 +471,57 @@ namespace javelin::jmap::sync
                 pendingBuffer += chunk;
             }
 
-            while (true)
+            if (!byteOrderMarkChecked)
             {
-                const qsizetype newlineIndex = pendingBuffer.indexOf('\n');
-                if (newlineIndex < 0)
+                static constexpr char byteOrderMark[] = "\xEF\xBB\xBF";
+                const QByteArrayView mark{byteOrderMark, 3};
+                if (pendingBuffer.size() >= mark.size() || reply->isFinished())
+                {
+                    if (pendingBuffer.startsWith(mark))
+                        pendingBuffer.remove(0, mark.size());
+                    byteOrderMarkChecked = true;
+                }
+                else if (!mark.startsWith(QByteArrayView{pendingBuffer}))
+                {
+                    byteOrderMarkChecked = true;
+                }
+            }
+
+            while (byteOrderMarkChecked)
+            {
+                // Lines end in CRLF, LF, or a lone CR. A CR at the end of the buffered data may be
+                // the first half of a CRLF split across reads, so it waits for the next byte unless
+                // the stream has ended.
+                qsizetype lineEnd = -1;
+                for (qsizetype index = 0; index < pendingBuffer.size(); ++index)
+                {
+                    const char character = pendingBuffer.at(index);
+                    if (character == '\n' || character == '\r')
+                    {
+                        lineEnd = index;
+                        break;
+                    }
+                }
+                if (lineEnd < 0)
                 {
                     break;
                 }
-
-                QByteArray line = pendingBuffer.left(newlineIndex);
-                pendingBuffer.remove(0, newlineIndex + 1);
-                if (line.endsWith('\r'))
+                qsizetype terminatorLength = 1;
+                if (pendingBuffer.at(lineEnd) == '\r')
                 {
-                    line.chop(1);
+                    if (lineEnd + 1 >= pendingBuffer.size())
+                    {
+                        if (!reply->isFinished())
+                            break;
+                    }
+                    else if (pendingBuffer.at(lineEnd + 1) == '\n')
+                    {
+                        terminatorLength = 2;
+                    }
                 }
+
+                QByteArray line = pendingBuffer.left(lineEnd);
+                pendingBuffer.remove(0, lineEnd + terminatorLength);
 
                 if (line.isEmpty())
                 {
@@ -516,25 +564,27 @@ namespace javelin::jmap::sync
                 }
                 else if (field == "id")
                 {
-                    eventId = value.toStdString();
+                    // An id containing NULL is ignored by the event-stream format.
+                    if (!value.contains('\0'))
+                    {
+                        eventId = value.toStdString();
+                        eventIdSeen = true;
+                    }
                 }
             }
 
             if (reply->isFinished())
             {
-                if (!pendingBuffer.isEmpty())
+                // An event not terminated by a blank line before the stream ended is incomplete
+                // and is discarded, as the event-stream format requires.
+                if (!pendingBuffer.isEmpty() || !eventName.empty() || !eventData.empty())
                 {
-                    pendingBuffer += '\n';
-                    continue;
+                    qCDebug(logEventSource).noquote()
+                        << "discarding an unterminated event at end of stream"
+                        << activity.serverBaseUrl();
                 }
-
-                if (const auto error = co_await finalizeEvent(); error.has_value())
-                    co_return *error;
-                if (reply == nullptr)
-                {
-                    co_return makeTransportError(javelin::jmap::api::TransportErrorCode::Cancelled,
-                                                 "Event-source reply was destroyed.");
-                }
+                pendingBuffer.clear();
+                resetEvent();
 
                 if (stream.summary().updateCount > 0 || protocolActivityReceived)
                 {

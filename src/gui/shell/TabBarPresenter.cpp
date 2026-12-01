@@ -1,6 +1,7 @@
 #include "gui/shell/TabBarPresenter.h"
 
 #include "app/MailboxSession.h"
+#include "app/OutboxSession.h"
 #include "app/SearchSession.h"
 #include "gui/IconUtils.h"
 #include "gui/mailboxes/MailboxPresentation.h"
@@ -92,6 +93,10 @@ namespace javelin::gui::shell
         {
             title = searchTab->session == nullptr ? QString{} : searchTab->session->title();
         }
+        else if (const auto* outboxTab = std::get_if<OutboxTabState>(&tab.content))
+        {
+            title = outboxTab->session == nullptr ? QString{} : outboxTab->session->title();
+        }
         else if (const auto* contactsTab = std::get_if<ContactsTabState>(&tab.content))
         {
             title = contactsTab->title;
@@ -130,6 +135,12 @@ namespace javelin::gui::shell
         {
             return javelin::gui::themedSvgIcon(
                 QStringLiteral(":/icons/thunderbird-icons/search.svg"), color);
+        }
+        if (std::holds_alternative<OutboxTabState>(tab.content))
+        {
+            return QIcon::fromTheme(
+                QStringLiteral("mail-folder-outbox"),
+                javelin::gui::mailboxes::mailboxPresentationIcon(std::string{"sent"}, color));
         }
         if (std::holds_alternative<ContactsTabState>(tab.content))
         {

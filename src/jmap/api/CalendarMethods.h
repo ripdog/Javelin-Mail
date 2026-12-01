@@ -172,13 +172,19 @@ namespace javelin::jmap::api
 
     struct CalendarSetRequest
     {
+        /// A default-alert map edit, sent as exact per-alert patches against `previous`.
+        struct DefaultAlertsChange
+        {
+            std::unordered_map<std::string, calendar::Alert> previous;
+            std::unordered_map<std::string, calendar::Alert> desired;
+        };
+
         struct Update
         {
             std::optional<bool> isSubscribed;
             std::optional<std::optional<std::string>> color;
-            std::optional<std::unordered_map<std::string, calendar::Alert>> defaultAlertsWithTime;
-            std::optional<std::unordered_map<std::string, calendar::Alert>>
-                defaultAlertsWithoutTime;
+            std::optional<DefaultAlertsChange> defaultAlertsWithTime;
+            std::optional<DefaultAlertsChange> defaultAlertsWithoutTime;
         };
 
         std::string accountId;

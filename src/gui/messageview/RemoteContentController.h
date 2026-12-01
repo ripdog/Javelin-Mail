@@ -26,9 +26,12 @@ namespace javelin::gui::messageview
             const std::optional<javelin::jmap::cache::MessageViewSnapshot>& snapshot) const;
         [[nodiscard]] bool savedPermitAllows(
             const std::optional<javelin::jmap::cache::MessageViewSnapshot>& snapshot) const;
-        void
-        applySavedPermit(const std::optional<javelin::jmap::cache::MessageViewSnapshot>& snapshot,
+        // Loads remote content when a saved permit or the reader's choice for the displayed
+        // message allows it. Cache refreshes reapply this, so it must not forget that choice.
+        void applyPolicy(const std::optional<javelin::jmap::cache::MessageViewSnapshot>& snapshot,
                          HtmlMessageView& view) const;
+        void setLoadForDisplayedMessage(bool load);
+        void displayedMessageChanged();
         void permitSender(const std::optional<javelin::jmap::cache::MessageViewSnapshot>& snapshot);
         void permitDomain(const std::optional<javelin::jmap::cache::MessageViewSnapshot>& snapshot);
 
@@ -36,5 +39,6 @@ namespace javelin::gui::messageview
         void addPermit(bool sender, QString value);
 
         javelin::gui::settings::GuiSettings& m_settings;
+        bool m_loadForDisplayedMessage = false;
     };
 } // namespace javelin::gui::messageview

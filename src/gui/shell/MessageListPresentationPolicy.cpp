@@ -65,6 +65,10 @@ namespace javelin::gui::shell
             emptyState.kind = MessageListEmptyStateKind::NoSearchResults;
             emptyState.action = MessageListEmptyAction::EditSearch;
         }
+        else if (input.tabKind == TabKind::Outbox)
+        {
+            emptyState.kind = MessageListEmptyStateKind::NoScheduledSends;
+        }
         else
         {
             emptyState.kind = MessageListEmptyStateKind::EmptyMailbox;
@@ -97,6 +101,7 @@ namespace javelin::gui::shell
                 break;
             case TabKind::Mailbox:
             case TabKind::Search:
+            case TabKind::Outbox:
                 break;
             }
             header = javelin::gui::messages::MessageListContextHeader{

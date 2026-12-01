@@ -455,6 +455,116 @@ namespace javelin::jmap::sync
                     get;
             };
 
+            // Appends one refresh call's methods; the same call always encodes to the same bytes.
+            const auto appendCall =
+                [&](javelin::jmap::api::RequestBuilder& builder,
+                    const std::size_t index) -> std::variant<Handles, OperationError>
+            {
+                const auto& call = calls[index];
+                Handles handle;
+                switch (call.kind)
+                {
+                case RefreshCallKind::QueryChanges:
+                {
+                    const auto& work = works[call.mailboxIndex];
+                    const auto request = javelin::jmap::api::emailQueryChanges({
+                        .accountId = remoteAccountId,
+                        .sinceQueryState = work.expectedQueryState.value_or(std::string{}),
+                        .maxChanges = std::nullopt,
+                        .upToId = work.prefix.emailIds.empty()
+                                      ? std::optional<std::string>{}
+                                      : std::optional<std::string>{work.prefix.emailIds.back()},
+                        .filter = mailboxFilter(work.mailboxId),
+                        .sort = canonicalSort(),
+                        .collapseThreads = true,
+                        .calculateTotal = true,
+                    });
+                    if (!request.has_value())
+                        return OperationError{
+                            .message =
+                                QStringLiteral("Failed to encode the Email/queryChanges request."),
+                        };
+                    handle.changes =
+                        builder.call(*request, "mailbox-query-changes:" + work.mailboxId);
+                    break;
+                }
+                case RefreshCallKind::FullQuery:
+                {
+                    const auto& work = works[call.mailboxIndex];
+                    const auto queryRequest = javelin::jmap::api::emailQuery({
+                        .accountId = remoteAccountId,
+                        .filter = mailboxFilter(work.mailboxId),
+                        .sort = canonicalSort(),
+                        .position = 0,
+                        .anchor = std::nullopt,
+                        .anchorOffset = 0,
+                        .limit = static_cast<std::uint64_t>(representativeLimit),
+                        .collapseThreads = true,
+                        .calculateTotal = true,
+                    });
+                    if (!queryRequest.has_value())
+                        return OperationError{
+                            .message =
+                                QStringLiteral("Failed to encode the mailbox Email/query request."),
+                        };
+                    handle.query = builder.call(*queryRequest, "mailbox-query:" + work.mailboxId);
+                    const auto representativeRequest = javelin::jmap::api::emailGet(
+                        javelin::jmap::api::getRequestFrom(remoteAccountId, *handle.query, "/ids"));
+                    if (!representativeRequest.has_value())
+                        return OperationError{
+                            .message = QStringLiteral(
+                                "Failed to encode the representative Email/get request."),
+                        };
+                    handle.get =
+                        builder.call(*representativeRequest, "thread-ids-get:" + work.mailboxId);
+                    break;
+                }
+                case RefreshCallKind::EmailGet:
+                {
+                    const auto request = javelin::jmap::api::emailGet({
+                        .accountId = remoteAccountId,
+                        .ids = call.emailIds,
+                        .idsReference = std::nullopt,
+                        .properties = std::nullopt,
+                    });
+                    if (!request.has_value())
+                        return OperationError{
+                            .message =
+                                QStringLiteral("Failed to encode the Email/get delta request."),
+                        };
+                    handle.get =
+                        builder.call(*request, "updated-emails-get:" + std::to_string(index));
+                    break;
+                }
+                }
+                return handle;
+            };
+            const auto emptyRequest = []
+            {
+                javelin::jmap::api::RequestBuilder builder;
+                builder.useCore().useMail();
+                return builder;
+            };
+            const auto encodedSize =
+                [](const javelin::jmap::api::RequestBuilder& builder) -> std::optional<std::size_t>
+            {
+                const auto encoded = javelin::jmap::api::serializeRequestEnvelope(builder.build());
+                if (!encoded.has_value())
+                    return std::nullopt;
+                return encoded->size();
+            };
+            // RFC 8620 §2: a request larger than maxSizeRequest is rejected, so calls are packed by
+            // encoded size as well as by count. Each call adds its own encoding plus a separator.
+            const auto maxSizeRequest = apiRequestContext.requestLimits.has_value()
+                                            ? std::optional{static_cast<std::size_t>(
+                                                  apiRequestContext.requestLimits->maxSizeRequest)}
+                                            : std::nullopt;
+            const auto emptySize = encodedSize(emptyRequest());
+            if (!emptySize.has_value())
+                co_return OperationError{
+                    .message = QStringLiteral("Failed to encode the mailbox refresh request."),
+                };
+
             std::vector<FetchedEmails> fetched;
             std::size_t begin = 0;
             while (begin < calls.size())
@@ -463,89 +573,33 @@ namespace javelin::jmap::sync
                 builder.useCore().useMail();
                 std::vector<Handles> handles;
                 std::size_t usedCalls = 0;
+                auto requestSize = *emptySize;
                 auto end = begin;
                 while (end < calls.size() &&
                        (end == begin || usedCalls + methodCallCount(calls[end]) <= callsPerRequest))
                 {
                     const auto& call = calls[end];
-                    Handles handle;
-                    switch (call.kind)
+                    if (maxSizeRequest.has_value())
                     {
-                    case RefreshCallKind::QueryChanges:
-                    {
-                        const auto& work = works[call.mailboxIndex];
-                        const auto request = javelin::jmap::api::emailQueryChanges({
-                            .accountId = remoteAccountId,
-                            .sinceQueryState = work.expectedQueryState.value_or(std::string{}),
-                            .maxChanges = std::nullopt,
-                            .upToId = work.prefix.emailIds.empty()
-                                          ? std::optional<std::string>{}
-                                          : std::optional<std::string>{work.prefix.emailIds.back()},
-                            .filter = mailboxFilter(work.mailboxId),
-                            .sort = canonicalSort(),
-                            .collapseThreads = true,
-                            .calculateTotal = true,
-                        });
-                        if (!request.has_value())
-                            co_return OperationError{
-                                .message = QStringLiteral(
-                                    "Failed to encode the Email/queryChanges request."),
-                            };
-                        handle.changes =
-                            builder.call(*request, "mailbox-query-changes:" + work.mailboxId);
-                        break;
-                    }
-                    case RefreshCallKind::FullQuery:
-                    {
-                        const auto& work = works[call.mailboxIndex];
-                        const auto queryRequest = javelin::jmap::api::emailQuery({
-                            .accountId = remoteAccountId,
-                            .filter = mailboxFilter(work.mailboxId),
-                            .sort = canonicalSort(),
-                            .position = 0,
-                            .anchor = std::nullopt,
-                            .anchorOffset = 0,
-                            .limit = static_cast<std::uint64_t>(representativeLimit),
-                            .collapseThreads = true,
-                            .calculateTotal = true,
-                        });
-                        if (!queryRequest.has_value())
-                            co_return OperationError{
-                                .message = QStringLiteral(
-                                    "Failed to encode the mailbox Email/query request."),
-                            };
-                        handle.query =
-                            builder.call(*queryRequest, "mailbox-query:" + work.mailboxId);
-                        const auto representativeRequest =
-                            javelin::jmap::api::emailGet(javelin::jmap::api::getRequestFrom(
-                                remoteAccountId, *handle.query, "/ids"));
-                        if (!representativeRequest.has_value())
-                            co_return OperationError{
-                                .message = QStringLiteral(
-                                    "Failed to encode the representative Email/get request."),
-                            };
-                        handle.get = builder.call(*representativeRequest,
-                                                  "thread-ids-get:" + work.mailboxId);
-                        break;
-                    }
-                    case RefreshCallKind::EmailGet:
-                    {
-                        const auto request = javelin::jmap::api::emailGet({
-                            .accountId = remoteAccountId,
-                            .ids = call.emailIds,
-                            .idsReference = std::nullopt,
-                            .properties = std::nullopt,
-                        });
-                        if (!request.has_value())
+                        auto probe = emptyRequest();
+                        const auto probeHandle = appendCall(probe, end);
+                        if (const auto* error = std::get_if<OperationError>(&probeHandle))
+                            co_return *error;
+                        const auto probeSize = encodedSize(probe);
+                        if (!probeSize.has_value())
                             co_return OperationError{
                                 .message =
-                                    QStringLiteral("Failed to encode the Email/get delta request."),
+                                    QStringLiteral("Failed to encode the mailbox refresh request."),
                             };
-                        handle.get =
-                            builder.call(*request, "updated-emails-get:" + std::to_string(end));
-                        break;
+                        const auto callSize = *probeSize - *emptySize + (end == begin ? 0 : 1);
+                        if (end != begin && requestSize + callSize > *maxSizeRequest)
+                            break;
+                        requestSize += callSize;
                     }
-                    }
+                    auto appended = appendCall(builder, end);
+                    if (auto* error = std::get_if<OperationError>(&appended))
+                        co_return std::move(*error);
+                    auto handle = std::get<Handles>(std::move(appended));
                     usedCalls += methodCallCount(call);
                     handles.push_back(std::move(handle));
                     ++end;
@@ -861,7 +915,26 @@ namespace javelin::jmap::sync
                                          works, calls, callsPerRequest, representativeLimit);
         if (auto* error = std::get_if<OperationError>(&firstRound))
             co_return std::move(*error);
-        auto fetchedEmails = std::get<std::vector<FetchedEmails>>(std::move(firstRound));
+        // Groups are merged in round order so a later server copy of an Email replaces an earlier
+        // one. Each work item's full query result is tagged with the round that fetched it.
+        std::vector<std::size_t> fetchRounds(works.size(), 0);
+        const auto tagFetchRound = [&works, &fetchRounds](const std::size_t round)
+        {
+            for (std::size_t index = 0; index < works.size(); ++index)
+            {
+                if (fetchRounds[index] == 0 && works[index].fetch.has_value())
+                    fetchRounds[index] = round;
+            }
+        };
+        tagFetchRound(1);
+        static_cast<void>(std::get<std::vector<FetchedEmails>>(std::move(firstRound)));
+        std::unordered_set<std::string> firstRoundEmailIds;
+        for (const auto& work : works)
+        {
+            if (work.fetch.has_value() && !work.failure.has_value())
+                for (const auto& email : work.fetch->emails)
+                    firstRoundEmailIds.insert(email.id);
+        }
 
         std::vector<std::string> insertedIds;
         for (auto& work : works)
@@ -911,7 +984,7 @@ namespace javelin::jmap::sync
         std::vector<std::string> missingIds;
         for (auto& id : insertedIds)
         {
-            if (!cachedInserted.contains(id))
+            if (!cachedInserted.contains(id) && !firstRoundEmailIds.contains(id))
                 missingIds.push_back(std::move(id));
         }
 
@@ -937,6 +1010,7 @@ namespace javelin::jmap::sync
                              missingIds.begin() + static_cast<std::ptrdiff_t>(end)},
             });
         }
+        std::vector<FetchedEmails> secondRoundGets;
         if (!calls.empty())
         {
             auto secondRound =
@@ -944,8 +1018,53 @@ namespace javelin::jmap::sync
                                              works, calls, callsPerRequest, representativeLimit);
             if (auto* error = std::get_if<OperationError>(&secondRound))
                 co_return std::move(*error);
-            for (auto& fetched : std::get<std::vector<FetchedEmails>>(secondRound))
-                fetchedEmails.push_back(std::move(fetched));
+            secondRoundGets = std::get<std::vector<FetchedEmails>>(std::move(secondRound));
+        }
+        tagFetchRound(2);
+
+        // An addition can be destroyed or moved between Email/queryChanges and Email/get, so
+        // Email/get reports it notFound. That is an ordinary race: re-query those mailboxes in
+        // full rather than failing them.
+        std::unordered_set<std::string> fetchedEmailIds = firstRoundEmailIds;
+        for (const auto& group : secondRoundGets)
+            for (const auto& email : group.emails)
+                fetchedEmailIds.insert(email.id);
+        for (std::size_t index = 0; index < works.size(); ++index)
+        {
+            if (fetchRounds[index] == 2 && !works[index].failure.has_value())
+                for (const auto& email : works[index].fetch->emails)
+                    fetchedEmailIds.insert(email.id);
+        }
+        calls.clear();
+        for (std::size_t index = 0; index < works.size(); ++index)
+        {
+            auto& work = works[index];
+            if (work.reconciliation != MailboxReconciliation::QueryChanges ||
+                work.failure.has_value())
+                continue;
+            const auto omitted = std::ranges::any_of(
+                work.rebased.insertedEmailIds, [&cachedInserted, &fetchedEmailIds](const auto& id)
+                { return !cachedInserted.contains(id) && !fetchedEmailIds.contains(id); });
+            if (!omitted)
+                continue;
+            work.reconciliation = MailboxReconciliation::FullQuery;
+            calls.push_back({
+                .kind = RefreshCallKind::FullQuery,
+                .mailboxIndex = index,
+                .emailIds = {},
+            });
+        }
+        if (!calls.empty())
+        {
+            qInfo().noquote() << "Email/get omitted additions to"
+                              << static_cast<qulonglong>(calls.size())
+                              << "mailbox windows; re-querying them in full";
+            auto thirdRound =
+                co_await executeRefreshCalls(m_methodCaller, m_apiRequestContext, remoteAccountId,
+                                             works, calls, callsPerRequest, representativeLimit);
+            if (auto* error = std::get_if<OperationError>(&thirdRound))
+                co_return std::move(*error);
+            tagFetchRound(3);
         }
 
         const auto refreshCurrent = consistencyRepository.isCurrent(refreshFence);
@@ -954,14 +1073,25 @@ namespace javelin::jmap::sync
         if (!std::get<bool>(refreshCurrent))
             co_return supersededBatchRefresh();
 
-        for (const auto& work : works)
+        std::vector<FetchedEmails> fetchedEmails;
+        const auto appendFetchGroups =
+            [&works, &fetchRounds, &fetchedEmails](const std::size_t round)
         {
-            if (work.fetch.has_value() && !work.failure.has_value())
-                fetchedEmails.push_back({
-                    .state = work.fetch->emailState,
-                    .emails = work.fetch->emails,
-                });
-        }
+            for (std::size_t index = 0; index < works.size(); ++index)
+            {
+                const auto& work = works[index];
+                if (fetchRounds[index] == round && !work.failure.has_value())
+                    fetchedEmails.push_back({
+                        .state = work.fetch->emailState,
+                        .emails = work.fetch->emails,
+                    });
+            }
+        };
+        appendFetchGroups(1);
+        appendFetchGroups(2);
+        for (auto& group : secondRoundGets)
+            fetchedEmails.push_back(std::move(group));
+        appendFetchGroups(3);
         // One server copy per Email: the last group that returned it wins, and pending patches are
         // reconciled once against that copy at the state of the group that returned it.
         // Reconciling again would compare a patch against its own projection and accept it.

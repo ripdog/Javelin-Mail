@@ -16,6 +16,9 @@
 #include <QCoroTask>
 
 #include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 
@@ -39,12 +42,18 @@ namespace
         std::vector<javelin::jmap::api::JmapMethodRequest> requests;
         std::vector<javelin::jmap::api::JmapMethodTransportResult> results;
         std::function<void()> beforeReturn;
+        // Answers every request instead of the scripted results when set.
+        std::function<javelin::jmap::api::JmapMethodTransportResult(
+            const javelin::jmap::api::JmapMethodRequest&)>
+            respond;
 
         QCoro::Task<javelin::jmap::api::JmapMethodTransportResult>
         call(javelin::jmap::api::JmapMethodRequest value) override
         {
             requests.push_back(value);
             request = std::move(value);
+            if (respond)
+                co_return respond(*request);
             REQUIRE_FALSE(results.empty());
             auto result = std::move(results.front());
             results.erase(results.begin());
@@ -128,6 +137,20 @@ namespace
             repository.projectEvents(transaction, "a1", eventState, events, occurrences, {})
                 .has_value());
         REQUIRE_FALSE(transaction.commit().has_value());
+    }
+
+    // The editor's base snapshot: the cached event the edit was derived from, or the edited event
+    // itself when the cache no longer holds it.
+    [[nodiscard]] javelin::jmap::calendar::CalendarEvent
+    cachedBase(javelin::jmap::cache::DatabaseConnection& connection, const std::string& accountId,
+               const javelin::jmap::calendar::CalendarEvent& edited)
+    {
+        javelin::jmap::cache::CalendarRepository repository{connection};
+        auto cached = repository.findEvent(accountId, edited.id);
+        REQUIRE(
+            std::holds_alternative<std::optional<javelin::jmap::calendar::CalendarEvent>>(cached));
+        auto& event = std::get<std::optional<javelin::jmap::calendar::CalendarEvent>>(cached);
+        return event ? std::move(*event) : edited;
     }
 } // namespace
 
@@ -398,8 +421,62 @@ TEST_CASE("calendar metadata mutations project and reconcile server outcomes",
         REQUIRE(transport.request.has_value());
         CHECK(transport.request->envelope.methodCalls.front().arguments.find(
                   R"("defaultAlertsWithTime":{"reminder")") != std::string::npos);
+        // The unchanged all-day defaults are not part of the patch.
         CHECK(transport.request->envelope.methodCalls.front().arguments.find(
-                  R"("defaultAlertsWithoutTime":{})") != std::string::npos);
+                  R"("defaultAlertsWithoutTime)") == std::string::npos);
+    }
+
+    SECTION("default notification edits leave unrepresentable defaults untouched")
+    {
+        javelin::jmap::calendar::Alert legacy{
+            .id = "legacy",
+            .action = "display",
+            .triggerKind = javelin::jmap::calendar::AlertTriggerKind::Unknown,
+            .relativeTo = "start",
+            .offset = std::nullopt,
+            .when = std::nullopt,
+            .acknowledged = std::nullopt};
+        auto withLegacy = work;
+        withLegacy.defaultAlertsWithTime = {{"legacy", legacy}};
+        REQUIRE_FALSE(calendars.replaceCalendars("a1", "c1", {withLegacy}).has_value());
+
+        auto changedLegacy = legacy;
+        changedLegacy.action = "email";
+        const auto rejected = QCoro::waitFor(mutation.setCalendarDefaultAlerts(
+            settings, "a1", "a1", "work", {{"legacy", changedLegacy}}, {}));
+        REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(rejected));
+        CHECK(std::get<javelin::jmap::OperationError>(rejected).code ==
+              javelin::jmap::OperationErrorCode::InvalidUserInput);
+        CHECK_FALSE(transport.request.has_value());
+
+        const std::unordered_map<std::string, javelin::jmap::calendar::Alert> desired{
+            {"legacy", legacy},
+            {"reminder",
+             {.id = "reminder",
+              .action = "display",
+              .triggerKind = javelin::jmap::calendar::AlertTriggerKind::Offset,
+              .relativeTo = "start",
+              .offset = javelin::jmap::calendar::Duration{.value = "-PT15M"},
+              .when = std::nullopt,
+              .acknowledged = std::nullopt}},
+        };
+        transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "Calendar/set",
+                  .arguments =
+                      R"({"accountId":"a1","oldState":"c1","newState":"c2","created":{},"updated":{"work":{}},"destroyed":[],"notCreated":{},"notUpdated":{},"notDestroyed":{}})",
+                  .callId = "calendar-set-default-alerts"}},
+            .createdIds = std::nullopt,
+            .sessionState = "s2"});
+        const auto result = QCoro::waitFor(
+            mutation.setCalendarDefaultAlerts(settings, "a1", "a1", "work", desired, {}));
+        REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(result));
+        REQUIRE(transport.request.has_value());
+        const auto& arguments = transport.request->envelope.methodCalls.front().arguments;
+        INFO(arguments);
+        CHECK(arguments.find(R"("defaultAlertsWithTime/reminder":{)") != std::string::npos);
+        CHECK(arguments.find("legacy") == std::string::npos);
+        CHECK(calendarAlerts().first == desired);
     }
 
     SECTION("definitive default notification rejection restores confirmed alerts")
@@ -1153,6 +1230,7 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
                                        "a1",
                                        {.accountId = "a1",
                                         .event = event(),
+                                        .base = cachedBase(connection, "a1", event()),
                                         .operationGroupId = std::nullopt,
                                         .ifInState = std::nullopt,
                                         .materialization = std::nullopt},
@@ -1187,6 +1265,7 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
                                        "a1",
                                        {.accountId = "a1",
                                         .event = event(),
+                                        .base = cachedBase(connection, "a1", event()),
                                         .operationGroupId = std::nullopt,
                                         .ifInState = std::nullopt,
                                         .materialization = std::nullopt},
@@ -1440,12 +1519,14 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
 
     auto forbiddenEvent = event();
     forbiddenEvent.title = "Forbidden update";
-    const auto forbidden = QCoro::waitFor(mutation.update(settings, "a1",
-                                                          {.accountId = "a1",
-                                                           .event = std::move(forbiddenEvent),
-                                                           .operationGroupId = std::nullopt,
-                                                           .ifInState = std::nullopt,
-                                                           .materialization = std::nullopt}));
+    const auto forbidden =
+        QCoro::waitFor(mutation.update(settings, "a1",
+                                       {.accountId = "a1",
+                                        .event = forbiddenEvent,
+                                        .base = cachedBase(connection, "a1", forbiddenEvent),
+                                        .operationGroupId = std::nullopt,
+                                        .ifInState = std::nullopt,
+                                        .materialization = std::nullopt}));
 
     REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(forbidden));
     CHECK(std::get<javelin::jmap::OperationError>(forbidden).code ==
@@ -1528,12 +1609,14 @@ TEST_CASE("calendar mutations use the cached event state", "[jmap][calendar][ser
     uncertainEvent.title = "Uncertain";
     uncertainEvent.recurrenceRule = javelin::jmap::calendar::RecurrenceRule{};
     uncertainEvent.recurrenceRule->count = 3;
-    const auto uncertain = QCoro::waitFor(mutation.update(settings, "a1",
-                                                          {.accountId = "a1",
-                                                           .event = uncertainEvent,
-                                                           .operationGroupId = std::nullopt,
-                                                           .ifInState = std::nullopt,
-                                                           .materialization = std::nullopt}));
+    const auto uncertain =
+        QCoro::waitFor(mutation.update(settings, "a1",
+                                       {.accountId = "a1",
+                                        .event = uncertainEvent,
+                                        .base = cachedBase(connection, "a1", uncertainEvent),
+                                        .operationGroupId = std::nullopt,
+                                        .ifInState = std::nullopt,
+                                        .materialization = std::nullopt}));
     REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(uncertain));
     const auto uncertainCached = calendars.findEvent("a1", "event-1");
     REQUIRE(std::holds_alternative<std::optional<javelin::jmap::calendar::CalendarEvent>>(
@@ -1959,6 +2042,7 @@ TEST_CASE("calendar timing updates replace stale derived UTC before advancing st
                                        "a1",
                                        {.accountId = "a1",
                                         .event = updated,
+                                        .base = cachedBase(connection, "a1", updated),
                                         .operationGroupId = std::nullopt,
                                         .ifInState = std::nullopt,
                                         .materialization = std::nullopt}));
@@ -2022,6 +2106,7 @@ TEST_CASE("calendar timing updates replace stale derived UTC before advancing st
                                        "a1",
                                        {.accountId = "a1",
                                         .event = secondUpdate,
+                                        .base = cachedBase(connection, "a1", secondUpdate),
                                         .operationGroupId = std::nullopt,
                                         .ifInState = std::nullopt,
                                         .materialization = std::nullopt}));
@@ -2191,6 +2276,7 @@ TEST_CASE("moving a single event keeps exact windows readable after acceptance",
                                        "a1",
                                        {.accountId = "a1",
                                         .event = moved,
+                                        .base = cachedBase(connection, "a1", moved),
                                         .operationGroupId = std::nullopt,
                                         .ifInState = std::nullopt,
                                         .materialization = std::nullopt}));
@@ -2236,7 +2322,123 @@ TEST_CASE("moving a single event keeps exact windows readable after acceptance",
         std::get<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(other);
     REQUIRE(otherWindow.has_value());
     CHECK(otherWindow->freshness == javelin::jmap::cache::CalendarWindowFreshness::Stale);
-    CHECK(otherWindow->window.eventState == "event-state");
+    // Its state is cleared so that no later token can make the old membership look current.
+    CHECK(otherWindow->window.eventState.empty());
+}
+
+TEST_CASE("creating a single event keeps exact windows readable after acceptance",
+          "[jmap][calendar][service][mutation][timing]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open(
+        {.connectionName = QStringLiteral("calendar-create-window-advance"),
+         .databasePath = directory.filePath(QStringLiteral("cache.sqlite3"))});
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    javelin::jmap::cache::SessionRepository sessions{connection};
+    REQUIRE_FALSE(sessions.replace("a1", session()).has_value());
+
+    javelin::jmap::cache::CalendarRepository calendars{connection};
+    REQUIRE_FALSE(calendars
+                      .replaceCalendars(
+                          "a1", "calendar-state",
+                          {javelin::jmap::calendar::Calendar{.accountId = "a1",
+                                                             .id = "work",
+                                                             .name = "Work",
+                                                             .description = std::nullopt,
+                                                             .color = std::nullopt,
+                                                             .sortOrder = 0,
+                                                             .isSubscribed = true,
+                                                             .isVisible = true,
+                                                             .isDefault = true,
+                                                             .timeZone = std::nullopt,
+                                                             .defaultAlertsWithTime = {},
+                                                             .defaultAlertsWithoutTime = {},
+                                                             .myRights = {.mayReadFreeBusy = true,
+                                                                          .mayReadItems = true,
+                                                                          .mayWriteAll = true,
+                                                                          .mayWriteOwn = true,
+                                                                          .mayUpdatePrivate = true,
+                                                                          .mayRSVP = true,
+                                                                          .mayShare = false,
+                                                                          .mayDelete = false}}})
+                      .has_value());
+
+    const javelin::jmap::calendar::TimeZoneId zone{.value = "Pacific/Auckland"};
+    const javelin::jmap::calendar::TimeZoneId otherZone{.value = "Etc/UTC"};
+    const javelin::jmap::calendar::VisibleInterval november{
+        .start = {.value = "2026-10-26T00:00:00"},
+        .end = {.value = "2026-12-07T00:00:00"},
+    };
+    for (const auto& displayZone : {zone, otherZone})
+        REQUIRE_FALSE(calendars
+                          .reconcileWindow({
+                              .accountId = "a1",
+                              .start = november.start,
+                              .end = november.end,
+                              .displayTimeZone = displayZone,
+                              .queryState = "query-state",
+                              .eventState = "event-state",
+                              .events = {},
+                              .occurrences = {},
+                          })
+                          .has_value());
+
+    FakeMethodTransport transport;
+    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
+        .methodResponses =
+            {{.name = "CalendarEvent/set",
+              .arguments =
+                  R"({"accountId":"a1","oldState":"event-state","newState":"event-state-2","created":{"event":{"id":"event-2"}},"updated":{},"destroyed":[],"notCreated":{},"notUpdated":{},"notDestroyed":{}})",
+              .callId = "calendar-event-set"}},
+        .createdIds = std::nullopt,
+        .sessionState = "session-create"});
+    javelin::jmap::calendar::CalendarCacheReader reader{connection};
+    javelin::jmap::calendar::CalendarProtocolClient protocol{connection, transport};
+    javelin::jmap::calendar::CalendarSyncEngine sync{connection, protocol};
+    javelin::jmap::calendar::CalendarMutationEngine mutation{connection, protocol, sync, reader};
+
+    auto single = event();
+    single.id.clear();
+    single.uid = "uid-single-create";
+    single.start = {.value = "2026-11-23T09:00:00"};
+    const auto created =
+        QCoro::waitFor(mutation.create({.sessionUrl = "https://example.test/.well-known/jmap",
+                                        .loginEmail = "alice@example.test",
+                                        .apiKey = "secret"},
+                                       "a1",
+                                       {.accountId = "a1",
+                                        .event = std::move(single),
+                                        .operationGroupId = std::nullopt,
+                                        .ifInState = std::nullopt,
+                                        .materialization = std::nullopt}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(created));
+    const auto& committed = std::get<javelin::jmap::calendar::CommittedMutation>(created);
+    CHECK(committed.createdId == std::optional<std::string>{"event-2"});
+    CHECK_FALSE(committed.receipt.incompleteMaterialization);
+    CHECK(transport.requests.size() == 1);
+
+    const auto visible =
+        javelin::test::loadCurrentWindow(calendars, "a1", november.start, november.end, zone);
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::CalendarWindow>>(visible));
+    const auto& visibleWindow =
+        std::get<std::optional<javelin::jmap::cache::CalendarWindow>>(visible);
+    REQUIRE(visibleWindow.has_value());
+    CHECK(visibleWindow->eventState == "event-state-2");
+    REQUIRE(visibleWindow->occurrences.size() == 1);
+    CHECK(visibleWindow->occurrences.front().eventId == "event-2");
+
+    // Membership in another display time zone was not recomputed, so that window stays stale.
+    const auto other = calendars.loadCachedWindow("a1", november.start, november.end, otherZone);
+    REQUIRE(
+        std::holds_alternative<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(other));
+    const auto& otherWindow =
+        std::get<std::optional<javelin::jmap::cache::CachedCalendarWindow>>(other);
+    REQUIRE(otherWindow.has_value());
+    CHECK(otherWindow->freshness == javelin::jmap::cache::CalendarWindowFreshness::Stale);
 }
 
 TEST_CASE("calendar event changes rematerialize the visible range in its display timezone",
@@ -2384,9 +2586,8 @@ TEST_CASE("calendar event changes rematerialize the visible range in its display
     const auto& baseGet = transport.requests[3].envelope.methodCalls[0];
     CHECK(baseGet.name == "CalendarEvent/get");
     CHECK(baseGet.callId == "calendar-base-event-get");
-    CHECK(requestsProperty(baseGet, "recurrenceOverrides"));
-    CHECK_FALSE(requestsProperty(baseGet, "utcStart"));
-    CHECK_FALSE(requestsProperty(baseGet, "utcEnd"));
+    // Base events are read with every stored property, which excludes the computed UTC times.
+    CHECK_FALSE(requestsProperty(baseGet, "properties"));
     const auto& baseTimingGet = transport.requests[3].envelope.methodCalls[1];
     CHECK(baseTimingGet.name == "CalendarEvent/get");
     CHECK(baseTimingGet.callId == "calendar-base-event-get-timing");
@@ -2484,18 +2685,8 @@ TEST_CASE("calendar event state mismatch refreshes rebases and retries",
               .callId = "calendar-event-set"}},
         .createdIds = std::nullopt,
         .sessionState = "session-mismatch"});
-    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
-        .methodResponses =
-            {{.name = "Calendar/changes",
-              .arguments =
-                  R"({"accountId":"a1","oldState":"calendar-state-1","newState":"calendar-state-1","hasMoreChanges":false,"created":[],"updated":[],"destroyed":[]})",
-              .callId = "calendar-changes"},
-             {.name = "CalendarEvent/changes",
-              .arguments =
-                  R"({"accountId":"a1","oldState":"event-state-1","newState":"event-state-2","hasMoreChanges":false,"created":[],"updated":["event-1"],"destroyed":[]})",
-              .callId = "calendar-event-changes"}},
-        .createdIds = std::nullopt,
-        .sessionState = "session-refresh-changes"});
+    // The edit stays projected while it is retried, so the refresh reads the whole visible range
+    // rather than trusting CalendarEvent/changes over a cache that shows the projection.
     transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
         .methodResponses =
             {{.name = "Calendar/get",
@@ -2529,6 +2720,15 @@ TEST_CASE("calendar event state mismatch refreshes rebases and retries",
                   .callId = "calendar-base-event-get"}},
             .createdIds = std::nullopt,
             .sessionState = "session-refresh-base-get"}));
+    transport.results.push_back(
+        javelin::test::withCalendarEventTimings(javelin::jmap::api::ResponseEnvelope{
+            .methodResponses =
+                {{.name = "CalendarEvent/get",
+                  .arguments =
+                      R"({"accountId":"a1","state":"event-state-2","list":[{"@type":"Event","id":"event-1","uid":"uid-1","calendarIds":{"work":true},"title":"Remote title","start":"2026-07-13T09:00:00","duration":"PT1H","timeZone":"Pacific/Auckland","showWithoutTime":false,"isDraft":false,"isOrigin":true,"useDefaultAlerts":false}],"notFound":[]})",
+                  .callId = "calendar-history-get"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-confirmed-base"}));
     transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
         .methodResponses =
             {{.name = "CalendarEvent/set",
@@ -2551,7 +2751,8 @@ TEST_CASE("calendar event state mismatch refreshes rebases and retries",
                                         .apiKey = "secret"},
                                        "a1",
                                        {.accountId = "a1",
-                                        .event = std::move(requested),
+                                        .event = requested,
+                                        .base = cachedBase(connection, "a1", requested),
                                         .operationGroupId = std::nullopt,
                                         .ifInState = std::nullopt,
                                         .materialization = std::nullopt},
@@ -2561,15 +2762,13 @@ TEST_CASE("calendar event state mismatch refreshes rebases and retries",
     REQUIRE(transport.requests.size() == 6);
     CHECK(transport.requests[0].envelope.methodCalls.front().arguments.find(
               R"("ifInState":"event-state-1")") != std::string::npos);
-    REQUIRE(transport.requests[1].envelope.methodCalls.size() == 2);
-    CHECK(transport.requests[1].envelope.methodCalls[0].name == "Calendar/changes");
-    CHECK(transport.requests[1].envelope.methodCalls[1].name == "CalendarEvent/changes");
-    REQUIRE(transport.requests[2].envelope.methodCalls.size() == 3);
-    CHECK(transport.requests[2].envelope.methodCalls[0].name == "Calendar/get");
-    CHECK(transport.requests[2].envelope.methodCalls[1].name == "CalendarEvent/query");
-    CHECK(transport.requests[2].envelope.methodCalls[2].name == "CalendarEvent/query");
+    REQUIRE(transport.requests[1].envelope.methodCalls.size() == 3);
+    CHECK(transport.requests[1].envelope.methodCalls[0].name == "Calendar/get");
+    CHECK(transport.requests[1].envelope.methodCalls[1].name == "CalendarEvent/query");
+    CHECK(transport.requests[1].envelope.methodCalls[2].name == "CalendarEvent/query");
+    CHECK(transport.requests[2].envelope.methodCalls.front().name == "CalendarEvent/get");
     CHECK(transport.requests[3].envelope.methodCalls.front().name == "CalendarEvent/get");
-    CHECK(transport.requests[4].envelope.methodCalls.front().name == "CalendarEvent/get");
+    CHECK(transport.requests[4].envelope.methodCalls.front().callId == "calendar-history-get");
     const auto& retryArguments = transport.requests[5].envelope.methodCalls.front().arguments;
     CHECK(retryArguments.find(R"("ifInState":"event-state-2")") != std::string::npos);
     CHECK(retryArguments.find(R"("useDefaultAlerts":true)") != std::string::npos);
@@ -2599,6 +2798,248 @@ TEST_CASE("calendar event state mismatch refreshes rebases and retries",
         [](const auto& record)
         { return record.status == javelin::jmap::sync::MutationStatus::Unknown; }));
     CHECK(projectionNotifications >= 2);
+}
+
+TEST_CASE("calendar event edits stay projected across repeated state mismatches",
+          "[jmap][calendar][service][state-mismatch]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open(
+        {.connectionName = QStringLiteral("calendar-repeated-state-mismatch"),
+         .databasePath = directory.filePath(QStringLiteral("cache.sqlite3"))});
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    javelin::jmap::cache::SessionRepository sessions{connection};
+    REQUIRE_FALSE(sessions.replace("a1", session()).has_value());
+
+    javelin::jmap::cache::CalendarRepository calendars{connection};
+    const javelin::jmap::calendar::Calendar work{
+        .accountId = "a1",
+        .id = "work",
+        .name = "Work",
+        .description = std::nullopt,
+        .color = std::nullopt,
+        .sortOrder = 0,
+        .isSubscribed = true,
+        .isVisible = true,
+        .isDefault = true,
+        .timeZone = std::nullopt,
+        .defaultAlertsWithTime = {},
+        .defaultAlertsWithoutTime = {},
+        .myRights = {.mayReadFreeBusy = true,
+                     .mayReadItems = true,
+                     .mayWriteAll = true,
+                     .mayWriteOwn = true,
+                     .mayUpdatePrivate = true,
+                     .mayRSVP = true,
+                     .mayShare = false,
+                     .mayDelete = false},
+    };
+    REQUIRE_FALSE(calendars.replaceCalendars("a1", "calendar-state-1", {work}).has_value());
+    auto original = event();
+    original.title = "Original title";
+    original.useDefaultAlerts = false;
+    REQUIRE_FALSE(
+        calendars
+            .reconcileWindow({.accountId = "a1",
+                              .start = {.value = "2026-06-29T00:00:00"},
+                              .end = {.value = "2026-08-10T00:00:00"},
+                              .displayTimeZone = {.value = "Pacific/Auckland"},
+                              .queryState = "query-state-1",
+                              .eventState = "event-state-1",
+                              .events = {original},
+                              .occurrences = {{.accountId = "a1",
+                                               .id = "event-1",
+                                               .eventId = "event-1",
+                                               .recurrenceId = std::nullopt,
+                                               .localStart = original.start,
+                                               .localEnd = {.value = "2026-07-13T10:00:00"},
+                                               .utcStart = std::nullopt,
+                                               .utcEnd = std::nullopt,
+                                               .allDay = false}}})
+            .has_value());
+
+    // A server whose event changes remotely before each of the first two writes.
+    int serverVersion = 1;
+    int setAttempts = 0;
+    std::vector<std::string> ifInStates;
+    std::vector<int> observedTokens;
+    const auto serverState = [&serverVersion]
+    { return QStringLiteral("event-state-%1").arg(serverVersion); };
+    const auto serverEvent = [&serverVersion]
+    {
+        return QJsonObject{
+            {QStringLiteral("@type"), QStringLiteral("Event")},
+            {QStringLiteral("id"), QStringLiteral("event-1")},
+            {QStringLiteral("uid"), QStringLiteral("uid-1")},
+            {QStringLiteral("calendarIds"), QJsonObject{{QStringLiteral("work"), true}}},
+            {QStringLiteral("title"), QStringLiteral("Remote title %1").arg(serverVersion)},
+            {QStringLiteral("start"), QStringLiteral("2026-07-13T09:00:00")},
+            {QStringLiteral("duration"), QStringLiteral("PT1H")},
+            {QStringLiteral("timeZone"), QStringLiteral("Pacific/Auckland")},
+            {QStringLiteral("showWithoutTime"), false},
+            {QStringLiteral("isDraft"), false},
+            {QStringLiteral("isOrigin"), true},
+            {QStringLiteral("useDefaultAlerts"), false},
+        };
+    };
+    const auto json = [](const QJsonObject& object)
+    { return QJsonDocument{object}.toJson(QJsonDocument::Compact).toStdString(); };
+    const auto argument = [](const std::string& arguments, const QString& key)
+    {
+        return QJsonDocument::fromJson(QByteArray::fromStdString(arguments))
+            .object()
+            .value(key)
+            .toString();
+    };
+    const auto tokenNumber = [](const std::optional<std::string>& token)
+    {
+        constexpr std::string_view prefix = "event-state-";
+        return token && token->starts_with(prefix) ? std::stoi(token->substr(prefix.size())) : 0;
+    };
+
+    FakeMethodTransport transport;
+    transport.respond = [&](const javelin::jmap::api::JmapMethodRequest& request)
+        -> javelin::jmap::api::JmapMethodTransportResult
+    {
+        // Every server round trip happens after the edit was projected; it stays visible.
+        const auto cached = calendars.findEvent("a1", "event-1");
+        REQUIRE(
+            std::holds_alternative<std::optional<javelin::jmap::calendar::CalendarEvent>>(cached));
+        const auto& cachedEvent =
+            std::get<std::optional<javelin::jmap::calendar::CalendarEvent>>(cached);
+        REQUIRE(cachedEvent.has_value());
+        CHECK(cachedEvent->useDefaultAlerts);
+        const auto token = calendars.stateToken("a1", "CalendarEvent");
+        REQUIRE(std::holds_alternative<std::optional<std::string>>(token));
+        observedTokens.push_back(tokenNumber(std::get<std::optional<std::string>>(token)));
+
+        javelin::jmap::api::ResponseEnvelope envelope{
+            .methodResponses = {}, .createdIds = std::nullopt, .sessionState = "session-1"};
+        for (const auto& call : request.envelope.methodCalls)
+        {
+            QJsonObject response{{QStringLiteral("accountId"), QStringLiteral("a1")}};
+            std::string name = call.name;
+            if (call.name == "CalendarEvent/set")
+            {
+                ifInStates.push_back(
+                    argument(call.arguments, QStringLiteral("ifInState")).toStdString());
+                if (setAttempts++ < 2)
+                {
+                    ++serverVersion;
+                    name = "error";
+                    response = {{QStringLiteral("type"), QStringLiteral("stateMismatch")}};
+                }
+                else
+                {
+                    response.insert(QStringLiteral("oldState"), serverState());
+                    ++serverVersion;
+                    response.insert(QStringLiteral("newState"), serverState());
+                    response.insert(QStringLiteral("updated"),
+                                    QJsonObject{{QStringLiteral("event-1"), QJsonValue{}}});
+                    for (const auto* key : {"created", "notCreated", "notUpdated", "notDestroyed"})
+                        response.insert(QString::fromLatin1(key), QJsonObject{});
+                    response.insert(QStringLiteral("destroyed"), QJsonArray{});
+                }
+            }
+            else if (call.name == "Calendar/changes")
+            {
+                response.insert(QStringLiteral("oldState"), QStringLiteral("calendar-state-1"));
+                response.insert(QStringLiteral("newState"), QStringLiteral("calendar-state-1"));
+                response.insert(QStringLiteral("hasMoreChanges"), false);
+                for (const auto* key : {"created", "updated", "destroyed"})
+                    response.insert(QString::fromLatin1(key), QJsonArray{});
+            }
+            else if (call.name == "CalendarEvent/changes")
+            {
+                const auto since = argument(call.arguments, QStringLiteral("sinceState"));
+                response.insert(QStringLiteral("oldState"), since);
+                response.insert(QStringLiteral("newState"), serverState());
+                response.insert(QStringLiteral("hasMoreChanges"), false);
+                response.insert(QStringLiteral("created"), QJsonArray{});
+                response.insert(QStringLiteral("updated"),
+                                since == serverState() ? QJsonArray{}
+                                                       : QJsonArray{QStringLiteral("event-1")});
+                response.insert(QStringLiteral("destroyed"), QJsonArray{});
+            }
+            else if (call.name == "Calendar/get")
+            {
+                response =
+                    QJsonDocument::fromJson(
+                        R"({"accountId":"a1","state":"calendar-state-1","list":[{"id":"work","name":"Work","isSubscribed":true,"isVisible":true,"isDefault":true,"myRights":{"mayReadFreeBusy":true,"mayReadItems":true,"mayWriteAll":true,"mayWriteOwn":true,"mayUpdatePrivate":true,"mayRSVP":true,"mayShare":false,"mayDelete":false}}],"notFound":[]})")
+                        .object();
+            }
+            else if (call.name == "CalendarEvent/query")
+            {
+                response.insert(QStringLiteral("queryState"),
+                                QString{QStringLiteral("query-") + serverState()});
+                response.insert(QStringLiteral("canCalculateChanges"), false);
+                response.insert(QStringLiteral("position"), 0);
+                response.insert(QStringLiteral("ids"), QJsonArray{QStringLiteral("event-1")});
+                response.insert(QStringLiteral("total"), 1);
+            }
+            else if (call.name == "CalendarEvent/get")
+            {
+                response.insert(QStringLiteral("state"), serverState());
+                const bool timing = call.callId.ends_with("-timing");
+                response.insert(QStringLiteral("list"),
+                                QJsonArray{timing ? QJsonObject{{QStringLiteral("id"),
+                                                                 QStringLiteral("event-1")}}
+                                                  : serverEvent()});
+                response.insert(QStringLiteral("notFound"), QJsonArray{});
+            }
+            else
+                FAIL("Unexpected method " << call.name);
+            envelope.methodResponses.push_back(
+                {.name = std::move(name), .arguments = json(response), .callId = call.callId});
+        }
+        return envelope;
+    };
+
+    javelin::jmap::calendar::CalendarCacheReader reader{connection};
+    javelin::jmap::calendar::CalendarProtocolClient protocol{connection, transport};
+    javelin::jmap::calendar::CalendarSyncEngine sync{connection, protocol};
+    javelin::jmap::calendar::CalendarMutationEngine mutation{connection, protocol, sync, reader};
+    auto requested = original;
+    requested.useDefaultAlerts = true;
+    const auto result =
+        QCoro::waitFor(mutation.update({.sessionUrl = "https://example.test/.well-known/jmap",
+                                        .loginEmail = "alice@example.test",
+                                        .apiKey = "secret"},
+                                       "a1",
+                                       {.accountId = "a1",
+                                        .event = requested,
+                                        .base = cachedBase(connection, "a1", requested),
+                                        .operationGroupId = std::nullopt,
+                                        .ifInState = std::nullopt,
+                                        .materialization = std::nullopt},
+                                       {}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(result));
+    CHECK(setAttempts == 3);
+    CHECK(ifInStates ==
+          std::vector<std::string>{"event-state-1", "event-state-2", "event-state-3"});
+    // The cached state token only ever moves forward.
+    CHECK(std::ranges::is_sorted(observedTokens));
+
+    const auto cached = calendars.findEvent("a1", "event-1");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::calendar::CalendarEvent>>(cached));
+    const auto& cachedEvent =
+        std::get<std::optional<javelin::jmap::calendar::CalendarEvent>>(cached);
+    REQUIRE(cachedEvent.has_value());
+    CHECK(cachedEvent->title == "Remote title 3");
+    CHECK(cachedEvent->useDefaultAlerts);
+    const auto state = calendars.stateToken("a1", "CalendarEvent");
+    REQUIRE(std::holds_alternative<std::optional<std::string>>(state));
+    CHECK(std::get<std::optional<std::string>>(state) ==
+          std::optional<std::string>{"event-state-4"});
+    javelin::jmap::calendar::CalendarMutationJournal journal{connection, calendars};
+    const auto active = journal.listActive("a1");
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::calendar::CalendarMutationRecord>>(
+        active));
+    CHECK(std::get<std::vector<javelin::jmap::calendar::CalendarMutationRecord>>(active).empty());
 }
 
 TEST_CASE("calendar mutation materialization never drops an unmappable cached event",
@@ -2715,6 +3156,7 @@ TEST_CASE("calendar mutation materialization never drops an unmappable cached ev
                         "a1",
                         {.accountId = "a1",
                          .event = first,
+                         .base = cachedBase(connection, "a1", first),
                          .operationGroupId = std::nullopt,
                          .ifInState = std::nullopt,
                          .materialization = javelin::jmap::calendar::CalendarRangeMaterialization{
@@ -3498,12 +3940,14 @@ TEST_CASE("calendar invitation responses use participant identities and RSVP rig
     {
         auto renamed = invitation;
         renamed.title = "Not my meeting";
-        const auto forbidden = QCoro::waitFor(mutation.update(settings, "a1",
-                                                              {.accountId = "a1",
-                                                               .event = renamed,
-                                                               .operationGroupId = std::nullopt,
-                                                               .ifInState = std::nullopt,
-                                                               .materialization = std::nullopt}));
+        const auto forbidden =
+            QCoro::waitFor(mutation.update(settings, "a1",
+                                           {.accountId = "a1",
+                                            .event = renamed,
+                                            .base = cachedBase(connection, "a1", renamed),
+                                            .operationGroupId = std::nullopt,
+                                            .ifInState = std::nullopt,
+                                            .materialization = std::nullopt}));
         REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(forbidden));
         CHECK(std::get<javelin::jmap::OperationError>(forbidden).code ==
               javelin::jmap::OperationErrorCode::PermissionDenied);
@@ -3520,19 +3964,21 @@ TEST_CASE("calendar invitation responses use participant identities and RSVP rig
         });
         auto privateUpdate = invitation;
         privateUpdate.useDefaultAlerts = true;
-        const auto allowed = QCoro::waitFor(mutation.update(settings, "a1",
-                                                            {.accountId = "a1",
-                                                             .event = std::move(privateUpdate),
-                                                             .operationGroupId = std::nullopt,
-                                                             .ifInState = std::nullopt,
-                                                             .materialization = std::nullopt}));
+        const auto allowed =
+            QCoro::waitFor(mutation.update(settings, "a1",
+                                           {.accountId = "a1",
+                                            .event = privateUpdate,
+                                            .base = cachedBase(connection, "a1", privateUpdate),
+                                            .operationGroupId = std::nullopt,
+                                            .ifInState = std::nullopt,
+                                            .materialization = std::nullopt}));
         REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(allowed));
         REQUIRE(transport.requests.size() == 1);
         CHECK(transport.requests.front().envelope.methodCalls.front().arguments.find(
                   R"("useDefaultAlerts":true)") != std::string::npos);
     }
 
-    SECTION("a non-origin event owned by the configured identity remains editable")
+    SECTION("a non-origin event owned by the configured identity permits only per-user edits")
     {
         auto owned = invitation;
         owned.attendees.front().email = "alice@example.test";
@@ -3573,20 +4019,24 @@ TEST_CASE("calendar invitation responses use participant identities and RSVP rig
         });
         owned.title = "My renamed meeting";
 
-        const auto result = QCoro::waitFor(mutation.update(settings, "a1",
-                                                           {.accountId = "a1",
-                                                            .event = std::move(owned),
-                                                            .operationGroupId = std::nullopt,
-                                                            .ifInState = std::nullopt,
-                                                            .materialization = std::nullopt}));
+        const auto result =
+            QCoro::waitFor(mutation.update(settings, "a1",
+                                           {.accountId = "a1",
+                                            .event = owned,
+                                            .base = cachedBase(connection, "a1", owned),
+                                            .operationGroupId = std::nullopt,
+                                            .ifInState = std::nullopt,
+                                            .materialization = std::nullopt}));
 
-        REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(result));
-        REQUIRE(transport.requests.size() == 1);
-        CHECK(transport.requests.front().envelope.methodCalls.front().arguments.find(
-                  R"("title":"My renamed meeting")") != std::string::npos);
+        // draft-ietf-jmap-calendars-26 §5.9: the server does not route the organizer's
+        // scheduling messages to this account, so only per-user properties may change.
+        REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+        CHECK(std::get<javelin::jmap::OperationError>(result).code ==
+              javelin::jmap::OperationErrorCode::PermissionDenied);
+        CHECK(transport.requests.empty());
     }
 
-    SECTION("a non-origin ownerless event remains editable with mayWriteOwn")
+    SECTION("a non-origin ownerless event permits only per-user edits")
     {
         auto ownerless = invitation;
         ownerless.attendees.clear();
@@ -3625,15 +4075,19 @@ TEST_CASE("calendar invitation responses use participant identities and RSVP rig
         });
         ownerless.title = "Renamed ownerless event";
 
-        const auto result = QCoro::waitFor(mutation.update(settings, "a1",
-                                                           {.accountId = "a1",
-                                                            .event = std::move(ownerless),
-                                                            .operationGroupId = std::nullopt,
-                                                            .ifInState = std::nullopt,
-                                                            .materialization = std::nullopt}));
+        const auto result =
+            QCoro::waitFor(mutation.update(settings, "a1",
+                                           {.accountId = "a1",
+                                            .event = ownerless,
+                                            .base = cachedBase(connection, "a1", ownerless),
+                                            .operationGroupId = std::nullopt,
+                                            .ifInState = std::nullopt,
+                                            .materialization = std::nullopt}));
 
-        REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(result));
-        REQUIRE(transport.requests.size() == 1);
+        REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+        CHECK(std::get<javelin::jmap::OperationError>(result).code ==
+              javelin::jmap::OperationErrorCode::PermissionDenied);
+        CHECK(transport.requests.empty());
     }
 }
 
@@ -3779,12 +4233,14 @@ TEST_CASE("recurring calendar updates preserve materialized occurrences without 
         .sessionUrl = "https://example.test/.well-known/jmap",
         .loginEmail = "alice@example.test",
         .apiKey = "secret"};
-    const auto result = QCoro::waitFor(mutation.update(settings, "a1",
-                                                       {.accountId = "a1",
-                                                        .event = acknowledged,
-                                                        .operationGroupId = std::nullopt,
-                                                        .ifInState = std::nullopt,
-                                                        .materialization = std::nullopt}));
+    const auto result =
+        QCoro::waitFor(mutation.update(settings, "a1",
+                                       {.accountId = "a1",
+                                        .event = acknowledged,
+                                        .base = cachedBase(connection, "a1", acknowledged),
+                                        .operationGroupId = std::nullopt,
+                                        .ifInState = std::nullopt,
+                                        .materialization = std::nullopt}));
 
     REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(result));
     assertOccurrencesPreserved();
@@ -3809,13 +4265,14 @@ TEST_CASE("recurring calendar updates preserve materialized occurrences without 
     auto rejectedAcknowledgement = acknowledged;
     rejectedAcknowledgement.alerts.at("reminder").acknowledged =
         javelin::jmap::calendar::UtcInstant{.value = "2026-09-01T14:00:00Z"};
-    const auto rejected =
-        QCoro::waitFor(mutation.update(settings, "a1",
-                                       {.accountId = "a1",
-                                        .event = std::move(rejectedAcknowledgement),
-                                        .operationGroupId = std::nullopt,
-                                        .ifInState = std::nullopt,
-                                        .materialization = std::nullopt}));
+    const auto rejected = QCoro::waitFor(
+        mutation.update(settings, "a1",
+                        {.accountId = "a1",
+                         .event = rejectedAcknowledgement,
+                         .base = cachedBase(connection, "a1", rejectedAcknowledgement),
+                         .operationGroupId = std::nullopt,
+                         .ifInState = std::nullopt,
+                         .materialization = std::nullopt}));
 
     REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(rejected));
     CHECK(std::get<javelin::jmap::OperationError>(rejected).code ==
@@ -3842,13 +4299,14 @@ TEST_CASE("recurring calendar updates preserve materialized occurrences without 
     transport.beforeReturn = assertOccurrencesPreserved;
     auto rejectedRecurrenceRemoval = *restoredEvent;
     rejectedRecurrenceRemoval.recurrenceRule.reset();
-    const auto recurrenceRejected =
-        QCoro::waitFor(mutation.update(settings, "a1",
-                                       {.accountId = "a1",
-                                        .event = std::move(rejectedRecurrenceRemoval),
-                                        .operationGroupId = std::nullopt,
-                                        .ifInState = std::nullopt,
-                                        .materialization = std::nullopt}));
+    const auto recurrenceRejected = QCoro::waitFor(
+        mutation.update(settings, "a1",
+                        {.accountId = "a1",
+                         .event = rejectedRecurrenceRemoval,
+                         .base = cachedBase(connection, "a1", rejectedRecurrenceRemoval),
+                         .operationGroupId = std::nullopt,
+                         .ifInState = std::nullopt,
+                         .materialization = std::nullopt}));
 
     REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(recurrenceRejected));
     CHECK(std::get<javelin::jmap::OperationError>(recurrenceRejected).code ==
@@ -3879,12 +4337,14 @@ TEST_CASE("recurring calendar updates preserve materialized occurrences without 
     transport.beforeReturn = assertOccurrencesPreserved;
     auto shiftedRecurring = *recurrenceRestoredEvent;
     shiftedRecurring.start = {.value = "2026-01-08T03:20:00"};
-    const auto shifted = QCoro::waitFor(mutation.update(settings, "a1",
-                                                        {.accountId = "a1",
-                                                         .event = std::move(shiftedRecurring),
-                                                         .operationGroupId = std::nullopt,
-                                                         .ifInState = std::nullopt,
-                                                         .materialization = std::nullopt}));
+    const auto shifted =
+        QCoro::waitFor(mutation.update(settings, "a1",
+                                       {.accountId = "a1",
+                                        .event = shiftedRecurring,
+                                        .base = cachedBase(connection, "a1", shiftedRecurring),
+                                        .operationGroupId = std::nullopt,
+                                        .ifInState = std::nullopt,
+                                        .materialization = std::nullopt}));
 
     REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(shifted));
     CHECK(std::get<javelin::jmap::calendar::CommittedMutation>(shifted)
@@ -3918,12 +4378,14 @@ TEST_CASE("recurring calendar updates preserve materialized occurrences without 
     };
     auto stoppedRecurring = *shiftedBaseEvent;
     stoppedRecurring.recurrenceRule.reset();
-    const auto stopped = QCoro::waitFor(mutation.update(settings, "a1",
-                                                        {.accountId = "a1",
-                                                         .event = std::move(stoppedRecurring),
-                                                         .operationGroupId = std::nullopt,
-                                                         .ifInState = std::nullopt,
-                                                         .materialization = std::nullopt}));
+    const auto stopped =
+        QCoro::waitFor(mutation.update(settings, "a1",
+                                       {.accountId = "a1",
+                                        .event = stoppedRecurring,
+                                        .base = cachedBase(connection, "a1", stoppedRecurring),
+                                        .operationGroupId = std::nullopt,
+                                        .ifInState = std::nullopt,
+                                        .materialization = std::nullopt}));
 
     REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(stopped));
     CHECK_FALSE(std::get<javelin::jmap::calendar::CommittedMutation>(stopped)
@@ -3986,12 +4448,14 @@ TEST_CASE("recurring calendar updates preserve materialized occurrences without 
     };
     auto supersededRemoval = recurring;
     supersededRemoval.recurrenceRule.reset();
-    const auto superseded = QCoro::waitFor(mutation.update(settings, "a1",
-                                                           {.accountId = "a1",
-                                                            .event = std::move(supersededRemoval),
-                                                            .operationGroupId = std::nullopt,
-                                                            .ifInState = std::nullopt,
-                                                            .materialization = std::nullopt}));
+    const auto superseded =
+        QCoro::waitFor(mutation.update(settings, "a1",
+                                       {.accountId = "a1",
+                                        .event = supersededRemoval,
+                                        .base = cachedBase(connection, "a1", supersededRemoval),
+                                        .operationGroupId = std::nullopt,
+                                        .ifInState = std::nullopt,
+                                        .materialization = std::nullopt}));
 
     REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(superseded));
     assertOccurrencesPreserved();
@@ -4176,4 +4640,114 @@ TEST_CASE("calendar refresh recovers a recurring base omitted by the bounded bas
           std::string::npos);
     CHECK(transport.requests[3].envelope.methodCalls.front().arguments.find(R"("before")") ==
           std::string::npos);
+}
+
+TEST_CASE("calendar edits send only the editor's changes over a concurrent refresh",
+          "[jmap][calendar][service]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open(
+        {.connectionName = QStringLiteral("calendar-service-edit-base"),
+         .databasePath = directory.filePath(QStringLiteral("cache.sqlite3"))});
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    javelin::jmap::cache::SessionRepository sessions{connection};
+    if (const auto error = sessions.replace("a1", session()))
+        FAIL(error->message.toStdString());
+
+    javelin::jmap::cache::CalendarRepository calendars{connection};
+    REQUIRE_FALSE(calendars
+                      .replaceCalendars(
+                          "a1", "calendar-state-1",
+                          {javelin::jmap::calendar::Calendar{.accountId = "a1",
+                                                             .id = "work",
+                                                             .name = "Work",
+                                                             .description = std::nullopt,
+                                                             .color = std::nullopt,
+                                                             .sortOrder = 0,
+                                                             .isSubscribed = true,
+                                                             .isVisible = true,
+                                                             .isDefault = true,
+                                                             .timeZone = std::nullopt,
+                                                             .defaultAlertsWithTime = {},
+                                                             .defaultAlertsWithoutTime = {},
+                                                             .myRights = {.mayReadFreeBusy = true,
+                                                                          .mayReadItems = true,
+                                                                          .mayWriteAll = true,
+                                                                          .mayWriteOwn = true,
+                                                                          .mayUpdatePrivate = true,
+                                                                          .mayRSVP = true,
+                                                                          .mayShare = false,
+                                                                          .mayDelete = false}}})
+                      .has_value());
+
+    // The editor opened on "Old"; a refresh then cached the organiser's rename to "Remote".
+    auto base = event();
+    base.title = "Old";
+    base.description = "d";
+    auto refreshed = base;
+    refreshed.title = "Remote";
+    REQUIRE_FALSE(
+        calendars
+            .reconcileWindow({.accountId = "a1",
+                              .start = {.value = "2026-06-29T00:00:00"},
+                              .end = {.value = "2026-08-10T00:00:00"},
+                              .displayTimeZone = {.value = "Pacific/Auckland"},
+                              .queryState = "query-state-1",
+                              .eventState = "event-state-2",
+                              .events = {refreshed},
+                              .occurrences = {{.accountId = "a1",
+                                               .id = "event-1",
+                                               .eventId = "event-1",
+                                               .recurrenceId = std::nullopt,
+                                               .localStart = {.value = "2026-07-13T09:00:00"},
+                                               .localEnd = {.value = "2026-07-13T10:00:00"},
+                                               .utcStart = std::nullopt,
+                                               .utcEnd = std::nullopt,
+                                               .allDay = false}}})
+            .has_value());
+
+    FakeMethodTransport transport;
+    transport.results.push_back(javelin::jmap::api::ResponseEnvelope{
+        .methodResponses =
+            {{.name = "CalendarEvent/set",
+              .arguments =
+                  R"({"accountId":"a1","oldState":"event-state-2","newState":"event-state-3","created":{},"updated":{"event-1":null},"destroyed":[],"notCreated":{},"notUpdated":{},"notDestroyed":{}})",
+              .callId = "calendar-event-set"}},
+        .createdIds = std::nullopt,
+        .sessionState = "session-2"});
+    javelin::jmap::calendar::CalendarCacheReader reader{connection};
+    javelin::jmap::calendar::CalendarProtocolClient protocol{connection, transport};
+    javelin::jmap::calendar::CalendarSyncEngine sync{connection, protocol};
+    javelin::jmap::calendar::CalendarMutationEngine mutation{connection, protocol, sync, reader};
+
+    auto edited = base;
+    edited.description = "edited";
+    const auto result =
+        QCoro::waitFor(mutation.update({.sessionUrl = "https://example.test/.well-known/jmap",
+                                        .loginEmail = "alice@example.test",
+                                        .apiKey = "secret"},
+                                       "a1",
+                                       {.accountId = "a1",
+                                        .event = edited,
+                                        .base = base,
+                                        .operationGroupId = std::nullopt,
+                                        .ifInState = std::nullopt,
+                                        .materialization = std::nullopt}));
+
+    REQUIRE(std::holds_alternative<javelin::jmap::calendar::CommittedMutation>(result));
+    REQUIRE(transport.request.has_value());
+    REQUIRE(transport.request->envelope.methodCalls.size() == 1);
+    const auto& arguments = transport.request->envelope.methodCalls.front().arguments;
+    CHECK(arguments.find(R"("update":{"event-1":{"description":"edited"}})") != std::string::npos);
+    const auto accepted = calendars.findEvent("a1", "event-1");
+    REQUIRE(
+        std::holds_alternative<std::optional<javelin::jmap::calendar::CalendarEvent>>(accepted));
+    const auto& acceptedEvent =
+        std::get<std::optional<javelin::jmap::calendar::CalendarEvent>>(accepted);
+    REQUIRE(acceptedEvent.has_value());
+    CHECK(acceptedEvent->title == "Remote");
+    CHECK(acceptedEvent->description == std::optional<std::string>{"edited"});
 }

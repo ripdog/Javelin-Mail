@@ -1588,6 +1588,33 @@ TEST_CASE("EmailMutationEngine submits queued mailbox mutations through Email/se
                                                           });
     REQUIRE(std::holds_alternative<javelin::jmap::QueuedEmailMutation>(queuedResult));
 
+    // An unsubscribe of Archive is still unresolved when the Email/set snapshot arrives.
+    javelin::jmap::cache::MailboxRepository mailboxRepository{databaseContext.connection};
+    javelin::jmap::domain::Mailbox cachedArchive;
+    cachedArchive.id = "mbx-archive";
+    cachedArchive.name = "Archive";
+    cachedArchive.role = "archive";
+    cachedArchive.isSubscribed = true;
+    REQUIRE_FALSE(mailboxRepository.replaceAll(localAccountId, {cachedArchive}).has_value());
+    javelin::jmap::sync::MailboxMutationJournal mailboxJournal{databaseContext.connection,
+                                                               mailboxRepository};
+    const javelin::jmap::sync::MailboxSubscriptionMutationRecord unsubscribe{
+        .mutationId = "unsubscribe-archive",
+        .operationGroupId = std::nullopt,
+        .accountId = localAccountId,
+        .mailboxId = "mbx-archive",
+        .status = javelin::jmap::sync::MutationStatus::Pending,
+        .beforeSubscribed = true,
+        .afterSubscribed = false,
+        .baseState = std::nullopt,
+        .acceptedState = std::nullopt,
+        .errorJson = std::nullopt,
+    };
+    REQUIRE_FALSE(mailboxJournal.queue(unsubscribe).has_value());
+    REQUIRE_FALSE(
+        mailboxJournal.transition(unsubscribe, javelin::jmap::sync::MutationStatus::Unknown)
+            .has_value());
+
     const auto submitResult = QCoro::waitFor(capabilities.emailMutations.submitPending(
         {
             .sessionUrl = "https://mail.example.com/.well-known/jmap",
@@ -1648,6 +1675,11 @@ TEST_CASE("EmailMutationEngine submits queued mailbox mutations through Email/se
     REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::EmailMutationRecord>>(
         pendingResult));
     CHECK(std::get<std::vector<javelin::jmap::sync::EmailMutationRecord>>(pendingResult).empty());
+
+    const auto archive = mailboxRepository.find(localAccountId, "mbx-archive");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Mailbox>>(archive));
+    REQUIRE(std::get<std::optional<javelin::jmap::domain::Mailbox>>(archive).has_value());
+    CHECK_FALSE(std::get<std::optional<javelin::jmap::domain::Mailbox>>(archive)->isSubscribed);
 }
 
 TEST_CASE(
@@ -2391,6 +2423,12 @@ TEST_CASE("accepted Email mutation keeps later new-mail notification discovery a
         .body =
             R"({"methodResponses":[["Email/changes",{"accountId":"u1","oldState":"email-state-2","newState":"email-state-3","hasMoreChanges":false,"created":["eml-new"],"updated":[],"destroyed":[]},"email-changes"],["Email/get",{"accountId":"u1","state":"email-state-3","list":[{"id":"eml-new","blobId":"blob-new","threadId":"thr-new","mailboxIds":{"mbx-inbox":true},"keywords":{},"size":42,"receivedAt":"2026-08-29T00:00:00Z","subject":"New mail","preview":"Preview"}],"notFound":[]},"created-emails"]],"createdIds":{},"sessionState":"session-state-3"})",
     });
+    // Notification bodies follow the change page in their own request.
+    transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body =
+            R"({"methodResponses":[["Email/get",{"accountId":"u1","state":"email-state-3","list":[{"id":"eml-new","blobId":"blob-new","threadId":"thr-new","mailboxIds":{"mbx-inbox":true},"keywords":{},"size":42,"receivedAt":"2026-08-29T00:00:00Z","subject":"New mail","preview":"Preview"}],"notFound":[]},"notification-bodies"]],"createdIds":{},"sessionState":"session-state-3"})",
+    });
     javelin::jmap::api::MethodCaller caller{transport.methodTransport};
     const javelin::jmap::api::ApiRequestContext requestContext{
         .credentials =
@@ -2828,7 +2866,7 @@ TEST_CASE(
     transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
         .statusCode = 200,
         .body = QByteArrayLiteral(
-            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[{"id":"mbx-projects","name":"Projects","parentId":null,"role":null,"sortOrder":0,"totalEmails":0,"unreadEmails":0,"totalThreads":0,"unreadThreads":0,"isSubscribed":true,"myRights":{"mayReadItems":true,"mayAddItems":true,"mayRemoveItems":true,"maySetSeen":true,"maySetKeywords":true,"mayCreateChild":true,"mayRename":true,"mayDelete":true,"maySubmit":true}}],"notFound":[]},"mailbox-create-reconcile"]],"createdIds":{},"sessionState":"session-state-2"})"),
+            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[{"id":"mbx-projects","name":"Projects","parentId":null,"role":null,"sortOrder":0,"totalEmails":0,"unreadEmails":0,"totalThreads":0,"unreadThreads":0,"isSubscribed":true,"myRights":{"mayReadItems":true,"mayAddItems":true,"mayRemoveItems":true,"maySetSeen":true,"maySetKeywords":true,"mayCreateChild":true,"mayRename":true,"mayDelete":true,"maySubmit":true}}],"notFound":[]},"mailboxes"]],"createdIds":{},"sessionState":"session-state-2"})"),
     });
     const auto recovered = QCoro::waitFor(
         mailboxMutations.reconcileCreate({.sessionUrl = "https://mail.example.com/.well-known/jmap",
@@ -2883,7 +2921,7 @@ TEST_CASE("MailboxMutationEngine reconciles only the requested mailbox creation 
     transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
         .statusCode = 200,
         .body = QByteArrayLiteral(
-            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[{"id":"mbx-projects","name":"Projects","parentId":null,"role":null,"sortOrder":0,"totalEmails":0,"unreadEmails":0,"totalThreads":0,"unreadThreads":0,"isSubscribed":true,"myRights":{"mayReadItems":true,"mayAddItems":true,"mayRemoveItems":true,"maySetSeen":true,"maySetKeywords":true,"mayCreateChild":true,"mayRename":true,"mayDelete":true,"maySubmit":true}}],"notFound":[]},"mailbox-create-reconcile"]],"createdIds":{},"sessionState":"session-state-2"})"),
+            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[{"id":"mbx-projects","name":"Projects","parentId":null,"role":null,"sortOrder":0,"totalEmails":0,"unreadEmails":0,"totalThreads":0,"unreadThreads":0,"isSubscribed":true,"myRights":{"mayReadItems":true,"mayAddItems":true,"mayRemoveItems":true,"maySetSeen":true,"maySetKeywords":true,"mayCreateChild":true,"mayRename":true,"mayDelete":true,"maySubmit":true}}],"notFound":[]},"mailboxes"]],"createdIds":{},"sessionState":"session-state-2"})"),
     });
     const auto recovered = QCoro::waitFor(
         mailboxMutations.reconcileCreate({.sessionUrl = "https://mail.example.com/.well-known/jmap",
@@ -2928,7 +2966,7 @@ TEST_CASE("MailboxMutationEngine safely retries an ambiguous mailbox creation pr
     transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
         .statusCode = 200,
         .body = QByteArrayLiteral(
-            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[],"notFound":[]},"mailbox-create-reconcile"]],"createdIds":{},"sessionState":"session-state-2"})"),
+            R"({"methodResponses":[["Mailbox/get",{"accountId":"u1","state":"mailbox-state-2","list":[],"notFound":[]},"mailboxes"]],"createdIds":{},"sessionState":"session-state-2"})"),
     });
     transport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
         .statusCode = 200,
@@ -3238,4 +3276,82 @@ TEST_CASE("EmailMutationEngine preserves ambiguous outcomes for reconciliation",
     REQUIRE(std::get<std::optional<javelin::jmap::domain::Email>>(effectiveEmail).has_value());
     CHECK(std::get<std::optional<javelin::jmap::domain::Email>>(effectiveEmail)->mailboxIds ==
           std::vector<std::string>{"mbx-archive"});
+}
+
+TEST_CASE("MailboxMutationEngine enforces the account's mailbox name and depth limits",
+          "[jmap][core][mailbox][create][capability]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    auto databaseContext = makeDatabaseContext();
+    auto session = mailboxCreateSession();
+    session.accounts.at("u1").accountCapabilities.mailDetails->maxSizeMailboxName = 8;
+    session.accounts.at("u1").accountCapabilities.mailDetails->maxMailboxDepth = 2;
+    javelin::jmap::cache::SessionRepository sessions{databaseContext.connection};
+    REQUIRE_FALSE(sessions.replace("u1", session).has_value());
+    seedMailbox(databaseContext.connection);
+    const auto parsed = javelin::jmap::domain::parseMailbox(
+        javelin::tests::loadFixture("jmap/entities/mailbox.json"));
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.value.has_value());
+    auto parent = *parsed.value;
+    parent.id = "mbx-parent";
+    parent.name = "Parent";
+    parent.role = std::nullopt;
+    parent.myRights.mayCreateChild = true;
+    auto child = parent;
+    child.id = "mbx-child";
+    child.name = "Child";
+    child.parentId = "mbx-parent";
+    javelin::jmap::cache::MailboxRepository mailboxes{databaseContext.connection};
+    REQUIRE_FALSE(mailboxes.upsertMany("u1", {parent, child}).has_value());
+
+    FakeTransport transport;
+    javelin::jmap::MailboxMutationEngine mailboxMutations{databaseContext.connection,
+                                                          transport.methodTransport};
+    const javelin::jmap::LiveConnectionSettings settings{
+        .sessionUrl = "https://mail.example.com/.well-known/jmap",
+        .loginEmail = "alice@example.com",
+        .apiKey = "access-token"};
+
+    SECTION("a name longer than maxSizeMailboxName octets")
+    {
+        // "Größe-ab" is eight characters but ten UTF-8 octets.
+        const auto result = QCoro::waitFor(
+            mailboxMutations.createInParent(settings, "u1",
+                                            "Gr\xC3\xB6\xC3\x9F"
+                                            "e-ab",
+                                            std::optional<std::string>{"mbx-parent"}));
+        REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+        CHECK(std::get<javelin::jmap::OperationError>(result).code ==
+              javelin::jmap::OperationErrorCode::InvalidUserInput);
+        CHECK(transport.requests.empty());
+    }
+
+    SECTION("a child deeper than maxMailboxDepth")
+    {
+        const auto result = QCoro::waitFor(mailboxMutations.createInParent(
+            settings, "u1", "Deep", std::optional<std::string>{"mbx-child"}));
+        REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(result));
+        CHECK(std::get<javelin::jmap::OperationError>(result).code ==
+              javelin::jmap::OperationErrorCode::InvalidUserInput);
+        CHECK(transport.requests.empty());
+    }
+
+    SECTION("a child at maxMailboxDepth is sent to the server")
+    {
+        transport.responseFactory = [](const javelin::jmap::api::HttpRequest& request)
+        {
+            const auto creationId = mailboxCreationId(request);
+            return javelin::jmap::api::TransportResult{javelin::jmap::api::HttpResponse{
+                .statusCode = 200,
+                .body =
+                    mailboxCreateSuccessEnvelope(creationId, "mailbox-state-1", "mailbox-state-2"),
+            }};
+        };
+        const auto result = QCoro::waitFor(mailboxMutations.createInParent(
+            settings, "u1", "Sibling", std::optional<std::string>{"mbx-parent"}));
+        CHECK(transport.requests.size() == 1);
+        Q_UNUSED(result);
+    }
 }

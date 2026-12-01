@@ -84,9 +84,11 @@ namespace javelin::gui::shell
         m_restoring = true;
     }
 
-    void MailWorkspaceController::finishRestore()
+    void MailWorkspaceController::finishRestore(const std::function<void()>& firstAction)
     {
         m_restoring = false;
+        if (firstAction)
+            firstAction();
         for (auto& action : std::exchange(m_afterRestore, {}))
             action();
     }
@@ -176,6 +178,14 @@ namespace javelin::gui::shell
         return *m_activeIndex;
     }
 
+    int MailWorkspaceController::openOutbox(std::string accountId, QString title)
+    {
+        const auto result = m_messageListTabs.openOrCreateOutbox(
+            m_tabs, {.accountId = std::move(accountId), .title = std::move(title)});
+        m_activeIndex = static_cast<int>(result.index);
+        return *m_activeIndex;
+    }
+
     int MailWorkspaceController::restoreMailbox(MailboxTabSessionSpec spec)
     {
         spec.sort = m_sort;
@@ -187,6 +197,12 @@ namespace javelin::gui::shell
     {
         spec.sort = m_sort;
         m_tabs.push_back(m_messageListTabs.createSearchTab(std::move(spec)));
+        return static_cast<int>(m_tabs.size() - 1);
+    }
+
+    int MailWorkspaceController::restoreOutbox(OutboxTabSessionSpec spec)
+    {
+        m_tabs.push_back(m_messageListTabs.createOutboxTab(std::move(spec)));
         return static_cast<int>(m_tabs.size() - 1);
     }
 

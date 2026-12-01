@@ -123,6 +123,7 @@ javelin_enable_sanitizers(javelin_app_contracts)
 add_library(javelin_mail_model STATIC
     src/jmap/api/PatchObject.cpp
     src/jmap/api/PatchObject.h
+    src/jmap/api/AccountCapabilityDetails.cpp
     src/storage/account/AccountReadRepository.cpp
     src/jmap/cache/AccountReadRepository.h
     src/storage/contacts/ContactRepository.cpp
@@ -211,6 +212,8 @@ javelin_enable_sanitizers(javelin_mail_model)
 add_library(javelin_app_shared STATIC
     src/app/messages/MailboxSession.cpp
     src/app/MailboxSession.h
+    src/app/messages/OutboxSession.cpp
+    src/app/OutboxSession.h
     src/app/messages/MessageListSessionFactoryService.cpp
     src/app/MessageListSessionFactoryService.h
     src/app/messages/MessageNavigationCoordinator.cpp
@@ -376,6 +379,8 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/cache/MimeMessageParser.h
     src/storage/messages/RawMessageSourceReadRepository.cpp
     src/jmap/cache/RawMessageSourceReadRepository.h
+    src/storage/messages/ScheduledSendReadRepository.cpp
+    src/jmap/cache/ScheduledSendReadRepository.h
     src/jmap/calendar/CalendarReader.h
     src/storage/calendar/CalendarNotificationRepository.cpp
     src/jmap/cache/CalendarNotificationRepository.h
@@ -427,6 +432,7 @@ set(JAVELIN_FORMAT_FILES
     src/app/messages/MessageListSessionFactoryService.cpp
     src/app/MessageListSessionFactoryService.h
     src/app/SieveApplicationPorts.h
+    src/app/SieveScriptPresentation.h
     src/app/sieve/SieveCommandService.cpp
     src/app/SieveCommandService.h
     src/app/IdentityApplicationPorts.h
@@ -705,6 +711,8 @@ set(JAVELIN_FORMAT_FILES
     src/app/MessageListSession.h
     src/app/messages/MailboxSession.cpp
     src/app/MailboxSession.h
+    src/app/messages/OutboxSession.cpp
+    src/app/OutboxSession.h
     src/gui/search/SearchSessionPersistence.cpp
     src/gui/search/SearchSessionPersistence.h
     src/gui/settings/PreferencesDialog.cpp
@@ -835,6 +843,9 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/api/SessionDiscovery.h
     src/jmap/api/SessionParser.cpp
     src/jmap/api/SessionParser.h
+    src/jmap/api/AccountCapabilityDetails.cpp
+    src/jmap/api/ConcurrencyLimitedTransport.cpp
+    src/jmap/api/ConcurrencyLimitedTransport.h
     src/jmap/api/Transport.cpp
     src/jmap/api/Transport.h
     src/storage/account/AccountRepository.cpp
@@ -960,6 +971,8 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/sync/MailboxRefreshExecutor.h
     src/jmap/sync/MailboxStateRefreshExecutor.cpp
     src/jmap/sync/MailboxStateRefreshExecutor.h
+    src/jmap/sync/MailboxFetch.cpp
+    src/jmap/sync/MailboxFetch.h
     src/jmap/sync/MailboxQueryDescriptor.cpp
     src/jmap/sync/MailboxQueryDescriptor.h
     src/jmap/sync/MutationJournal.cpp
@@ -996,6 +1009,8 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/EmailMutation.h
     src/jmap/submission/ComposeService.cpp
     src/jmap/submission/ComposeService.h
+    src/jmap/submission/ScheduledSendService.cpp
+    src/jmap/submission/ScheduledSendService.h
     src/jmap/submission/ComposeRevisionGate.h
     src/jmap/submission/ComposeTypes.h
     src/jmap/submission/DraftSnapshotSerialization.h
@@ -1052,6 +1067,7 @@ set(JAVELIN_FORMAT_FILES
     tests/jmap/QueryServiceTest.cpp
     tests/jmap/RefreshNotificationPlannerTest.cpp
     tests/jmap/MailEntityParsersTest.cpp
+    tests/jmap/ScheduledSendServiceTest.cpp
     tests/jmap/SessionClientTest.cpp
     tests/jmap/SessionRepositoryTest.cpp
     tests/jmap/SessionTest.cpp
@@ -1146,6 +1162,8 @@ add_library(javelin_jmap STATIC
     src/jmap/contacts/ContactSyncEngine.h
     src/jmap/contacts/ContactIdentityLookup.cpp
     src/jmap/contacts/ContactIdentityLookup.h
+    src/jmap/api/ConcurrencyLimitedTransport.cpp
+    src/jmap/api/ConcurrencyLimitedTransport.h
     src/jmap/api/Transport.cpp
     src/jmap/api/Transport.h
     src/storage/account/AccountRepository.cpp
@@ -1251,6 +1269,8 @@ add_library(javelin_jmap STATIC
     src/jmap/sync/MailboxRefreshExecutor.h
     src/jmap/sync/MailboxStateRefreshExecutor.cpp
     src/jmap/sync/MailboxStateRefreshExecutor.h
+    src/jmap/sync/MailboxFetch.cpp
+    src/jmap/sync/MailboxFetch.h
     src/jmap/sync/MailboxQueryDescriptor.cpp
     src/jmap/sync/MailboxQueryDescriptor.h
     src/jmap/sync/MutationJournal.cpp
@@ -1294,6 +1314,8 @@ add_library(javelin_jmap STATIC
     src/jmap/OperationError.h
     src/jmap/submission/ComposeService.cpp
     src/jmap/submission/ComposeService.h
+    src/jmap/submission/ScheduledSendService.cpp
+    src/jmap/submission/ScheduledSendService.h
     src/jmap/submission/ComposeRevisionGate.h
     src/jmap/submission/ComposeTypes.h
     src/jmap/submission/DraftSnapshotSerialization.h
@@ -1934,6 +1956,7 @@ add_library(javelin_daemon_core STATIC
     src/app/MailboxTreeCacheRead.h
     src/app/MessageListSessionFactory.h
     src/app/SieveApplicationPorts.h
+    src/app/SieveScriptPresentation.h
     src/app/sieve/SieveCommandService.cpp
     src/app/SieveCommandService.h
     src/app/IdentityApplicationPorts.h
@@ -2051,6 +2074,7 @@ add_library(javelin_daemon_core STATIC
     src/daemon/DaemonAccountConfiguration.h
     src/daemon/DaemonBackgroundController.cpp
     src/daemon/DaemonBackgroundController.h
+    src/daemon/NetworkReachabilityPolicy.h
     src/daemon/DaemonProcess.cpp
     src/daemon/DaemonProcess.h
     src/daemon/actions/DaemonRemoteActionDispatcher.cpp
@@ -2168,6 +2192,8 @@ add_library(javelin_gui_session STATIC
     src/client/GuiDaemonSession.h
     src/client/GuiMailApplicationEvents.cpp
     src/client/GuiMailApplicationEvents.h
+    src/client/RemoteActionClient.cpp
+    src/client/RemoteActionClient.h
 )
 target_include_directories(javelin_gui_session PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
@@ -2192,8 +2218,6 @@ qt_add_executable(javelin
     src/client/GuiServices.cpp
     src/client/GuiServices.h
     src/app/MessageListMaterializationPort.h
-    src/client/RemoteActionClient.cpp
-    src/client/RemoteActionClient.h
     src/app/RemoteActionTypes.h
     src/app/OnboardingApplicationPorts.h
     src/app/OnboardingTypes.h
@@ -2202,6 +2226,8 @@ qt_add_executable(javelin
     src/client/RemoteApplicationPorts.cpp
     src/client/RemoteApplicationPorts.h
     src/app/RemoteCodec.h
+    src/client/ScheduledSendRefreshAdapter.cpp
+    src/client/ScheduledSendRefreshAdapter.h
     src/client/main.cpp
 )
 target_link_libraries(javelin

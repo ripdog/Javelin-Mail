@@ -855,6 +855,7 @@ namespace javelin::gui::settings
 
         for (const auto& account : m_removedAccounts)
         {
+            m_committedRemovedAccountIds.append(account.cachedAccountIds);
             // Removal outlives this dialog; report a failure against the window that opened it.
             QPointer<QWidget> removalParent{parentWidget()};
             auto task = m_accountCommandPort.removeConfiguredAccount(

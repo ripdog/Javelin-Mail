@@ -5,6 +5,7 @@
 #include "jmap/sync/EmailMutationEngine.h"
 #include "jmap/sync/MailDeltaRefreshExecutor.h"
 #include "jmap/sync/MailboxQueryDescriptor.h"
+#include "jmap/sync/MutationJournal.h"
 #include <algorithm>
 
 #include "FixtureReader.h"
@@ -23,6 +24,7 @@
 #include <QTemporaryDir>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <functional>
 #include <memory>
@@ -995,4 +997,261 @@ TEST_CASE("MailQueryMaterializer collapsed page materializes representatives wit
     CHECK(requestEnvelope.value->methodCalls[1].arguments.find(
               R"("#ids":{"resultOf":"page-query","name":"Email/query","path":"/ids"})") !=
           std::string::npos);
+}
+
+TEST_CASE("Email/set method errors keep retryable and partially applied mutations",
+          "[jmap][core][mutation][consistency]")
+{
+    ensureApplication();
+    const auto [errorType, expectedStatus] = GENERATE(
+        std::pair{std::string{"serverUnavailable"}, javelin::jmap::sync::MutationStatus::Pending},
+        std::pair{std::string{"serverPartialFail"}, javelin::jmap::sync::MutationStatus::Unknown});
+    QTemporaryDir temporaryDir;
+    REQUIRE(temporaryDir.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = makeConnectionName(),
+        .databasePath = temporaryDir.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto database = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+
+    FakeTransport sessionTransport;
+    sessionTransport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(
+            javelin::tests::loadFixture("jmap/session/websocket_session.json")),
+    });
+    javelin::jmap::SessionRefreshClient sessionRefresh{database, sessionTransport};
+    const javelin::jmap::LiveConnectionSettings settings{
+        .sessionUrl = "https://mail.example.com/.well-known/jmap",
+        .loginEmail = "alice@example.com",
+        .apiKey = "access-token",
+    };
+    REQUIRE(std::holds_alternative<javelin::jmap::SessionRefreshSummary>(
+        QCoro::waitFor(sessionRefresh.refresh(settings, "connection-1", "u1", "u1"))));
+
+    javelin::jmap::domain::Email cached;
+    cached.id = "eml-1";
+    cached.blobId = "blob-1";
+    cached.threadId = "thr-1";
+    cached.mailboxIds = {"mbx-inbox"};
+    cached.size = 1;
+    cached.receivedAt = "2026-04-05T11:22:33Z";
+    javelin::jmap::cache::EmailRepository emails{database};
+    REQUIRE_FALSE(emails.upsertMany("u1", {cached}).has_value());
+
+    FakeTransport mutationTransport;
+    mutationTransport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(serializeResponseEnvelope({
+            .methodResponses = {{.name = "error",
+                                 .arguments = R"({"type":")" + errorType + R"("})",
+                                 .callId = "queued-email-set"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-state-1",
+        })),
+    });
+    javelin::jmap::api::HttpJmapMethodTransport mutationMethodTransport{mutationTransport};
+    javelin::jmap::EmailMutationEngine mutationEngine{database, mutationMethodTransport};
+    REQUIRE(std::holds_alternative<javelin::jmap::QueuedEmailMutation>(
+        mutationEngine.queue("u1", {.emailId = "eml-1", .addKeywords = {"$flagged"}})));
+
+    const auto submitted = QCoro::waitFor(mutationEngine.submitPending(settings, "u1"));
+    CAPTURE(errorType);
+    REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(submitted));
+    javelin::jmap::sync::MutationJournalRepository journal{database};
+    const auto records =
+        journal.listByStatus({.accountId = "u1", .dataType = "Email"}, expectedStatus, 10);
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MutationRecord>>(records));
+    CHECK(std::get<std::vector<javelin::jmap::sync::MutationRecord>>(records).size() == 1);
+    const auto projected = emails.find("u1", "eml-1");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Email>>(projected));
+    REQUIRE(std::get<std::optional<javelin::jmap::domain::Email>>(projected).has_value());
+    CHECK(std::ranges::contains(
+        std::get<std::optional<javelin::jmap::domain::Email>>(projected)->keywords,
+        std::string{"$flagged"}));
+}
+
+TEST_CASE("Email/set server-set changes keep the Email state for the next refresh",
+          "[jmap][core][mutation][consistency]")
+{
+    ensureApplication();
+    const auto [updatedValue, expectedState] =
+        GENERATE(std::pair{std::string{"null"}, std::string{"email-state-2"}},
+                 std::pair{std::string{"{}"}, std::string{"email-state-2"}},
+                 std::pair{std::string{R"({"keywords":{"project-test":true,"$seen":true}})"},
+                           std::string{"email-state-1"}});
+    CAPTURE(updatedValue);
+    QTemporaryDir temporaryDir;
+    REQUIRE(temporaryDir.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = makeConnectionName(),
+        .databasePath = temporaryDir.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto database = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+
+    FakeTransport sessionTransport;
+    sessionTransport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(
+            javelin::tests::loadFixture("jmap/session/websocket_session.json")),
+    });
+    javelin::jmap::SessionRefreshClient sessionRefresh{database, sessionTransport};
+    const javelin::jmap::LiveConnectionSettings settings{
+        .sessionUrl = "https://mail.example.com/.well-known/jmap",
+        .loginEmail = "alice@example.com",
+        .apiKey = "access-token",
+    };
+    REQUIRE(std::holds_alternative<javelin::jmap::SessionRefreshSummary>(
+        QCoro::waitFor(sessionRefresh.refresh(settings, "connection-1", "u1", "u1"))));
+
+    javelin::jmap::domain::Email cached;
+    cached.id = "eml-1";
+    cached.blobId = "blob-1";
+    cached.threadId = "thr-1";
+    cached.mailboxIds = {"mbx-inbox"};
+    cached.size = 1;
+    cached.receivedAt = "2026-04-05T11:22:33Z";
+    javelin::jmap::cache::EmailRepository emails{database};
+    REQUIRE_FALSE(emails.upsertMany("u1", {cached}).has_value());
+    javelin::jmap::cache::SyncStateRepository states{database};
+    REQUIRE_FALSE(
+        states.upsert({.accountId = "u1", .objectType = "Email", .queryKey = {}}, "email-state-1")
+            .has_value());
+
+    FakeTransport mutationTransport;
+    mutationTransport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(serializeResponseEnvelope({
+            .methodResponses =
+                {{.name = "Email/set",
+                  .arguments =
+                      R"({"accountId":"u1","oldState":"email-state-1","newState":"email-state-2","updated":{"eml-1":)" +
+                      updatedValue + "}}",
+                  .callId = "queued-email-set"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-state-1",
+        })),
+    });
+    javelin::jmap::api::HttpJmapMethodTransport mutationMethodTransport{mutationTransport};
+    javelin::jmap::EmailMutationEngine mutationEngine{database, mutationMethodTransport};
+    REQUIRE(std::holds_alternative<javelin::jmap::QueuedEmailMutation>(
+        mutationEngine.queue("u1", {.emailId = "eml-1", .addKeywords = {"project-test"}})));
+
+    const auto submitted = QCoro::waitFor(mutationEngine.submitPending(settings, "u1"));
+    REQUIRE(std::holds_alternative<javelin::jmap::SubmittedEmailMutations>(submitted));
+    CHECK(std::get<javelin::jmap::SubmittedEmailMutations>(submitted).updatedEmailCount == 1);
+
+    const auto state = states.find({.accountId = "u1", .objectType = "Email", .queryKey = {}});
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::cache::SyncStateRecord>>(state));
+    REQUIRE(std::get<std::optional<javelin::jmap::cache::SyncStateRecord>>(state).has_value());
+    CHECK(std::get<std::optional<javelin::jmap::cache::SyncStateRecord>>(state)->stateToken ==
+          expectedState);
+    const auto stored = emails.find("u1", "eml-1");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Email>>(stored));
+    REQUIRE(std::get<std::optional<javelin::jmap::domain::Email>>(stored).has_value());
+    CHECK(std::ranges::contains(
+        std::get<std::optional<javelin::jmap::domain::Email>>(stored)->keywords,
+        std::string{"project-test"}));
+}
+
+TEST_CASE("Email/set notFound removes the Email and keeps the server reason",
+          "[jmap][core][mutation][consistency]")
+{
+    ensureApplication();
+    QTemporaryDir temporaryDir;
+    REQUIRE(temporaryDir.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = makeConnectionName(),
+        .databasePath = temporaryDir.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto database = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+
+    FakeTransport sessionTransport;
+    sessionTransport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(
+            javelin::tests::loadFixture("jmap/session/websocket_session.json")),
+    });
+    javelin::jmap::SessionRefreshClient sessionRefresh{database, sessionTransport};
+    const javelin::jmap::LiveConnectionSettings settings{
+        .sessionUrl = "https://mail.example.com/.well-known/jmap",
+        .loginEmail = "alice@example.com",
+        .apiKey = "access-token",
+    };
+    REQUIRE(std::holds_alternative<javelin::jmap::SessionRefreshSummary>(
+        QCoro::waitFor(sessionRefresh.refresh(settings, "connection-1", "u1", "u1"))));
+
+    javelin::jmap::cache::EmailRepository emails{database};
+    for (const auto* emailId : {"eml-gone", "eml-locked"})
+    {
+        javelin::jmap::domain::Email cached;
+        cached.id = emailId;
+        cached.blobId = std::string{"blob-"} + emailId;
+        cached.threadId = std::string{"thr-"} + emailId;
+        cached.mailboxIds = {"mbx-inbox"};
+        cached.size = 1;
+        cached.receivedAt = "2026-04-05T11:22:33Z";
+        REQUIRE_FALSE(emails.upsertMany("u1", {cached}).has_value());
+    }
+
+    FakeTransport mutationTransport;
+    mutationTransport.queuedResults.push_back(javelin::jmap::api::HttpResponse{
+        .statusCode = 200,
+        .body = QByteArray::fromStdString(serializeResponseEnvelope({
+            .methodResponses =
+                {{.name = "Email/set",
+                  .arguments =
+                      R"({"accountId":"u1","oldState":"email-state-1","newState":"email-state-1","notUpdated":{"eml-gone":{"type":"notFound"},"eml-locked":{"type":"forbidden","description":"read-only folder"}}})",
+                  .callId = "queued-email-set"}},
+            .createdIds = std::nullopt,
+            .sessionState = "session-state-1",
+        })),
+    });
+    javelin::jmap::api::HttpJmapMethodTransport mutationMethodTransport{mutationTransport};
+    javelin::jmap::EmailMutationEngine mutationEngine{database, mutationMethodTransport};
+    REQUIRE(std::holds_alternative<javelin::jmap::QueuedEmailMutation>(
+        mutationEngine.queue("u1", {.emailId = "eml-gone", .addKeywords = {"$flagged"}})));
+    REQUIRE(std::holds_alternative<javelin::jmap::QueuedEmailMutation>(
+        mutationEngine.queue("u1", {.emailId = "eml-locked", .addKeywords = {"$flagged"}})));
+
+    const auto submitted = QCoro::waitFor(mutationEngine.submitPending(settings, "u1"));
+    REQUIRE(std::holds_alternative<javelin::jmap::SubmittedEmailMutations>(submitted));
+    const auto& summary = std::get<javelin::jmap::SubmittedEmailMutations>(submitted);
+    CHECK(summary.failedEmailCount == 2);
+    CHECK(summary.settlementEffects.sourceIdentityChanged);
+    const auto item = [&](std::string_view emailId)
+    {
+        const auto found = std::ranges::find(
+            summary.items, emailId, &javelin::jmap::SubmittedEmailMutations::Item::emailId);
+        REQUIRE(found != summary.items.end());
+        return *found;
+    };
+    CHECK_FALSE(item("eml-gone").accepted);
+    CHECK(item("eml-gone").error ==
+          std::optional<std::string>{"Email/set rejected the object (notFound)."});
+    CHECK(
+        item("eml-locked").error ==
+        std::optional<std::string>{"Email/set rejected the object (forbidden): read-only folder"});
+
+    const auto gone = emails.find("u1", "eml-gone");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Email>>(gone));
+    CHECK_FALSE(std::get<std::optional<javelin::jmap::domain::Email>>(gone).has_value());
+    const auto locked = emails.find("u1", "eml-locked");
+    REQUIRE(std::holds_alternative<std::optional<javelin::jmap::domain::Email>>(locked));
+    REQUIRE(std::get<std::optional<javelin::jmap::domain::Email>>(locked).has_value());
+    CHECK_FALSE(std::ranges::contains(
+        std::get<std::optional<javelin::jmap::domain::Email>>(locked)->keywords,
+        std::string{"$flagged"}));
+
+    javelin::jmap::sync::MutationJournalRepository journal{database};
+    const auto rejected = journal.listByStatus({.accountId = "u1", .dataType = "Email"},
+                                               javelin::jmap::sync::MutationStatus::Rejected, 10);
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MutationRecord>>(rejected));
+    const auto active = journal.listByStatus({.accountId = "u1", .dataType = "Email"},
+                                             javelin::jmap::sync::MutationStatus::Pending, 10);
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MutationRecord>>(active));
+    CHECK(std::get<std::vector<javelin::jmap::sync::MutationRecord>>(active).empty());
 }

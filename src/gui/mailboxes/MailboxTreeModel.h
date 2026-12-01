@@ -58,6 +58,8 @@ namespace javelin::gui::mailboxes
             /// account roots.
             bool showFavourites = false;
             std::set<FavouriteMailbox> favouriteMailboxes;
+            // Lists each submission-capable account's scheduled sends as a virtual Outbox row.
+            bool showOutbox = false;
             std::function<QString(QStringView)> accountDisplayName;
         };
 
@@ -75,6 +77,8 @@ namespace javelin::gui::mailboxes
             MailboxFavouriteRole = Qt::UserRole + 9,
             /// True only for the shortcut rows inside the Favourites group.
             FavouriteShortcutRole = Qt::UserRole + 10,
+            // True on the virtual Outbox row, which has no mailbox id.
+            OutboxRole = Qt::UserRole + 11,
         };
 
         enum class ConnectionStatus
@@ -146,6 +150,7 @@ namespace javelin::gui::mailboxes
                 FavouritesGroup,
                 Mailbox,
                 Separator,
+                Outbox,
             };
 
             Kind kind = Kind::Mailbox;

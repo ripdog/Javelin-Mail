@@ -39,7 +39,8 @@ namespace javelin::jmap::cache
                 "COALESCE(connection_id,owner_account_id,account_id), "
                 "COALESCE(remote_account_id,account_id), name, is_personal, is_read_only, "
                 "is_primary, cap_mail, mail_may_create_top_level_mailbox, cap_submission, "
-                "submission_max_delayed_send FROM accounts "
+                "submission_max_delayed_send, submission_extensions_json, mail_capabilities_json "
+                "FROM accounts "
                 "ORDER BY is_primary DESC, name, account_id")))
         {
             return makeQueryError(QStringLiteral("Read cached accounts"), query);
@@ -48,20 +49,7 @@ namespace javelin::jmap::cache
         std::vector<CachedAccount> accounts;
         while (query.next())
         {
-            accounts.push_back(CachedAccount{
-                .accountId = query.value(0).toString().toStdString(),
-                .connectionId = query.value(2).toString().toStdString(),
-                .remoteAccountId = query.value(3).toString().toStdString(),
-                .name = query.value(4).toString().toStdString(),
-                .isPersonal = query.value(5).toInt() != 0,
-                .isReadOnly = query.value(6).toInt() != 0,
-                .isPrimary = query.value(7).toInt() != 0,
-                .hasMailCapability = query.value(8).toInt() != 0,
-                .mayCreateTopLevelMailbox = query.value(9).toInt() != 0,
-                .ownerAccountId = query.value(1).toString().toStdString(),
-                .hasSubmissionCapability = query.value(10).toInt() != 0,
-                .maxDelayedSendSeconds = query.value(11).toULongLong(),
-            });
+            accounts.push_back(readCachedAccountRow(query));
         }
 
         return accounts;
@@ -81,7 +69,8 @@ namespace javelin::jmap::cache
             "COALESCE(connection_id,owner_account_id,account_id), "
             "COALESCE(remote_account_id,account_id), name, is_personal, is_read_only, is_primary, "
             "cap_mail, mail_may_create_top_level_mailbox, cap_submission, "
-            "submission_max_delayed_send FROM accounts WHERE owner_account_id = :owner_account_id "
+            "submission_max_delayed_send, submission_extensions_json, mail_capabilities_json FROM "
+            "accounts WHERE owner_account_id = :owner_account_id "
             "ORDER BY is_primary DESC, name, account_id"));
         query.bindValue(QStringLiteral(":owner_account_id"),
                         QString::fromStdString(std::string{ownerAccountId}));
@@ -93,20 +82,7 @@ namespace javelin::jmap::cache
         std::vector<CachedAccount> accounts;
         while (query.next())
         {
-            accounts.push_back(CachedAccount{
-                .accountId = query.value(0).toString().toStdString(),
-                .connectionId = query.value(2).toString().toStdString(),
-                .remoteAccountId = query.value(3).toString().toStdString(),
-                .name = query.value(4).toString().toStdString(),
-                .isPersonal = query.value(5).toInt() != 0,
-                .isReadOnly = query.value(6).toInt() != 0,
-                .isPrimary = query.value(7).toInt() != 0,
-                .hasMailCapability = query.value(8).toInt() != 0,
-                .mayCreateTopLevelMailbox = query.value(9).toInt() != 0,
-                .ownerAccountId = query.value(1).toString().toStdString(),
-                .hasSubmissionCapability = query.value(10).toInt() != 0,
-                .maxDelayedSendSeconds = query.value(11).toULongLong(),
-            });
+            accounts.push_back(readCachedAccountRow(query));
         }
         return accounts;
     }
@@ -123,27 +99,15 @@ namespace javelin::jmap::cache
             "COALESCE(connection_id,owner_account_id,account_id), "
             "COALESCE(remote_account_id,account_id), name, is_personal, is_read_only, is_primary, "
             "cap_mail, mail_may_create_top_level_mailbox, cap_submission, "
-            "submission_max_delayed_send FROM accounts WHERE account_id = :account_id"));
+            "submission_max_delayed_send, submission_extensions_json, mail_capabilities_json FROM "
+            "accounts WHERE account_id = :account_id"));
         query.bindValue(QStringLiteral(":account_id"),
                         QString::fromStdString(std::string{accountId}));
         if (!query.exec())
             return makeQueryError(QStringLiteral("Read cached account"), query);
         if (!query.next())
             return std::optional<CachedAccount>{};
-        return std::optional{CachedAccount{
-            .accountId = query.value(0).toString().toStdString(),
-            .connectionId = query.value(2).toString().toStdString(),
-            .remoteAccountId = query.value(3).toString().toStdString(),
-            .name = query.value(4).toString().toStdString(),
-            .isPersonal = query.value(5).toInt() != 0,
-            .isReadOnly = query.value(6).toInt() != 0,
-            .isPrimary = query.value(7).toInt() != 0,
-            .hasMailCapability = query.value(8).toInt() != 0,
-            .mayCreateTopLevelMailbox = query.value(9).toInt() != 0,
-            .ownerAccountId = query.value(1).toString().toStdString(),
-            .hasSubmissionCapability = query.value(10).toInt() != 0,
-            .maxDelayedSendSeconds = query.value(11).toULongLong(),
-        }};
+        return std::optional{readCachedAccountRow(query)};
     }
 
     std::optional<DatabaseError>

@@ -49,6 +49,10 @@ namespace javelin::gui::messages
             TagNamesRole,
             TagColorsRole,
             IsSearchResultRole,
+            // The pending EmailSubmission id of a scheduled send, or empty.
+            ScheduledSubmissionIdRole,
+            // The UTCDate at which a scheduled send is released, or empty.
+            ScheduledSendAtRole,
         };
 
         explicit MessageListModel(QString databasePath, QObject* parent = nullptr);
@@ -83,6 +87,8 @@ namespace javelin::gui::messages
             std::uint8_t memberReadFailureCount = 0;
             bool membersLoaded = false;
             bool membersLoading = false;
+            // The cache changed while a member read was in flight; read once more when it ends.
+            bool membersRefreshPending = false;
         };
 
         struct VisibleRow

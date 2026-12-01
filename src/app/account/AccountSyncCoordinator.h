@@ -86,6 +86,7 @@ namespace javelin::app
         onStateChange(javelin::jmap::sync::StateChangeEvent event) override;
         [[nodiscard]] QCoro::Task<void>
         onCalendarAlert(javelin::jmap::sync::CalendarAlertEvent event) override;
+        void onResumeToken(const javelin::jmap::sync::PushResumeToken& token) override;
 
       Q_SIGNALS:
         void statusChanged(javelin::app::AccountSyncCoordinator::Status status);
@@ -201,6 +202,8 @@ namespace javelin::app
         void handleResumeWatchdogTimeout();
         void scheduleDebouncedRefresh(bool forceEmailRefresh = false,
                                       std::vector<std::string> mailboxIds = {});
+        [[nodiscard]] bool scheduleDelayedMailboxRefresh(std::vector<std::string> mailboxIds,
+                                                         std::chrono::milliseconds delay);
         void armRefreshTimer();
         void scheduleEndpointRetry(MailRefreshDemand demand, std::chrono::milliseconds retryAfter);
         void scheduleGroupwareStateProcessing();
@@ -249,7 +252,7 @@ namespace javelin::app
         std::string m_accountId;
         std::vector<std::string> m_mailboxIds;
         std::shared_ptr<RunContext> m_runContext;
-        std::string m_lastEventId;
+        std::optional<javelin::jmap::sync::PushResumeToken> m_pushResumeToken;
         std::vector<std::string> m_notificationMailboxIds;
         std::unordered_map<std::string, std::string> m_pendingStateChanges;
         javelin::jmap::sync::AccountTypeStateMap m_pendingCalendarStateChanges;
@@ -258,6 +261,10 @@ namespace javelin::app
         std::size_t m_generation = 0;
         Status m_status = Status::Disconnected;
         bool m_shouldCatchUpRefreshOnReconnect = false;
+        // Consecutive superseded mailbox refreshes, and whether new-mail notifications wait for
+        // the replacement refresh to show the mail.
+        std::size_t m_supersededMailboxRefreshRetries = 0;
+        bool m_notificationDeliveryHeld = false;
         // Set while a refresh loop for that run generation is draining queued demand.
         std::optional<std::size_t> m_refreshInFlightGeneration;
         AuthenticationRecovery m_authenticationRecovery;

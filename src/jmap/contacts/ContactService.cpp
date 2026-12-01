@@ -3,6 +3,8 @@
 #include "jmap/contacts/ContactProtocolClient.h"
 #include "jmap/contacts/ContactSyncEngine.h"
 
+#include "jmap/OperationError.h"
+#include "jmap/api/BlobUpload.h"
 #include "jmap/api/Error.h"
 #include "jmap/api/JmapMethodTransport.h"
 #include "jmap/api/MethodCaller.h"
@@ -29,33 +31,20 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace javelin::jmap::contacts::detail
 {
-    struct UploadResponse
-    {
-        std::string accountId;
-        std::string blobId;
-        std::string type;
-        std::uint64_t size = 0;
-    };
-
     struct CreatedObject
     {
         std::string id;
     };
 } // namespace javelin::jmap::contacts::detail
-
-template <> struct glz::meta<javelin::jmap::contacts::detail::UploadResponse>
-{
-    using T = javelin::jmap::contacts::detail::UploadResponse;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "blobId", &T::blobId,
-                                              "type", &T::type, "size", &T::size);
-};
 
 template <> struct glz::meta<javelin::jmap::contacts::detail::CreatedObject>
 {
@@ -2410,6 +2399,101 @@ namespace javelin::jmap::contacts
         javelin::jmap::LiveConnectionSettings settings, std::string ownerAccountId,
         javelin::jmap::api::ContactCardSetRequest request, const ContactSetOptions options)
     {
+        const auto sessionResult = loadSession(m_connection, ownerAccountId);
+        if (const auto* loadError = std::get_if<javelin::jmap::OperationError>(&sessionResult))
+            co_return *loadError;
+        const auto& core =
+            std::get<javelin::jmap::api::Session>(sessionResult).capabilities.coreDetails;
+        const auto total = request.create.size() + request.update.size() + request.destroy.size();
+        // As with maxObjectsInGet above, a session that omits the limit is treated as unbounded.
+        const auto batchLimit =
+            core.has_value() && core->maxObjectsInSet.has_value() && *core->maxObjectsInSet > 0
+                ? static_cast<std::size_t>(std::min<std::uint64_t>(
+                      *core->maxObjectsInSet, std::numeric_limits<std::size_t>::max()))
+                : total;
+        if (total <= batchLimit)
+            co_return co_await setContactCardsCall(std::move(settings), std::move(ownerAccountId),
+                                                   std::move(request), options);
+
+        // RFC 8620 §2: a /set call may carry at most maxObjectsInSet operations. Each batch is
+        // applied in order, guarded by the state the previous batch produced.
+        std::vector<javelin::jmap::api::ContactCardSetRequest> batches;
+        const auto batch = [&]() -> javelin::jmap::api::ContactCardSetRequest&
+        {
+            if (batches.empty() || batches.back().create.size() + batches.back().update.size() +
+                                           batches.back().destroy.size() >=
+                                       batchLimit)
+                batches.push_back({.accountId = request.accountId,
+                                   .ifInState = std::nullopt,
+                                   .create = {},
+                                   .update = {},
+                                   .destroy = {}});
+            return batches.back();
+        };
+        for (auto& [creationId, document] : request.create)
+            batch().create.emplace(creationId, std::move(document));
+        for (auto& [contactId, patch] : request.update)
+            batch().update.emplace(contactId, std::move(patch));
+        for (auto& contactId : request.destroy)
+            batch().destroy.push_back(std::move(contactId));
+
+        std::optional<ContactMutationSummary> combined;
+        std::optional<std::string> ifInState = request.ifInState;
+        for (auto& next : batches)
+        {
+            next.ifInState = ifInState;
+            auto result =
+                co_await setContactCardsCall(settings, ownerAccountId, std::move(next), options);
+            if (std::holds_alternative<javelin::jmap::OperationError>(result))
+                co_return result;
+            auto& summary = std::get<ContactMutationSummary>(result);
+            if (ifInState.has_value())
+                ifInState = summary.newState;
+            if (!combined.has_value())
+            {
+                combined = std::move(summary);
+                continue;
+            }
+            combined->newState = std::move(summary.newState);
+            if (!combined->createdId.has_value())
+                combined->createdId = std::move(summary.createdId);
+            std::ranges::move(summary.createdIds, std::back_inserter(combined->createdIds));
+            auto& receipt = combined->receipt;
+            for (auto& domain : summary.receipt.domains)
+            {
+                // The combined receipt spans from the first batch's old state to the last's new.
+                const auto existing =
+                    std::ranges::find_if(receipt.domains,
+                                         [&domain](const auto& committed)
+                                         {
+                                             return committed.accountId == domain.accountId &&
+                                                    committed.dataType == domain.dataType;
+                                         });
+                if (existing != receipt.domains.end())
+                    existing->newState = std::move(domain.newState);
+                else
+                    receipt.domains.push_back(std::move(domain));
+            }
+            std::ranges::move(summary.receipt.acceptedObjectIds,
+                              std::back_inserter(receipt.acceptedObjectIds));
+            std::ranges::move(summary.receipt.rejectedObjectIds,
+                              std::back_inserter(receipt.rejectedObjectIds));
+            for (auto& view : summary.receipt.affectedCacheViews)
+            {
+                if (std::ranges::find(receipt.affectedCacheViews, view) ==
+                    receipt.affectedCacheViews.end())
+                    receipt.affectedCacheViews.push_back(std::move(view));
+            }
+            receipt.incompleteMaterialization =
+                receipt.incompleteMaterialization || summary.receipt.incompleteMaterialization;
+        }
+        co_return std::move(*combined);
+    }
+
+    QCoro::Task<ContactMutationResult> ContactMutationEngine::setContactCardsCall(
+        javelin::jmap::LiveConnectionSettings settings, std::string ownerAccountId,
+        javelin::jmap::api::ContactCardSetRequest request, const ContactSetOptions options)
+    {
         const auto accountId = request.accountId;
         auto serialized = javelin::jmap::api::serializeContactCardSetRequest(request);
         if (!serialized.has_value())
@@ -2666,8 +2750,8 @@ namespace javelin::jmap::contacts
                 .update = {},
                 .destroy = {},
             };
-        const auto patch = contactGroupMembershipPatch(std::span<const std::string>{changedMembers},
-                                                       command.included);
+        const auto patch = contactGroupMembershipPatch(
+            group->document, std::span<const std::string>{changedMembers}, command.included);
         if (const auto* message = std::get_if<std::string_view>(&patch))
             return error(
                 QString::fromUtf8(message->data(), static_cast<qsizetype>(message->size())),
@@ -2767,7 +2851,8 @@ namespace javelin::jmap::contacts
                                  std::move(ownerAccountId), request, *serialized);
         if (const auto* operationError = std::get_if<javelin::jmap::OperationError>(&result))
         {
-            if (operationError->protocolType.has_value())
+            if (operationError->protocolType.has_value() &&
+                javelin::jmap::api::methodErrorLeftStateUnchanged(*operationError->protocolType))
             {
                 if (const auto cacheError =
                         journal.restoreRejected(prepared.records, *operationError->protocolType))
@@ -2804,39 +2889,22 @@ namespace javelin::jmap::contacts
             co_return *loadError;
         }
         const auto& session = std::get<javelin::jmap::api::Session>(sessionResult);
-        QString uploadUrl = QString::fromStdString(session.uploadUrl);
-        uploadUrl.replace(QStringLiteral("{accountId}"), QString::fromStdString(accountId));
-        const auto result = co_await m_resourceTransport.send({
-            .method = javelin::jmap::api::HttpMethod::Post,
-            .url = QUrl{uploadUrl},
-            .headers = {{.name = "Authorization",
-                         .value =
-                             QByteArray{"Bearer "} + QByteArray::fromStdString(settings.apiKey)},
-                        {.name = "Content-Type", .value = QByteArray::fromStdString(mediaType)}},
-            .body = std::move(payload),
-            .authentication =
-                javelin::jmap::api::BearerAuthentication{
-                    .accountId = ownerAccountId,
-                    .accessToken = settings.apiKey,
-                },
-            .cancellation = {},
-            .dispatched = {},
-        });
-        if (const auto* transportError = std::get_if<javelin::jmap::api::TransportError>(&result))
-        {
-            co_return error(QString::fromStdString(transportError->message));
-        }
-        const auto& http = std::get<javelin::jmap::api::HttpResponse>(result);
-        auto json = http.body.toStdString();
-        detail::UploadResponse responseValue;
-        if (glz::read<glz::opts{.error_on_unknown_keys = false}>(responseValue, json))
-        {
-            co_return error(QStringLiteral("Invalid JMAP upload response."));
-        }
-        co_return UploadedContactMedia{.accountId = std::move(responseValue.accountId),
-                                       .blobId = std::move(responseValue.blobId),
-                                       .mediaType = std::move(responseValue.type),
-                                       .size = responseValue.size};
+        auto context = javelin::jmap::api::blobUploadContext(session, accountId);
+        if (const auto* contextError = std::get_if<javelin::jmap::api::ProtocolError>(&context))
+            co_return javelin::jmap::operationError(*contextError);
+        auto upload = co_await javelin::jmap::api::uploadBlobFromMemory(
+            m_resourceTransport,
+            std::get<javelin::jmap::api::BlobUploadContext>(std::move(context)), ownerAccountId,
+            accountId, settings.apiKey, std::move(payload), std::move(mediaType));
+        if (const auto* transportError = std::get_if<javelin::jmap::api::TransportError>(&upload))
+            co_return javelin::jmap::operationError(*transportError);
+        if (const auto* protocolError = std::get_if<javelin::jmap::api::ProtocolError>(&upload))
+            co_return javelin::jmap::operationError(*protocolError);
+        auto& uploaded = std::get<javelin::jmap::api::BlobUploadResponse>(upload);
+        co_return UploadedContactMedia{.accountId = std::move(uploaded.accountId),
+                                       .blobId = std::move(uploaded.blobId),
+                                       .mediaType = std::move(uploaded.type),
+                                       .size = uploaded.size};
     }
 
     QCoro::Task<ContactDownloadResult>

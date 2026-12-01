@@ -23,7 +23,7 @@ namespace
                 .mayCreateTopLevelMailbox = true,
                 .ownerAccountId = "account-1",
                 .hasSubmissionCapability = false,
-                .maxDelayedSendSeconds = 0,
+                .scheduledSendWindowSeconds = std::nullopt,
             }};
         }
 

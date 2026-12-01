@@ -9,12 +9,14 @@
 
 #include "jmap/submission/ComposeService.h"
 #include "jmap/submission/DraftSnapshotSerialization.h"
+#include "jmap/submission/ScheduledSendService.h"
 
 #include <QLoggingCategory>
 #include <QUuid>
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 namespace javelin::app
 {
@@ -49,16 +51,17 @@ namespace javelin::app
         }
     } // namespace
 
-    ComposeService::ComposeService(javelin::jmap::submission::ComposeService& service,
-                                   ApplicationErrorCoordinator& errorCoordinator,
-                                   WorkScheduler& workScheduler,
-                                   AccountConnectionProvider& connectionProvider,
-                                   MailCacheChangePublisher& cacheChangePublisher,
-                                   javelin::app::undo::UndoManager& undoManager,
-                                   DeferredSendService& deferredSendService)
+    ComposeService::ComposeService(
+        javelin::jmap::submission::ComposeService& service,
+        ApplicationErrorCoordinator& errorCoordinator, WorkScheduler& workScheduler,
+        AccountConnectionProvider& connectionProvider,
+        MailCacheChangePublisher& cacheChangePublisher,
+        javelin::app::undo::UndoManager& undoManager, DeferredSendService& deferredSendService,
+        javelin::jmap::submission::ScheduledSendService& scheduledSendService)
         : m_service(service), m_errorCoordinator(errorCoordinator), m_workScheduler(workScheduler),
           m_connectionProvider(connectionProvider), m_cacheChangePublisher(cacheChangePublisher),
-          m_undoManager(undoManager), m_deferredSendService(deferredSendService)
+          m_undoManager(undoManager), m_deferredSendService(deferredSendService),
+          m_scheduledSendService(scheduledSendService)
     {
     }
 
@@ -182,8 +185,8 @@ namespace javelin::app
             auto& summary = std::get<javelin::jmap::submission::DraftSaveSummary>(result);
             if (!summary.savedSnapshot.supersededDrafts.empty())
             {
-                summary.savedSnapshot.supersededDrafts = co_await destroySupersededDrafts(
-                    std::move(summary.savedSnapshot.supersededDrafts));
+                co_await destroySupersededDrafts(
+                    std::exchange(summary.savedSnapshot.supersededDrafts, {}));
                 if (auto stored = m_service.storeWorkingCopy(summary.savedSnapshot))
                     qCWarning(logComposeCommands)
                         << "Failed to store compose session"
@@ -278,36 +281,20 @@ namespace javelin::app
         co_return result;
     }
 
-    QCoro::Task<std::vector<javelin::jmap::submission::SavedDraftReference>>
-    ComposeService::destroySupersededDrafts(
+    QCoro::Task<> ComposeService::destroySupersededDrafts(
         std::vector<javelin::jmap::submission::SavedDraftReference> drafts)
     {
-        std::vector<javelin::jmap::submission::SavedDraftReference> retained;
         for (auto& draft : drafts)
         {
-            const auto settings = m_connectionProvider.connectionSettingsFor(draft.accountId);
-            if (!settings.has_value())
+            const auto operationGroupId =
+                QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+            if (const auto queued =
+                    m_service.queueDraftDeletion(draft.accountId, draft.emailId, operationGroupId))
             {
                 qCWarning(logComposeCommands)
-                    << "Cannot destroy superseded draft" << QString::fromStdString(draft.emailId)
-                    << "because account" << QString::fromStdString(draft.accountId)
-                    << "has no connection settings";
-                retained.push_back(std::move(draft));
-                continue;
-            }
-            auto result = co_await m_service.deleteDraft(
-                toLiveConnectionSettings(*settings), draft.accountId, draft.emailId,
-                QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString());
-            if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
-            {
-                const bool retry = javelin::jmap::isTransientError(*error) ||
-                                   javelin::jmap::isAuthenticationError(*error);
-                qCWarning(logComposeCommands)
-                    << "Failed to destroy superseded draft" << QString::fromStdString(draft.emailId)
-                    << "in account" << QString::fromStdString(draft.accountId) << ":"
-                    << error->message << (retry ? "(will retry)" : "(abandoned)");
-                if (retry)
-                    retained.push_back(std::move(draft));
+                    << "Cannot queue destroying superseded draft"
+                    << QString::fromStdString(draft.emailId) << "in account"
+                    << QString::fromStdString(draft.accountId) << ":" << queued->message;
                 continue;
             }
             std::erase_if(m_lastSavedSnapshots,
@@ -316,8 +303,16 @@ namespace javelin::app
                               return value.second.accountId == draft.accountId &&
                                      value.second.draftEmailId == draft.emailId;
                           });
+            const auto settings = m_connectionProvider.connectionSettingsFor(draft.accountId);
+            if (!settings.has_value())
+                continue;
+            if (const auto submitted = co_await m_service.submitQueuedDraftDeletion(
+                    toLiveConnectionSettings(*settings), draft.accountId, operationGroupId))
+                qCWarning(logComposeCommands)
+                    << "Destroying superseded draft" << QString::fromStdString(draft.emailId)
+                    << "in account" << QString::fromStdString(draft.accountId)
+                    << "did not complete:" << submitted->message;
         }
-        co_return retained;
     }
 
     QCoro::Task<std::variant<javelin::jmap::submission::SendSummary, javelin::jmap::OperationError>>
@@ -348,7 +343,7 @@ namespace javelin::app
             m_errorCoordinator.reportSuccess(settings.connectionId);
             m_lastSavedSnapshots.erase(composeSessionId);
             if (!supersededDrafts.empty())
-                static_cast<void>(co_await destroySupersededDrafts(std::move(supersededDrafts)));
+                co_await destroySupersededDrafts(std::move(supersededDrafts));
         }
         co_return result;
     }
@@ -387,7 +382,7 @@ namespace javelin::app
             m_errorCoordinator.reportSuccess(settings.connectionId);
             m_lastSavedSnapshots.erase(composeSessionId);
             if (!supersededDrafts.empty())
-                static_cast<void>(co_await destroySupersededDrafts(std::move(supersededDrafts)));
+                co_await destroySupersededDrafts(std::move(supersededDrafts));
         }
         co_return result;
     }
@@ -396,6 +391,69 @@ namespace javelin::app
     ComposeService::cancelDeferredSend(const QString& sendId)
     {
         return m_deferredSendService.cancelTargeted(sendId);
+    }
+
+    QCoro::Task<std::variant<javelin::jmap::submission::ScheduledSendRefreshSummary,
+                             javelin::jmap::OperationError>>
+    ComposeService::refreshScheduledSends(AccountConnectionSettings settings, std::string accountId)
+    {
+        auto result =
+            co_await m_scheduledSendService.refresh(toLiveConnectionSettings(settings), accountId);
+        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
+        {
+            m_errorCoordinator.reportFailure(settings, accountId,
+                                             QStringLiteral("Refresh scheduled messages"), *error);
+            co_return result;
+        }
+        m_errorCoordinator.reportSuccess(settings.connectionId);
+        QStringList affectedMailboxIds;
+        for (const auto& mailboxId :
+             std::get<javelin::jmap::submission::ScheduledSendRefreshSummary>(result)
+                 .affectedMailboxIds)
+            affectedMailboxIds.push_back(QString::fromStdString(mailboxId));
+        m_cacheChangePublisher.publishCacheChange({
+            .accountId = QString::fromStdString(accountId),
+            .mailboxIds = std::move(affectedMailboxIds),
+            .queryWindows = {},
+            .searchWindows = {},
+            .mailboxTreeChanged = false,
+            .emailObjectsChanged = true,
+        });
+        co_return result;
+    }
+
+    QCoro::Task<std::variant<javelin::jmap::submission::CancelScheduledSendSummary,
+                             javelin::jmap::OperationError>>
+    ComposeService::cancelScheduledSend(
+        AccountConnectionSettings settings,
+        javelin::jmap::submission::CancelScheduledSendRequest request)
+    {
+        const ForegroundWorkScope foreground{m_workScheduler};
+        const auto accountId = request.accountId;
+        auto result = co_await m_scheduledSendService.cancel(toLiveConnectionSettings(settings),
+                                                             std::move(request));
+        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
+        {
+            m_errorCoordinator.reportFailure(settings, accountId,
+                                             QStringLiteral("Cancel scheduled message"), *error);
+            co_return result;
+        }
+        m_errorCoordinator.reportSuccess(settings.connectionId);
+        const auto& summary =
+            std::get<javelin::jmap::submission::CancelScheduledSendSummary>(result);
+        QStringList affectedMailboxIds;
+        for (const auto& mailboxId : summary.affectedMailboxIds)
+            affectedMailboxIds.push_back(QString::fromStdString(mailboxId));
+        m_cacheChangePublisher.publishCacheChange({
+            .accountId = QString::fromStdString(summary.accountId),
+            .mailboxIds = std::move(affectedMailboxIds),
+            .queryWindows = {},
+            .searchWindows = {},
+            .messageContentEmailIds = {QString::fromStdString(summary.emailId)},
+            .mailboxTreeChanged = false,
+            .emailObjectsChanged = true,
+        });
+        co_return result;
     }
 
     std::variant<std::optional<javelin::jmap::submission::DraftSnapshot>,

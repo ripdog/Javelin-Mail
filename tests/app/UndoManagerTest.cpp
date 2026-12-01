@@ -259,6 +259,55 @@ TEST_CASE("superseded ambiguous history is discarded", "[app][undo][manager][con
     CHECK(std::get<std::vector<javelin::jmap::sync::MutationRecord>>(retired).empty());
 }
 
+TEST_CASE("blocked history settles every resolved operation after a refresh",
+          "[app][undo][manager][consistency]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    Fixture fixture;
+    seedAccount(fixture.database);
+    auto superseded = prepareAndCommit(fixture.manager, QStringLiteral("Superseded script edit"));
+    auto unresolved = prepareAndCommit(fixture.manager, QStringLiteral("Unresolved script edit"));
+    REQUIRE(superseded.operationGroupId.has_value());
+    REQUIRE(unresolved.operationGroupId.has_value());
+    javelin::jmap::sync::MutationJournalRepository journal{fixture.database};
+    const auto block =
+        [&](const javelin::app::undo::HistoryEntry& entry, const std::string& mutationId)
+    {
+        REQUIRE_FALSE(fixture.manager
+                          .setEntryStatus(entry.entryId, HistoryEntryStatus::BlockedUnknown,
+                                          QStringLiteral("Outcome unknown"))
+                          .has_value());
+        REQUIRE_FALSE(journal
+                          .put({
+                              .mutationId = mutationId,
+                              .operationGroupId = entry.operationGroupId->toStdString(),
+                              .domain = {.accountId = "account-1", .dataType = "SieveScript"},
+                              .objectId = mutationId,
+                              .mutationKind = "sieve_script_set",
+                              .status = javelin::jmap::sync::MutationStatus::Unknown,
+                              .payloadJson = "{}",
+                              .baseState = "state-1",
+                              .acceptedState = std::nullopt,
+                              .errorJson = std::nullopt,
+                          })
+                          .has_value());
+    };
+    block(superseded, "mutation-superseded");
+    block(unresolved, "mutation-unresolved");
+    REQUIRE_FALSE(journal
+                      .transition("mutation-superseded",
+                                  javelin::jmap::sync::MutationStatus::Rejected, std::nullopt,
+                                  std::string_view{"superseded"})
+                      .has_value());
+
+    REQUIRE_FALSE(fixture.manager.settleBlockedOperations().has_value());
+
+    REQUIRE(fixture.manager.entries().size() == 1);
+    CHECK(fixture.manager.entries().front().entryId == unresolved.entryId);
+    CHECK(fixture.manager.entries().front().status == HistoryEntryStatus::BlockedUnknown);
+}
+
 TEST_CASE("blocked ambiguous history settles from durable mutation outcomes after restart",
           "[app][undo][manager][consistency]")
 {

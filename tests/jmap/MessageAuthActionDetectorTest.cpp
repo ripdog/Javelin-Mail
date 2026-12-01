@@ -2,6 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+
 namespace
 {
     using javelin::jmap::cache::MessageAuthActionDetector;
@@ -266,6 +268,25 @@ TEST_CASE("authentication action detector recognizes contextual plain-text links
               QStringLiteral("https://accounts.example.test/login?token=secret"));
         CHECK_FALSE(result.debugSummary().contains(QStringLiteral("secret")));
     }
+    SECTION("plain HTTP sign-in link")
+    {
+        const auto result = detector.detect({
+            .subject = QStringLiteral("Sign in to your account"),
+            .plainText = QStringLiteral(
+                "Use this link to sign in:\nhttp://accounts.example.test/login?token=secret."),
+            .html = {},
+        });
+        CHECK_FALSE(result.action.has_value());
+    }
+    SECTION("account URL without authentication wording")
+    {
+        const auto result = detector.detect({
+            .subject = QStringLiteral("Your order has shipped"),
+            .plainText = QStringLiteral("Manage at https://shop.example.test/account/login"),
+            .html = {},
+        });
+        CHECK_FALSE(result.action.has_value());
+    }
     SECTION("newsletter unsubscribe URL")
     {
         const auto result = detector.detect({
@@ -297,4 +318,43 @@ TEST_CASE("authentication action detector ignores CSS colours in malformed HTML"
     REQUIRE(result.action.has_value());
     CHECK(result.action->kind == MessageAuthActionKind::OpenLink);
     CHECK(result.action->value == QStringLiteral("https://signup.example.test?verify_email=abc"));
+}
+
+TEST_CASE(
+    "authentication action detector matches anchors case-insensitively and skips look-alike tags",
+    "[cache][message-auth-action]")
+{
+    const auto result = MessageAuthActionDetector{}.detect({
+        .subject = QStringLiteral("Sign in to your account"),
+        .plainText = {},
+        .html = QStringLiteral(
+            R"(<p>Use the button below to sign in.</p>
+               <abbr title="x">abbr</abbr><A HREF="https://login.example.test/magic?token=abc"><b>Sign in</b></abbr>
+               to continue</A >)"),
+    });
+
+    REQUIRE(result.action.has_value());
+    CHECK(result.action->kind == MessageAuthActionKind::OpenLink);
+    CHECK(result.action->value == QStringLiteral("https://login.example.test/magic?token=abc"));
+}
+
+TEST_CASE("authentication action detector scans unterminated anchors in linear time",
+          "[cache][message-auth-action]")
+{
+    // A backtracking anchor pattern rescans the rest of the document from every unterminated
+    // `<a`, which made a large message of them take minutes to classify.
+    auto html = QStringLiteral("<p>Sign in</p>");
+    html.reserve(140'000);
+    while (html.size() < 128 * 1024)
+        html += QStringLiteral("<a x");
+    const auto started = std::chrono::steady_clock::now();
+    const auto result = MessageAuthActionDetector{}.detect({
+        .subject = QStringLiteral("Sign in"),
+        .plainText = {},
+        .html = html,
+    });
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+
+    CHECK_FALSE(result.action.has_value());
+    CHECK(elapsed < std::chrono::seconds{5});
 }

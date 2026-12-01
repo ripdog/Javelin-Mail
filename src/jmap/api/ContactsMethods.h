@@ -165,7 +165,10 @@ namespace javelin::jmap::api
     [[nodiscard]] std::optional<std::string>
     serializeContactCardCopyRequest(const ContactCardCopyRequest& request);
     [[nodiscard]] ContactDocument addressBookCreateDocument(const AddressBook& addressBook);
-    [[nodiscard]] ContactDocument addressBookUpdateDocument(const AddressBook& addressBook);
+    /// RFC 8620 PatchObject from current to desired writable AddressBook properties: unchanged
+    /// properties are omitted and cleared nullable properties are sent as null.
+    [[nodiscard]] std::optional<ContactDocument>
+    addressBookUpdateDocument(const AddressBook& current, const AddressBook& desired);
     [[nodiscard]] std::optional<std::string>
     serializeAddressBookDocument(const AddressBook& addressBook);
     [[nodiscard]] ParsedEnvelope<AddressBook> parseAddressBookDocument(std::string_view id,

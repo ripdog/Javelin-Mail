@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cmath>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -139,6 +140,12 @@ namespace javelin::jmap::calendar
     bool eventEditableWithRights(const CalendarEvent& event, const CalendarRights& rights,
                                  const std::string_view calendarAddress)
     {
+        return event.isOrigin && eventRemovableWithRights(event, rights, calendarAddress);
+    }
+
+    bool eventRemovableWithRights(const CalendarEvent& event, const CalendarRights& rights,
+                                  const std::string_view calendarAddress)
+    {
         if (!event.isOrigin && eventInvitesAddress(event, calendarAddress))
             return false;
         if (rights.mayWriteAll)
@@ -255,7 +262,75 @@ namespace javelin::jmap::calendar
             if (participant != result.attendees.end())
                 participant->participationStatus = status;
         }
+        // RFC 8984 §4.3.5: an override may remove a participant from one occurrence.
+        constexpr std::string_view participantPrefix{"participants/"};
+        for (const auto& [path, value] : occurrence.otherPatches.values)
+        {
+            if (value != "null" || !path.starts_with(participantPrefix))
+                continue;
+            const auto participantId = path.substr(participantPrefix.size());
+            if (participantId.find('/') != std::string::npos ||
+                participantId.find('~') != std::string::npos)
+                continue;
+            std::erase_if(result.attendees, [&participantId](const Attendee& attendee)
+                          { return attendee.id == participantId; });
+        }
         return result;
+    }
+
+    namespace
+    {
+        [[nodiscard]] bool overrideIsEmpty(const RecurrenceOverride& occurrence)
+        {
+            return !occurrence.excluded && !occurrence.start && !occurrence.duration &&
+                   !occurrence.title && occurrence.participantOverrides.empty() &&
+                   occurrence.participantParticipationStatus.empty() &&
+                   occurrence.otherPatches.values.empty();
+        }
+    } // namespace
+
+    std::optional<std::string> primaryLocationName(const CalendarEvent& event)
+    {
+        for (const auto& [id, location] : event.locations)
+            if (location.name && !location.name->empty())
+                return location.name;
+        return std::nullopt;
+    }
+
+    void setPrimaryLocationName(CalendarEvent& event, std::optional<std::string> name)
+    {
+        if (name && name->empty())
+            name.reset();
+        if (primaryLocationName(event) == name)
+            return;
+        const auto primary =
+            std::ranges::find_if(event.locations, [](const auto& entry)
+                                 { return entry.second.name && !entry.second.name->empty(); });
+        if (primary == event.locations.end())
+        {
+            // Nameless locations (coordinates only, say) keep their own meaning; the user's
+            // name becomes a new location instead.
+            std::string id{"location"};
+            for (int suffix = 2; event.locations.contains(id); ++suffix)
+                id = "location-" + std::to_string(suffix);
+            event.locations.emplace(
+                std::move(id),
+                Location{.name = std::move(name),
+                         .otherProperties = {.values = {{"@type", R"("Location")"}}}});
+            return;
+        }
+        if (name)
+        {
+            primary->second.name = std::move(name);
+            return;
+        }
+        const bool describedOtherwise =
+            std::ranges::any_of(primary->second.otherProperties.values,
+                                [](const auto& property) { return property.first != "@type"; });
+        if (describedOtherwise)
+            primary->second.name.reset();
+        else
+            event.locations.erase(primary);
     }
 
     CalendarEvent applyOccurrenceEdit(const CalendarEvent& baseEvent,
@@ -274,9 +349,7 @@ namespace javelin::jmap::calendar
         occurrence.title = editedOccurrence.title == baseEvent.title
                                ? std::nullopt
                                : std::optional{editedOccurrence.title};
-        if (!occurrence.start && !occurrence.duration && !occurrence.title &&
-            occurrence.participantOverrides.empty() &&
-            occurrence.participantParticipationStatus.empty())
+        if (overrideIsEmpty(occurrence))
             result.recurrenceOverrides.erase(recurrenceId.value);
         return result;
     }
@@ -306,9 +379,7 @@ namespace javelin::jmap::calendar
             occurrence.participantParticipationStatus.insert_or_assign(
                 std::string{participantId}, std::move(participationStatus));
 
-        if (!occurrence.start && !occurrence.duration && !occurrence.title &&
-            occurrence.participantOverrides.empty() &&
-            occurrence.participantParticipationStatus.empty())
+        if (overrideIsEmpty(occurrence))
             result.recurrenceOverrides.erase(recurrenceId.value);
         return result;
     }
@@ -317,7 +388,10 @@ namespace javelin::jmap::calendar
                                     const LocalDateTime& recurrenceId)
     {
         auto result = baseEvent;
-        result.recurrenceOverrides[recurrenceId.value].excluded = true;
+        // RFC 8984 §4.3.5: an excluded override MUST NOT patch any other property.
+        RecurrenceOverride excluded;
+        excluded.excluded = true;
+        result.recurrenceOverrides.insert_or_assign(recurrenceId.value, std::move(excluded));
         return result;
     }
 
@@ -357,9 +431,63 @@ namespace javelin::jmap::calendar
         return parts->negative ? -seconds : seconds;
     }
 
+    std::optional<LocalDateTime> localEndOf(const LocalDateTime& start, const Duration& duration,
+                                            const std::optional<TimeZoneId>& timeZone)
+    {
+        const auto parts = durationParts(duration);
+        const auto startValue = QString::fromStdString(start.value);
+        if (!parts || parts->negative || startValue.size() < 19 ||
+            startValue.at(10) != QLatin1Char('T'))
+            return std::nullopt;
+        const auto date = QDate::fromString(startValue.left(10), Qt::ISODate);
+        const auto time = QTime::fromString(startValue.mid(11), Qt::ISODate);
+        if (!date.isValid() || !time.isValid())
+            return std::nullopt;
+
+        auto zone = QTimeZone{QTimeZone::UTC};
+        if (timeZone)
+        {
+            const QTimeZone eventZone{QByteArray::fromStdString(timeZone->value)};
+            if (eventZone.isValid())
+                zone = eventZone;
+        }
+        const auto end =
+            QDateTime{date.addDays(parts->calendarDays), time, zone}.addSecs(parts->elapsedSeconds);
+        const QString value =
+            end.date().toString(Qt::ISODate) + QLatin1Char('T') + end.time().toString(Qt::ISODate);
+        return LocalDateTime{.value = value.toStdString()};
+    }
+
+    std::string_view alertTriggerKindName(const AlertTriggerKind kind)
+    {
+        switch (kind)
+        {
+        case AlertTriggerKind::Offset:
+            return "offset";
+        case AlertTriggerKind::Absolute:
+            return "absolute";
+        case AlertTriggerKind::Unknown:
+            return "unknown";
+        }
+        return "unknown";
+    }
+
+    std::optional<AlertTriggerKind> alertTriggerKindFromName(const std::string_view name)
+    {
+        if (name == "offset")
+            return AlertTriggerKind::Offset;
+        if (name == "absolute")
+            return AlertTriggerKind::Absolute;
+        if (name == "unknown")
+            return AlertTriggerKind::Unknown;
+        return std::nullopt;
+    }
+
     QDateTime alertTrigger(const Alert& alert, const QDateTime& startsAt, const QDateTime& endsAt,
                            const QTimeZone& timeZone)
     {
+        if (alert.triggerKind == AlertTriggerKind::Unknown)
+            return {};
         if (alert.triggerKind == AlertTriggerKind::Absolute && alert.when)
             return QDateTime::fromString(QString::fromStdString(alert.when->value),
                                          Qt::ISODateWithMs)
@@ -403,6 +531,56 @@ namespace javelin::jmap::calendar
             return event;
         alert.acknowledged = acknowledgedAt;
         event.alerts.insert_or_assign(alert.id, std::move(alert));
+        return event;
+    }
+
+    std::optional<std::string> snoozedAlertId(const Alert& alert)
+    {
+        for (const auto& [relatedId, types] : alert.relatedTo)
+        {
+            const auto holds = [&types](const std::string& type)
+            {
+                const auto found = types.find(type);
+                return found != types.end() && found->second;
+            };
+            if (holds("snooze") || holds("parent"))
+                return relatedId;
+        }
+        return std::nullopt;
+    }
+
+    CalendarEvent dismissAlert(CalendarEvent event, Alert alert, const UtcInstant acknowledgedAt)
+    {
+        if (snoozedAlertId(alert).has_value())
+        {
+            event.alerts.erase(alert.id);
+            return event;
+        }
+        return acknowledgeAlert(std::move(event), std::move(alert), acknowledgedAt);
+    }
+
+    CalendarEvent snoozeAlert(CalendarEvent event, Alert alert, const UtcInstant acknowledgedAt,
+                              UtcInstant until, std::string snoozeAlertId)
+    {
+        if (!event.useDefaultAlerts && !event.alerts.contains(alert.id))
+            return event;
+        const auto originalId = snoozedAlertId(alert).value_or(alert.id);
+        Alert snooze{
+            .id = snoozeAlertId,
+            .action = alert.action,
+            .triggerKind = AlertTriggerKind::Absolute,
+            .relativeTo = "start",
+            .offset = std::nullopt,
+            .when = std::move(until),
+            .acknowledged = std::nullopt,
+            // The draft names the relation "snooze" and RFC 8984 names it "parent"; a Relation
+            // holds a set of types, so both readings find the original alert.
+            .relatedTo = {{originalId, {{"parent", true}, {"snooze", true}}}},
+            .otherTriggerProperties = {},
+            .otherProperties = {},
+        };
+        event = dismissAlert(std::move(event), std::move(alert), acknowledgedAt);
+        event.alerts.insert_or_assign(std::move(snoozeAlertId), std::move(snooze));
         return event;
     }
 } // namespace javelin::jmap::calendar

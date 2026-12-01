@@ -152,10 +152,17 @@ namespace javelin::jmap::contacts
             return result;
         }
 
+        // Writes the editor's fields back. Fields equal to what the editor was shown leave their
+        // entries untouched, so properties the editor does not model survive a save. A changed
+        // value replaces parallelProperty, a structured form the editor cannot keep consistent.
         void setMappedFields(glz::generic& root, const std::string_view mapName,
                              const std::string_view property,
-                             const std::span<const ContactEditorField> fields)
+                             const std::span<const ContactEditorField> fields,
+                             const std::span<const ContactEditorField> shown,
+                             const std::string_view parallelProperty = {})
         {
+            if (std::ranges::equal(fields, shown))
+                return;
             auto& mapValue = root[mapName];
             if (!mapValue.is_object())
                 mapValue.data = glz::generic::object_t{};
@@ -171,9 +178,15 @@ namespace javelin::jmap::contacts
                 while (key.empty() || retainedKeys.contains(key))
                     key = "javelin-" + std::to_string(generatedIndex++);
                 retainedKeys.insert(key);
+                if (std::ranges::find(shown, field) != shown.end())
+                    continue;
                 auto& entry = mapValue[key];
                 if (!entry.is_object())
                     entry.data = glz::generic::object_t{};
+                const auto shownField = std::ranges::find(shown, key, &ContactEditorField::key);
+                if (!parallelProperty.empty() &&
+                    (shownField == shown.end() || shownField->value != field.value))
+                    entry.get_object().erase(std::string{parallelProperty});
                 entry[property] = field.value;
                 if (field.label.has_value() && !field.label->empty())
                     entry["label"] = *field.label;
@@ -205,43 +218,146 @@ namespace javelin::jmap::contacts
                 root.get_object().erase(mapName);
         }
 
-        void setMappedStrings(glz::generic& root, const std::string_view mapName,
-                              const std::string_view property,
-                              const std::span<const std::string> values)
-        {
-            auto& mapValue = root[mapName];
-            if (!mapValue.is_object())
-                mapValue.data = glz::generic::object_t{};
-            auto& map = mapValue.get_object();
-            std::vector<std::string> keys;
-            keys.reserve(map.size());
-            for (const auto& entry : map)
-                keys.push_back(entry.first);
-            for (std::size_t index = 0; index < values.size(); ++index)
-            {
-                const std::string key =
-                    index < keys.size() ? keys[index] : "javelin-" + std::to_string(index + 1);
-                auto& entry = mapValue[key];
-                if (!entry.is_object())
-                    entry.data = glz::generic::object_t{};
-                entry[property] = values[index];
-            }
-            for (std::size_t index = values.size(); index < keys.size(); ++index)
-                map.erase(keys[index]);
-            if (map.empty())
-                root.get_object().erase(mapName);
-        }
-
+        // Sets the one string the editor shows: the first entry with a non-empty property. Other
+        // entries are never touched, and an unchanged value leaves the map as it is.
         void setFirstMappedString(glz::generic& root, const std::string_view mapName,
                                   const std::string_view property, const std::string& value)
         {
+            const auto shown = mappedStrings(root, mapName, property);
+            if (value == (shown.empty() ? std::string{} : shown.front()))
+                return;
+
+            std::optional<std::string> shownKey;
+            if (root.contains(mapName) && root.at(mapName).is_object())
+            {
+                for (const auto& [key, entry] : root.at(mapName).get_object())
+                {
+                    if (!stringProperty(entry, property).empty())
+                    {
+                        shownKey = key;
+                        break;
+                    }
+                }
+            }
             if (value.empty())
             {
-                root.get_object().erase(mapName);
+                auto& map = root.at(mapName).get_object();
+                map.erase(*shownKey);
+                if (map.empty())
+                    root.get_object().erase(mapName);
                 return;
             }
-            const std::array values{value};
-            setMappedStrings(root, mapName, property, values);
+
+            auto& mapValue = root[mapName];
+            if (!mapValue.is_object())
+                mapValue.data = glz::generic::object_t{};
+            std::string key = shownKey.value_or(std::string{});
+            for (std::size_t index = 1; !shownKey.has_value(); ++index)
+            {
+                key = "javelin-" + std::to_string(index);
+                if (!mapValue.get_object().contains(key))
+                    break;
+            }
+            auto& entry = mapValue[key];
+            if (!entry.is_object())
+                entry.data = glz::generic::object_t{};
+            entry[property] = value;
+        }
+
+        [[nodiscard]] std::string editorFullName(const glz::generic& value)
+        {
+            if (!value.contains("name"))
+                return {};
+            auto fullName = stringProperty(value.at("name"), "full");
+            if (fullName.empty() && value.at("name").is_object() &&
+                value.at("name").contains("components") &&
+                value.at("name").at("components").is_array())
+            {
+                for (const auto& component : value.at("name").at("components").get_array())
+                {
+                    const auto text = stringProperty(component, "value");
+                    if (!text.empty())
+                    {
+                        if (!fullName.empty())
+                            fullName += ' ';
+                        fullName += text;
+                    }
+                }
+            }
+            return fullName;
+        }
+
+        [[nodiscard]] std::vector<ContactEditorField> editorAddresses(const glz::generic& value)
+        {
+            auto addresses = mappedFields(value, "addresses", "full");
+            for (auto& address : addresses)
+            {
+                if (!address.value.empty())
+                    continue;
+                const auto& entry = value.at("addresses").at(address.key);
+                if (entry.is_object() && entry.contains("components") &&
+                    entry.at("components").is_array())
+                {
+                    for (const auto& component : entry.at("components").get_array())
+                    {
+                        const auto text = stringProperty(component, "value");
+                        if (!text.empty())
+                        {
+                            if (!address.value.empty())
+                                address.value += ", ";
+                            address.value += text;
+                        }
+                    }
+                }
+            }
+            return addresses;
+        }
+
+        [[nodiscard]] std::optional<std::string> birthAnniversaryKey(const glz::generic& value)
+        {
+            if (!value.contains("anniversaries") || !value.at("anniversaries").is_object())
+                return std::nullopt;
+            for (const auto& entry : value.at("anniversaries").get_object())
+            {
+                if (stringProperty(entry.second, "kind") == "birth")
+                    return entry.first;
+            }
+            return std::nullopt;
+        }
+
+        // The editor's text form of the birth date, or empty when it has none or uses a form the
+        // editor cannot show, such as a Timestamp.
+        [[nodiscard]] std::string editorBirthday(const glz::generic& value)
+        {
+            const auto key = birthAnniversaryKey(value);
+            if (!key.has_value())
+                return {};
+            const auto& entry = value.at("anniversaries").at(*key);
+            if (!entry.contains("date"))
+                return {};
+            const auto& date = entry.at("date");
+            if (date.is_string())
+                return date.get_string();
+            if (!date.is_object())
+                return {};
+            const auto number = [&date](const std::string_view property) -> int
+            {
+                return date.contains(property) && date.at(property).is_number()
+                           ? static_cast<int>(date.at(property).get_number())
+                           : 0;
+            };
+            const int year = number("year");
+            const int month = number("month");
+            const int day = number("day");
+            if (year > 0 && month > 0 && day > 0)
+                return std::format("{:04}-{:02}-{:02}", year, month, day);
+            if (month > 0 && day > 0)
+                return std::format("--{:02}-{:02}", month, day);
+            if (year > 0 && month > 0)
+                return std::format("{:04}-{:02}", year, month);
+            if (year > 0)
+                return std::format("{:04}", year);
+            return {};
         }
     } // namespace
 
@@ -445,11 +561,14 @@ namespace javelin::jmap::contacts
                 break;
             }
         }
-        glz::generic photo;
+        // Replace the image only; the entry's label, preference, and contexts stay.
+        auto& photo = media[photoKey];
+        if (!photo.is_object())
+            photo.data = glz::generic::object_t{};
+        photo.get_object().erase("uri");
         photo["kind"] = std::string{"photo"};
         photo["blobId"] = std::move(blobId);
         photo["mediaType"] = std::move(mediaType);
-        media[photoKey] = std::move(photo);
         std::string result;
         if (glz::write_json(value, result))
         {
@@ -555,25 +674,7 @@ namespace javelin::jmap::contacts
         data.document = buffer;
         data.uid = stringProperty(value, "uid");
         data.kind = stringProperty(value, "kind");
-        if (value.contains("name"))
-        {
-            data.fullName = stringProperty(value.at("name"), "full");
-            if (data.fullName.empty() && value.at("name").is_object() &&
-                value.at("name").contains("components") &&
-                value.at("name").at("components").is_array())
-            {
-                for (const auto& component : value.at("name").at("components").get_array())
-                {
-                    const auto text = stringProperty(component, "value");
-                    if (!text.empty())
-                    {
-                        if (!data.fullName.empty())
-                            data.fullName += ' ';
-                        data.fullName += text;
-                    }
-                }
-            }
-        }
+        data.fullName = editorFullName(value);
         const auto organizations = mappedStrings(value, "organizations", "name");
         if (!organizations.empty())
             data.organization = organizations.front();
@@ -582,27 +683,7 @@ namespace javelin::jmap::contacts
             data.title = titles.front();
         data.emails = mappedFields(value, "emails", "address");
         data.phones = mappedFields(value, "phones", "number");
-        data.addresses = mappedFields(value, "addresses", "full");
-        for (auto& address : data.addresses)
-        {
-            if (!address.value.empty())
-                continue;
-            const auto& entry = value.at("addresses").at(address.key);
-            if (entry.is_object() && entry.contains("components") &&
-                entry.at("components").is_array())
-            {
-                for (const auto& component : entry.at("components").get_array())
-                {
-                    const auto text = stringProperty(component, "value");
-                    if (!text.empty())
-                    {
-                        if (!address.value.empty())
-                            address.value += ", ";
-                        address.value += text;
-                    }
-                }
-            }
-        }
+        data.addresses = editorAddresses(value);
         if (value.contains("members") && value.at("members").is_object())
         {
             for (const auto& [uid, included] : value.at("members").get_object())
@@ -615,39 +696,7 @@ namespace javelin::jmap::contacts
         const auto notes = mappedStrings(value, "notes", "note");
         if (!notes.empty())
             data.notes = notes.front();
-        if (value.contains("anniversaries") && value.at("anniversaries").is_object())
-        {
-            for (const auto& entry : value.at("anniversaries").get_object())
-            {
-                if (stringProperty(entry.second, "kind") == "birth")
-                {
-                    const auto& date = entry.second.at("date");
-                    if (date.is_string())
-                        data.birthday = date.get_string();
-                    else if (date.is_object())
-                    {
-                        const auto number = [&date](const std::string_view key) -> int
-                        {
-                            return date.contains(key) && date.at(key).is_number()
-                                       ? static_cast<int>(date.at(key).get_number())
-                                       : 0;
-                        };
-                        const int year = number("year");
-                        const int month = number("month");
-                        const int day = number("day");
-                        if (year > 0 && month > 0 && day > 0)
-                            data.birthday = std::format("{:04}-{:02}-{:02}", year, month, day);
-                        else if (month > 0 && day > 0)
-                            data.birthday = std::format("--{:02}-{:02}", month, day);
-                        else if (year > 0 && month > 0)
-                            data.birthday = std::format("{:04}-{:02}", year, month);
-                        else if (year > 0)
-                            data.birthday = std::format("{:04}", year);
-                    }
-                    break;
-                }
-            }
-        }
+        data.birthday = editorBirthday(value);
         if (value.contains("addressBookIds") && value.at("addressBookIds").is_object())
         {
             for (const auto& [id, included] : value.at("addressBookIds").get_object())
@@ -674,16 +723,32 @@ namespace javelin::jmap::contacts
                 return std::string_view{"New contacts require a uid."};
             value["uid"] = data.uid;
         }
-        value["kind"] = data.kind.empty() ? std::string{"individual"} : data.kind;
-        auto& name = value["name"];
-        if (!name.is_object())
-            name.data = glz::generic::object_t{};
-        name["full"] = data.fullName;
+        // Each editor field is written back only when it differs from what the editor was shown,
+        // and then only at the entry it shows; the save is diffed into an exact PatchObject.
+        const auto shownKind = stringProperty(value, "kind");
+        const std::string kind = data.kind.empty() ? std::string{"individual"} : data.kind;
+        if (kind != (shownKind.empty() ? std::string{"individual"} : shownKind) ||
+            (creating && shownKind.empty()))
+            value["kind"] = kind;
+        if (data.fullName != editorFullName(value))
+        {
+            auto& name = value["name"];
+            if (!name.is_object())
+                name.data = glz::generic::object_t{};
+            name["full"] = data.fullName;
+            // The editor edits the free-form name only; components would contradict it.
+            name.get_object().erase("components");
+            name.get_object().erase("isOrdered");
+            name.get_object().erase("defaultSeparator");
+        }
         setFirstMappedString(value, "organizations", "name", data.organization);
         setFirstMappedString(value, "titles", "name", data.title);
-        setMappedFields(value, "emails", "address", data.emails);
-        setMappedFields(value, "phones", "number", data.phones);
-        setMappedFields(value, "addresses", "full", data.addresses);
+        setMappedFields(value, "emails", "address", data.emails,
+                        mappedFields(value, "emails", "address"));
+        setMappedFields(value, "phones", "number", data.phones,
+                        mappedFields(value, "phones", "number"));
+        setMappedFields(value, "addresses", "full", data.addresses, editorAddresses(value),
+                        "components");
         if (data.kind == "group")
         {
             auto& members = value["members"];
@@ -702,75 +767,66 @@ namespace javelin::jmap::contacts
         for (const auto& id : data.addressBookIds)
             books[id] = true;
 
-        bool hasUnprojectedBirthday = false;
-        if (value.contains("anniversaries") && value.at("anniversaries").is_object())
+        // Only the birth anniversary's date is edited. Other anniversaries, other properties of
+        // the birth entry, and date forms the editor cannot show are left as they are.
+        if (data.birthday != editorBirthday(value))
         {
-            for (const auto& entry : value.at("anniversaries").get_object())
+            const auto birthKey = birthAnniversaryKey(value);
+            if (data.birthday.empty())
             {
-                if (stringProperty(entry.second, "kind") == "birth" &&
-                    !entry.second.contains("date"))
-                    hasUnprojectedBirthday = true;
-                else if (stringProperty(entry.second, "kind") == "birth" &&
-                         !entry.second.at("date").is_string())
-                    hasUnprojectedBirthday = true;
-            }
-        }
-        if (data.birthday.empty() && !hasUnprojectedBirthday)
-            value.get_object().erase("anniversaries");
-        else
-        {
-            auto& anniversaries = value["anniversaries"];
-            if (!anniversaries.is_object())
-                anniversaries.data = glz::generic::object_t{};
-            std::string birthdayKey = "javelin-birthday";
-            for (const auto& entry : anniversaries.get_object())
-            {
-                if (stringProperty(entry.second, "kind") == "birth")
-                {
-                    birthdayKey = entry.first;
-                    break;
-                }
-            }
-            auto& birthday = anniversaries[birthdayKey];
-            birthday.data = glz::generic::object_t{};
-            birthday["kind"] = std::string{"birth"};
-            glz::generic date;
-            date.data = glz::generic::object_t{};
-            const auto parts = [&data]
-            {
-                std::vector<int> result;
-                std::size_t start = data.birthday.starts_with("--") ? 2 : 0;
-                while (start < data.birthday.size())
-                {
-                    const auto end = data.birthday.find('-', start);
-                    const auto token = data.birthday.substr(start, end - start);
-                    if (token.empty() ||
-                        !std::ranges::all_of(token, [](const unsigned char character)
-                                             { return std::isdigit(character) != 0; }))
-                        return std::vector<int>{};
-                    result.push_back(std::stoi(token));
-                    if (end == std::string::npos)
-                        break;
-                    start = end + 1;
-                }
-                return result;
-            }();
-            if (data.birthday.starts_with("--") && parts.size() == 2)
-            {
-                date["month"] = parts[0];
-                date["day"] = parts[1];
-            }
-            else if (parts.size() >= 1 && parts.size() <= 3)
-            {
-                date["year"] = parts[0];
-                if (parts.size() > 1)
-                    date["month"] = parts[1];
-                if (parts.size() > 2)
-                    date["day"] = parts[2];
+                auto& anniversaries = value.at("anniversaries").get_object();
+                anniversaries.erase(*birthKey);
+                if (anniversaries.empty())
+                    value.get_object().erase("anniversaries");
             }
             else
-                return std::string_view{"Birthday must be YYYY, YYYY-MM, YYYY-MM-DD, or --MM-DD."};
-            birthday["date"] = std::move(date);
+            {
+                const auto parts = [&data]
+                {
+                    std::vector<int> result;
+                    std::size_t start = data.birthday.starts_with("--") ? 2 : 0;
+                    while (start < data.birthday.size())
+                    {
+                        const auto end = data.birthday.find('-', start);
+                        const auto token = data.birthday.substr(start, end - start);
+                        if (token.empty() ||
+                            !std::ranges::all_of(token, [](const unsigned char character)
+                                                 { return std::isdigit(character) != 0; }))
+                            return std::vector<int>{};
+                        result.push_back(std::stoi(token));
+                        if (end == std::string::npos)
+                            break;
+                        start = end + 1;
+                    }
+                    return result;
+                }();
+                glz::generic date;
+                date.data = glz::generic::object_t{};
+                if (data.birthday.starts_with("--") && parts.size() == 2)
+                {
+                    date["month"] = parts[0];
+                    date["day"] = parts[1];
+                }
+                else if (!data.birthday.starts_with("--") && parts.size() >= 1 && parts.size() <= 3)
+                {
+                    date["year"] = parts[0];
+                    if (parts.size() > 1)
+                        date["month"] = parts[1];
+                    if (parts.size() > 2)
+                        date["day"] = parts[2];
+                }
+                else
+                    return std::string_view{
+                        "Birthday must be YYYY, YYYY-MM, YYYY-MM-DD, or --MM-DD."};
+                auto& anniversaries = value["anniversaries"];
+                if (!anniversaries.is_object())
+                    anniversaries.data = glz::generic::object_t{};
+                auto& birthday = anniversaries[birthKey.value_or(std::string{"javelin-birthday"})];
+                if (!birthday.is_object())
+                    birthday.data = glz::generic::object_t{};
+                birthday["kind"] = std::string{"birth"};
+                birthday["date"] = std::move(date);
+            }
         }
         std::string result;
         if (glz::write_json(value, result))
@@ -784,6 +840,9 @@ namespace javelin::jmap::contacts
         if (name.empty() || uid.empty() || addressBookId.empty())
             return std::string_view{"A contact group requires a name, uid, and address book."};
         glz::generic document;
+        // A JSContact Card requires @type and version (RFC 9553 §2.1).
+        document["@type"] = std::string{"Card"};
+        document["version"] = std::string{"1.0"};
         document["uid"] = std::move(uid);
         document["kind"] = std::string{"group"};
         document["name"]["full"] = std::move(name);
@@ -817,6 +876,32 @@ namespace javelin::jmap::contacts
                 patch[path] = true;
             else
                 patch[path] = nullptr;
+        }
+        std::string result;
+        if (glz::write_json(patch, result))
+            return std::string_view{"Unable to serialize the contact group membership change."};
+        return result;
+    }
+
+    std::variant<std::string, std::string_view>
+    contactGroupMembershipPatch(const std::string_view groupDocument,
+                                const std::span<const std::string> memberUids, const bool included)
+    {
+        std::string buffer{groupDocument};
+        glz::generic group;
+        if (glz::read_json(group, buffer) || !group.is_object())
+            return std::string_view{"The contact group document is invalid."};
+        if (group.contains("members") && group.at("members").is_object())
+            return contactGroupMembershipPatch(memberUids, included);
+        if (memberUids.empty() || std::ranges::any_of(memberUids, &std::string::empty))
+            return std::string_view{"A contact group member requires a uid."};
+        glz::generic patch;
+        auto& members = patch["members"];
+        members.data = glz::generic::object_t{};
+        if (included)
+        {
+            for (const auto& memberUid : memberUids)
+                members[memberUid] = true;
         }
         std::string result;
         if (glz::write_json(patch, result))

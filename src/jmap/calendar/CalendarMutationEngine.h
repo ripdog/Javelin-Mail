@@ -3,6 +3,7 @@
 #include "jmap/api/CalendarMethods.h"
 #include "jmap/api/LiveConnectionSettings.h"
 #include "jmap/calendar/CalendarCommandTypes.h"
+#include "jmap/calendar/CalendarMutationJournal.h"
 
 #include <QCoroTask>
 
@@ -81,13 +82,23 @@ namespace javelin::jmap::calendar
             Rsvp,
         };
 
+        // The attempt a stateMismatch retry replaces. Its records stay active, keeping their
+        // projection visible, until the retry's records supersede them in one transaction.
+        struct SupersededAttempt
+        {
+            std::vector<CalendarMutationRecord> records;
+            // The refreshed server events the retry rebased onto, keyed by event id.
+            std::unordered_map<std::string, CalendarEvent> confirmedBases;
+        };
+
         [[nodiscard]] QCoro::Task<CalendarMutationResult>
         mutate(LiveConnectionSettings settings, std::string ownerAccountId,
                api::CalendarEventSetRequest request, std::vector<std::string> calendarIds,
                std::optional<std::string> operationGroupId,
                std::optional<CalendarRangeMaterialization> materialization,
                MutationPermission permission, std::function<void()> projectionCommitted,
-               int stateMismatchRetries = defaultStateMismatchRetries);
+               int stateMismatchRetries = defaultStateMismatchRetries,
+               std::optional<SupersededAttempt> superseded = std::nullopt);
         [[nodiscard]] QCoro::Task<CalendarMutationResult>
         mutateCalendar(LiveConnectionSettings settings, api::Session session,
                        api::CalendarSetRequest request, std::optional<Calendar> projectedCalendar,

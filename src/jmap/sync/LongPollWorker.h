@@ -19,6 +19,10 @@ namespace javelin::jmap::sync
     {
         std::chrono::milliseconds initialDelay{1000};
         std::chrono::milliseconds maxDelay{30000};
+        // A stream that closes sooner than this after opening is a healthy protocol boundary
+        // but still backs off, so a server or proxy that closes after every event cannot drive
+        // a tight reconnect and catch-up loop.
+        std::chrono::milliseconds minimumHealthyStreamLifetime{10000};
 
         [[nodiscard]] std::chrono::milliseconds
         delayForAttempt(std::size_t consecutiveFailures) const;
@@ -34,7 +38,7 @@ namespace javelin::jmap::sync
 
     struct StateChangeRunSummary
     {
-        std::string lastState;
+        std::optional<PushResumeToken> resumeToken;
         std::size_t successfulSubscriptions = 0;
         std::size_t transientFailures = 0;
         bool cancelled = false;

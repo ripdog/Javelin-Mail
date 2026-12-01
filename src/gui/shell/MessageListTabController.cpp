@@ -2,6 +2,7 @@
 
 #include "app/MailboxSession.h"
 #include "app/MessageListSession.h"
+#include "app/OutboxSession.h"
 #include "app/SearchSession.h"
 #include "jmap/search/EmailSearch.h"
 
@@ -60,6 +61,25 @@ namespace javelin::gui::shell
         return {.index = tabs.size() - 1, .created = true};
     }
 
+    MessageListTabOpenResult
+    MessageListTabController::openOrCreateOutbox(std::vector<TabState>& tabs,
+                                                 OutboxTabSessionSpec spec,
+                                                 const std::size_t firstReusableIndex)
+    {
+        const MessageListTabIdentity requested{
+            .collection = MessageListTabCollection::Outbox,
+            .accountId = spec.accountId,
+            .collectionKey = {},
+        };
+        const auto index =
+            findReusableMessageListTab(identities(tabs), requested, firstReusableIndex);
+        if (index.has_value())
+            return {.index = *index, .created = false};
+
+        tabs.push_back(createOutboxTab(std::move(spec)));
+        return {.index = tabs.size() - 1, .created = true};
+    }
+
     TabState MessageListTabController::createMailboxTab(MailboxTabSessionSpec spec)
     {
         auto* session = m_sessionFactory.createMailboxSession(
@@ -81,6 +101,20 @@ namespace javelin::gui::shell
             std::move(spec.restored), m_sessionParent);
         bind(*session);
         return {.content = SearchTabState{
+                    .session = session,
+                    .selection = {},
+                    .expandedThreadIds = {},
+                }};
+    }
+
+    TabState MessageListTabController::createOutboxTab(OutboxTabSessionSpec spec)
+    {
+        auto* session = m_sessionFactory.createOutboxSession(
+            std::move(spec.accountId), std::move(spec.title), m_sessionParent);
+        bind(*session);
+        // The Outbox has no push source, so opening it asks the server for its scheduled sends.
+        session->markStale();
+        return {.content = OutboxTabState{
                     .session = session,
                     .selection = {},
                     .expandedThreadIds = {},
@@ -204,6 +238,14 @@ namespace javelin::gui::shell
             search->session->close();
             search->session->deleteLater();
             search->session = nullptr;
+            return;
+        }
+
+        if (auto* outbox = std::get_if<OutboxTabState>(&tab.content);
+            outbox != nullptr && outbox->session != nullptr)
+        {
+            outbox->session->deleteLater();
+            outbox->session = nullptr;
         }
     }
 
@@ -230,6 +272,15 @@ namespace javelin::gui::shell
                     .collection = MessageListTabCollection::Search,
                     .accountId = search->session->accountId(),
                     .collectionKey = search->session->query(),
+                });
+            }
+            else if (const auto* outbox = std::get_if<OutboxTabState>(&tab.content);
+                     outbox != nullptr && outbox->session != nullptr)
+            {
+                result.push_back(MessageListTabIdentity{
+                    .collection = MessageListTabCollection::Outbox,
+                    .accountId = outbox->session->accountId(),
+                    .collectionKey = {},
                 });
             }
             else

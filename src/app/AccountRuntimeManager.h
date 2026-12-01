@@ -96,6 +96,9 @@ namespace javelin::app
                                                          std::string_view mailboxId);
         [[nodiscard]] std::vector<std::string> configuredAccountIds() const override;
         void refreshAccountConfiguration(std::string_view accountId);
+        // Refetches the Session of the accounts served by apiUrl when a method response reports a
+        // sessionState other than the cached Session's (RFC 8620 §3.4).
+        void observeSessionState(const std::string& apiUrl, const std::string& sessionState);
         [[nodiscard]] QCoro::Task<javelin::jmap::LiveRefreshResult>
         bootstrapAccount(AccountBootstrapIntent intent);
 
@@ -124,7 +127,9 @@ namespace javelin::app
         void applyAccountConfiguration(const std::string& accountId);
         void scheduleNotificationBaselineRetry(const std::string& accountId);
         void refreshConfiguredSessions();
-        void startSessionRefresh(const std::string& ownerAccountId,
+        // Returns false when the refetch was skipped because one is already in flight or the
+        // network is unreachable.
+        bool startSessionRefresh(const std::string& ownerAccountId,
                                  const AccountConnectionSettings& settings);
         void connectCoordinator(const std::string& accountId, AccountSyncCoordinator& coordinator);
 
@@ -147,6 +152,17 @@ namespace javelin::app
         std::unordered_map<std::string, unsigned int> m_notificationBaselineRetryAttempts;
         std::unordered_set<std::string> m_notificationBaselineRetriesPending;
         std::unordered_set<std::string> m_sessionRefreshesInFlight;
+        struct KnownSessionState
+        {
+            std::string apiUrl;
+            // The state of the stored Session resource.
+            std::string fetchedState;
+            // The last response sessionState a refetch was started for. A Session resource
+            // that lags behind its method responses keeps reporting an older fetchedState, so
+            // this stays across refetches to refetch only once per observed state.
+            std::optional<std::string> observedState;
+        };
+        std::unordered_map<std::string, KnownSessionState> m_knownSessionStates;
         bool m_networkReachable = true;
     };
 

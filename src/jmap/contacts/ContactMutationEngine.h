@@ -75,6 +75,11 @@ namespace javelin::jmap::contacts
                          std::optional<std::string> operationGroupId = std::nullopt);
 
       private:
+        // One ContactCard/set call; setContactCards splits requests by maxObjectsInSet first.
+        [[nodiscard]] QCoro::Task<ContactMutationResult>
+        setContactCardsCall(LiveConnectionSettings settings, std::string ownerAccountId,
+                            api::ContactCardSetRequest request, ContactSetOptions options);
+
         cache::DatabaseConnection& m_connection;
         cache::ContactRepository& m_repository;
         ContactProtocolClient& m_protocolClient;

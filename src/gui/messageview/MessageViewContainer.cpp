@@ -473,6 +473,7 @@ namespace javelin::gui::messageview
                        javelin::gui::themedSvgIcon(
                            QStringLiteral(":/icons/thunderbird-icons/remote-blocked.svg"),
                            palette().color(QPalette::Active, QPalette::Text)));
+        m_remoteContentBanner->setObjectName(QStringLiteral("messageRemoteContentBanner"));
         m_permitSenderRemoteContentAction = new QAction(i18n("Always load sender"), this);
         m_remoteContentBanner->addAction(m_permitSenderRemoteContentAction);
         connect(m_permitSenderRemoteContentAction, &QAction::triggered, this,
@@ -482,12 +483,14 @@ namespace javelin::gui::messageview
         connect(m_permitDomainRemoteContentAction, &QAction::triggered, this,
                 &MessageViewContainer::permitRemoteContentForCurrentDomain);
         m_remoteContentAction = new QAction(i18n("Load remote content"), this);
+        m_remoteContentAction->setObjectName(QStringLiteral("messageLoadRemoteContent"));
         m_remoteContentAction->setCheckable(true);
         m_remoteContentBanner->addAction(m_remoteContentAction);
         connect(m_remoteContentAction, &QAction::triggered, this,
                 [this](const bool checked)
                 {
-                    m_htmlView->setRemoteContentEnabled(checked);
+                    m_remoteContentController->setLoadForDisplayedMessage(checked);
+                    applyRemoteContentPolicy();
                     updateRemoteContentButton();
                 });
         connect(m_remoteContentBanner, &KMessageWidget::hideAnimationFinished, this,
@@ -520,6 +523,32 @@ namespace javelin::gui::messageview
                 {
                     dismissMessageBanner(JunkBannerId);
                     updateJunkBanner();
+                });
+
+        m_scheduledSendBanner =
+            makeBanner(KMessageWidget::Information,
+                       QIcon::fromTheme(QStringLiteral("mail-queued"),
+                                        javelin::gui::themedSvgIcon(
+                                            QStringLiteral(":/icons/thunderbird-icons/sent.svg"),
+                                            palette().color(QPalette::Active, QPalette::Text))));
+        // The banner reflects the message's state, so it stays until the send is cancelled or
+        // released.
+        m_scheduledSendBanner->setObjectName(QStringLiteral("messageScheduledSendBanner"));
+        m_scheduledSendBanner->setCloseButtonVisible(false);
+        auto* cancelScheduledSendAction =
+            new QAction(QIcon::fromTheme(QStringLiteral("dialog-cancel")),
+                        i18nc("@action:button", "Cancel Send"), this);
+        cancelScheduledSendAction->setObjectName(QStringLiteral("messageCancelScheduledSend"));
+        m_scheduledSendBanner->addAction(cancelScheduledSendAction);
+        connect(cancelScheduledSendAction, &QAction::triggered, this,
+                [this]
+                {
+                    if (!m_accountId.has_value() || !m_snapshot.has_value() ||
+                        !m_snapshot->scheduledSend.has_value())
+                        return;
+                    Q_EMIT cancelScheduledSendRequested(
+                        QString::fromStdString(*m_accountId),
+                        QString::fromStdString(m_snapshot->scheduledSend->submissionId));
                 });
 
         m_unsubscribeBanner = makeBanner(KMessageWidget::Information,
@@ -556,7 +585,9 @@ namespace javelin::gui::messageview
         m_translationBanner =
             makeBanner(KMessageWidget::Information,
                        QIcon::fromTheme(QStringLiteral("preferences-desktop-locale")));
+        m_translationBanner->setObjectName(QStringLiteral("messageTranslationBanner"));
         m_translateAction = new QAction(i18nc("@action:button", "Translate"), this);
+        m_translateAction->setObjectName(QStringLiteral("messageTranslate"));
         m_translationBanner->addAction(m_translateAction);
         connect(m_translateAction, &QAction::triggered, this,
                 [this]() { translateCurrentMessage(); });
@@ -802,6 +833,7 @@ namespace javelin::gui::messageview
                 &MessageReaderCommandController::dismissFindBar);
 
         layout->addWidget(headerWidget);
+        layout->addWidget(m_scheduledSendBanner);
         layout->addWidget(m_remoteContentBanner);
         layout->addWidget(m_authActionBanner);
         layout->addWidget(m_translationBanner);
@@ -928,6 +960,10 @@ namespace javelin::gui::messageview
             javelin::gui::themedSvgIcon(QStringLiteral(":/icons/thunderbird-icons/spam.svg"),
                                         palette().color(QPalette::Active, QPalette::Text)));
         m_unsubscribeBanner->setIcon(QIcon::fromTheme(QStringLiteral("news-unsubscribe")));
+        m_scheduledSendBanner->setIcon(QIcon::fromTheme(
+            QStringLiteral("mail-queued"),
+            javelin::gui::themedSvgIcon(QStringLiteral(":/icons/thunderbird-icons/sent.svg"),
+                                        palette().color(QPalette::Active, QPalette::Text))));
         m_translationBanner->setIcon(
             QIcon::fromTheme(QStringLiteral("preferences-desktop-locale")));
     }
@@ -956,7 +992,10 @@ namespace javelin::gui::messageview
         m_junkMailboxId = std::move(junkMailboxId);
         m_multipleMessages.clear();
         if (messageChanged)
+        {
             m_readerCommandController->resetFind(!m_emailId.has_value());
+            m_remoteContentController->displayedMessageChanged();
+        }
         m_translationController->reset();
         ++m_snapshotLoadToken;
         m_loading = m_emailId.has_value();
@@ -977,6 +1016,7 @@ namespace javelin::gui::messageview
         m_junkMailboxId = std::nullopt;
         m_multipleMessages = std::move(messages);
         m_readerCommandController->resetFind(true);
+        m_remoteContentController->displayedMessageChanged();
         m_translationController->reset();
         ++m_snapshotLoadToken;
         m_loading = false;
@@ -987,8 +1027,9 @@ namespace javelin::gui::messageview
 
     void MessageViewContainer::refresh(javelin::jmap::cache::MessageViewReader& messageViewReader)
     {
+        // Translation state belongs to the rendered body; updatePresentation resets it only when
+        // the refreshed snapshot actually reloads that body.
         m_errorMessage.clear();
-        m_translationController->reset();
         m_loading = m_emailId.has_value();
         updatePresentation(false);
         startSnapshotLoad(messageViewReader, false);
@@ -1060,9 +1101,10 @@ namespace javelin::gui::messageview
             Q_EMIT readerActionsAvailabilityChanged(actionsAreAvailable);
         }
         m_readerCommandController->activeViewChanged();
-        updateSenderRemoteContentPermit();
+        applyRemoteContentPolicy();
         updateRemoteContentButton();
         updateJunkBanner();
+        updateScheduledSendBanner();
         updateUnsubscribeBanner();
         updateAuthActionBanner();
         updateLanguageBanner();
@@ -1167,9 +1209,9 @@ namespace javelin::gui::messageview
         m_htmlView->setAppearanceSettings(m_settings.messageAppearanceSettings());
     }
 
-    void MessageViewContainer::updateSenderRemoteContentPermit()
+    void MessageViewContainer::applyRemoteContentPolicy()
     {
-        m_remoteContentController->applySavedPermit(m_snapshot, *m_htmlView);
+        m_remoteContentController->applyPolicy(m_snapshot, *m_htmlView);
     }
 
     void MessageViewContainer::updateRemoteContentButton()
@@ -1239,6 +1281,25 @@ namespace javelin::gui::messageview
         }
 
         m_junkBanner->setText(i18n("%1 marked this email as Junk.", serverDisplayName()));
+    }
+
+    void MessageViewContainer::updateScheduledSendBanner()
+    {
+        const auto* scheduled = m_snapshot.has_value() && m_snapshot->scheduledSend.has_value()
+                                    ? &*m_snapshot->scheduledSend
+                                    : nullptr;
+        m_scheduledSendBanner->setVisible(scheduled != nullptr);
+        if (scheduled == nullptr)
+        {
+            m_scheduledSendBanner->setText({});
+            return;
+        }
+        const auto sendAt =
+            QDateTime::fromString(QString::fromStdString(scheduled->sendAt), Qt::ISODate);
+        m_scheduledSendBanner->setText(
+            sendAt.isValid() ? i18n("This message is scheduled to send at %1.",
+                                    QLocale{}.toString(sendAt.toLocalTime(), QLocale::LongFormat))
+                             : i18n("This message is scheduled to send later."));
     }
 
     void MessageViewContainer::updateUnsubscribeBanner()
@@ -1461,6 +1522,7 @@ namespace javelin::gui::messageview
         rebuildMultipleSelectionRows();
         updateRemoteContentButton();
         updateJunkBanner();
+        updateScheduledSendBanner();
         updateUnsubscribeBanner();
         updateAuthActionBanner();
         updateLanguageBanner();
@@ -1569,7 +1631,7 @@ namespace javelin::gui::messageview
 
         if (m_bodyPresenter->renderMessageBody(*m_snapshot, m_accountId, m_emailId, reloadBody))
             m_loading = true;
-        updateSenderRemoteContentPermit();
+        applyRemoteContentPolicy();
 
         m_attachmentPanel->refresh();
         updateRemoteContentButton();
@@ -1611,14 +1673,14 @@ namespace javelin::gui::messageview
     void MessageViewContainer::permitRemoteContentForCurrentSender()
     {
         m_remoteContentController->permitSender(m_snapshot);
-        updateSenderRemoteContentPermit();
+        applyRemoteContentPolicy();
         updateRemoteContentButton();
     }
 
     void MessageViewContainer::permitRemoteContentForCurrentDomain()
     {
         m_remoteContentController->permitDomain(m_snapshot);
-        updateSenderRemoteContentPermit();
+        applyRemoteContentPolicy();
         updateRemoteContentButton();
     }
 

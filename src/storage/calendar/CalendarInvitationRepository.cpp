@@ -2,6 +2,7 @@
 
 #include "jmap/api/CalendarMethods.h"
 #include "jmap/cache/NotificationDispatchRepository.h"
+#include "jmap/calendar/CalendarEventEditing.h"
 
 #include <QCryptographicHash>
 #include <QDate>
@@ -599,7 +600,7 @@ namespace javelin::jmap::cache
                         : std::optional<std::string>{query.value(5).toString().toStdString()},
                 .title = event.title,
                 .organizer = organizerName(event),
-                .location = event.location,
+                .location = calendar::primaryLocationName(event),
                 .start = displayStart,
                 .utcStart = displayUtc,
                 .recurrenceId = recurrenceId,

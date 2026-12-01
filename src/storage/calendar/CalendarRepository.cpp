@@ -18,6 +18,19 @@ namespace javelin::jmap::cache
 {
     namespace
     {
+        QString triggerKindValue(const calendar::AlertTriggerKind kind)
+        {
+            const auto name = calendar::alertTriggerKindName(kind);
+            return QString::fromLatin1(name.data(), static_cast<qsizetype>(name.size()));
+        }
+
+        // The schema constrains the column; an unrecognised value is treated as never-evaluated.
+        calendar::AlertTriggerKind triggerKind(const QVariant& value)
+        {
+            return calendar::alertTriggerKindFromName(value.toString().toStdString())
+                .value_or(calendar::AlertTriggerKind::Unknown);
+        }
+
         constexpr int maxCachedWindowsPerAccountAndTimeZone = 12;
 
         DatabaseError queryError(const QString& operation, const QSqlQuery& query)
@@ -136,7 +149,8 @@ namespace javelin::jmap::cache
                 upsertEvent.bindValue(QStringLiteral(":title"), QString::fromStdString(item.title));
                 upsertEvent.bindValue(QStringLiteral(":description"),
                                       optionalString(item.description));
-                upsertEvent.bindValue(QStringLiteral(":location"), optionalString(item.location));
+                upsertEvent.bindValue(QStringLiteral(":location"),
+                                      optionalString(calendar::primaryLocationName(item)));
                 upsertEvent.bindValue(QStringLiteral(":document"),
                                       QString::fromStdString(*document));
                 upsertEvent.bindValue(QStringLiteral(":state"), *rowState);
@@ -336,9 +350,7 @@ namespace javelin::jmap::cache
                     insertAlert.bindValue(QStringLiteral(":action"),
                                           QString::fromStdString(alert.action));
                     insertAlert.bindValue(QStringLiteral(":kind"),
-                                          alert.triggerKind == calendar::AlertTriggerKind::Absolute
-                                              ? QStringLiteral("absolute")
-                                              : QStringLiteral("offset"));
+                                          triggerKindValue(alert.triggerKind));
                     insertAlert.bindValue(QStringLiteral(":relative"),
                                           QString::fromStdString(alert.relativeTo));
                     insertAlert.bindValue(
@@ -475,9 +487,7 @@ namespace javelin::jmap::cache
                 calendar::Alert alert{
                     .id = alerts.value(0).toString().toStdString(),
                     .action = alerts.value(2).toString().toStdString(),
-                    .triggerKind = alerts.value(3).toString() == QStringLiteral("absolute")
-                                       ? calendar::AlertTriggerKind::Absolute
-                                       : calendar::AlertTriggerKind::Offset,
+                    .triggerKind = triggerKind(alerts.value(3)),
                     .relativeTo = alerts.value(4).toString().toStdString(),
                     .offset =
                         alerts.value(5).isNull()
@@ -657,10 +667,7 @@ namespace javelin::jmap::cache
                 insert.bindValue(QStringLiteral(":alert"), QString::fromStdString(alertId));
                 insert.bindValue(QStringLiteral(":without_time"), isWithoutTime ? 1 : 0);
                 insert.bindValue(QStringLiteral(":action"), QString::fromStdString(alert.action));
-                insert.bindValue(QStringLiteral(":kind"),
-                                 alert.triggerKind == calendar::AlertTriggerKind::Absolute
-                                     ? QStringLiteral("absolute")
-                                     : QStringLiteral("offset"));
+                insert.bindValue(QStringLiteral(":kind"), triggerKindValue(alert.triggerKind));
                 insert.bindValue(QStringLiteral(":relative"),
                                  QString::fromStdString(alert.relativeTo));
                 insert.bindValue(QStringLiteral(":offset"),
@@ -1536,7 +1543,8 @@ namespace javelin::jmap::cache
             upsertEvent.bindValue(QStringLiteral(":title"), QString::fromStdString(event.title));
             upsertEvent.bindValue(QStringLiteral(":description"),
                                   optionalString(event.description));
-            upsertEvent.bindValue(QStringLiteral(":location"), optionalString(event.location));
+            upsertEvent.bindValue(QStringLiteral(":location"),
+                                  optionalString(calendar::primaryLocationName(event)));
             upsertEvent.bindValue(QStringLiteral(":document"), QString::fromStdString(*document));
             upsertEvent.bindValue(QStringLiteral(":state"), *rowState);
             if (!exec(upsertEvent, failure, QStringLiteral("Project calendar event")))
@@ -1756,6 +1764,21 @@ namespace javelin::jmap::cache
             "display_time_zone,:occurrence FROM calendar_query_windows WHERE account_id=:account "
             "AND range_start < :local_end AND range_end > :local_start AND "
             "(:floating OR display_time_zone=:event_zone)"));
+        // Windows in another display time zone cannot compare local timing directly, so the
+        // projection leaves their membership alone. Any such window that held the occurrence or
+        // may now overlap it must stop reporting Current until a range refresh rematerializes
+        // it. UTC offsets span less than a day either way, which bounds the possible overlap.
+        QSqlQuery invalidateIncomparableWindows{database};
+        invalidateIncomparableWindows.prepare(QStringLiteral(
+            "UPDATE calendar_query_windows SET event_state=NULL WHERE account_id=:account AND "
+            "display_time_zone<>:event_zone AND (EXISTS (SELECT 1 FROM "
+            "calendar_window_occurrences m WHERE m.account_id=calendar_query_windows.account_id "
+            "AND m.range_start=calendar_query_windows.range_start AND "
+            "m.range_end=calendar_query_windows.range_end AND "
+            "m.display_time_zone=calendar_query_windows.display_time_zone AND "
+            "m.occurrence_id=:occurrence) OR NOT :has_instants OR (range_start < "
+            "strftime('%Y-%m-%dT%H:%M:%S',:utc_end,'+1 day') AND range_end > "
+            "strftime('%Y-%m-%dT%H:%M:%S',:utc_start,'-1 day')))"));
         const auto storedInstantMatches =
             [](const QVariant& stored, const std::optional<calendar::UtcInstant>& projected)
         {
@@ -1857,6 +1880,28 @@ namespace javelin::jmap::cache
             addToComparableWindows.bindValue(QStringLiteral(":event_zone"), eventZone);
             if (!exec(addToComparableWindows, failure,
                       QStringLiteral("Add projected occurrence to comparable windows")))
+                return failure;
+            if (floating || (eventTimingUnchanged && occurrenceTimingUnchanged))
+                continue;
+            const bool hasInstants =
+                occurrence.utcStart.has_value() && occurrence.utcEnd.has_value();
+            invalidateIncomparableWindows.bindValue(QStringLiteral(":account"),
+                                                    QString::fromStdString(std::string{accountId}));
+            invalidateIncomparableWindows.bindValue(QStringLiteral(":event_zone"), eventZone);
+            invalidateIncomparableWindows.bindValue(QStringLiteral(":occurrence"),
+                                                    QString::fromStdString(occurrence.id));
+            invalidateIncomparableWindows.bindValue(QStringLiteral(":has_instants"),
+                                                    hasInstants ? 1 : 0);
+            invalidateIncomparableWindows.bindValue(
+                QStringLiteral(":utc_start"),
+                hasInstants ? QVariant{QString::fromStdString(occurrence.utcStart->value)}
+                            : QVariant{});
+            invalidateIncomparableWindows.bindValue(
+                QStringLiteral(":utc_end"),
+                hasInstants ? QVariant{QString::fromStdString(occurrence.utcEnd->value)}
+                            : QVariant{});
+            if (!exec(invalidateIncomparableWindows, failure,
+                      QStringLiteral("Invalidate incomparable projected occurrence windows")))
                 return failure;
         }
 
