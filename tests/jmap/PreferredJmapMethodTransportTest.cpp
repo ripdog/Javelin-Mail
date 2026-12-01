@@ -255,6 +255,41 @@ TEST_CASE("WebSocket JMAP transport rejects malformed method arguments before di
     CHECK_FALSE(cooldowns.retryDelay(session.capabilities.websocket->url).has_value());
 }
 
+TEST_CASE("WebSocket JMAP transport uses a cleartext endpoint only when the account allows it",
+          "[jmap][method][transport][websocket]")
+{
+    ensureApplication();
+    auto database = makeDatabaseContext();
+    javelin::jmap::cache::SessionRepository sessions{database.connection};
+    // Nothing listens on port 1, so an attempted connection fails as a network error.
+    const auto session = sessionWithWebSocket("ws://127.0.0.1:1/jmap");
+    REQUIRE_FALSE(sessions.replace("u1", session).has_value());
+
+    FakeHttpTransport resourceTransport;
+    javelin::jmap::api::HttpJmapMethodTransport httpTransport{resourceTransport};
+    javelin::jmap::api::WebSocketFailureCooldowns cooldowns;
+    javelin::jmap::api::PreferredJmapMethodTransport preferred{database.connection, httpTransport,
+                                                               cooldowns};
+    const auto callWith = [&](const javelin::jmap::api::TransportSecurity security)
+    {
+        auto request = methodRequest();
+        request.transportPolicy = javelin::jmap::api::JmapTransportPolicy::ForceWebSocket;
+        request.transportSecurity = security;
+        return QCoro::waitFor(preferred.call(std::move(request)));
+    };
+
+    const auto refused = callWith(javelin::jmap::api::TransportSecurity::RequireTls);
+    REQUIRE(std::holds_alternative<javelin::jmap::api::TransportError>(refused));
+    CHECK(std::get<javelin::jmap::api::TransportError>(refused).code ==
+          javelin::jmap::api::TransportErrorCode::ResponseDecodingFailed);
+
+    const auto attempted = callWith(javelin::jmap::api::TransportSecurity::AllowUnencrypted);
+    REQUIRE(std::holds_alternative<javelin::jmap::api::TransportError>(attempted));
+    CHECK(std::get<javelin::jmap::api::TransportError>(attempted).code ==
+          javelin::jmap::api::TransportErrorCode::NetworkFailure);
+    CHECK(resourceTransport.calls == 0);
+}
+
 TEST_CASE("preferred JMAP transport invalidates HTTP connections when reachability returns",
           "[jmap][method][transport]")
 {

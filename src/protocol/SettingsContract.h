@@ -1,5 +1,6 @@
 #pragma once
 
+#include "jmap/api/TransportSecurity.h"
 #include "protocol/ProtocolTypes.h"
 
 #include <QByteArray>
@@ -30,6 +31,8 @@ namespace javelin::protocol
         QString oauthScope = {};
         QString revocationEndpoint = {};
         QString registrationClientUri = {};
+        javelin::jmap::api::TransportSecurity transportSecurity =
+            javelin::jmap::api::TransportSecurity::RequireTls;
         bool hasCredentials = false;
         QString credentialHandle = {};
         qint64 tokenExpiresAtEpochSeconds = 0;

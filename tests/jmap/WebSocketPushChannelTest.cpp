@@ -89,10 +89,7 @@ TEST_CASE("WebSocket push cancellation interrupts an in-flight handshake",
     const auto endpoint = QStringLiteral("ws://127.0.0.1:%1/jmap").arg(server.serverPort());
 
     javelin::jmap::sync::WebSocketStateChangeSource source{
-        endpoint.toStdString(),
-        "token",
-        {},
-        javelin::jmap::sync::WebSocketEndpointSecurity::AllowCleartextLoopbackForTesting};
+        endpoint.toStdString(), "token", javelin::jmap::api::TransportSecurity::AllowUnencrypted};
     javelin::jmap::sync::StateChangeCancellation cancellation;
     NoopStateChangeConsumer consumer;
     QElapsedTimer elapsed;
@@ -214,10 +211,7 @@ TEST_CASE("WebSocket push cancellation alone interrupts an in-flight handshake",
     const auto endpoint = QStringLiteral("ws://127.0.0.1:%1/jmap").arg(server.serverPort());
 
     javelin::jmap::sync::WebSocketStateChangeSource source{
-        endpoint.toStdString(),
-        "token",
-        {},
-        javelin::jmap::sync::WebSocketEndpointSecurity::AllowCleartextLoopbackForTesting};
+        endpoint.toStdString(), "token", javelin::jmap::api::TransportSecurity::AllowUnencrypted};
     javelin::jmap::sync::StateChangeCancellation cancellation;
     NoopStateChangeConsumer consumer;
     QElapsedTimer elapsed;
@@ -261,10 +255,7 @@ TEST_CASE("WebSocket push delivers state changes and ends promptly when cancelle
     const auto endpoint = QStringLiteral("ws://127.0.0.1:%1/jmap").arg(server.serverPort());
 
     javelin::jmap::sync::WebSocketStateChangeSource source{
-        endpoint.toStdString(),
-        "token",
-        {},
-        javelin::jmap::sync::WebSocketEndpointSecurity::AllowCleartextLoopbackForTesting};
+        endpoint.toStdString(), "token", javelin::jmap::api::TransportSecurity::AllowUnencrypted};
     javelin::jmap::sync::StateChangeCancellation cancellation;
     RecordingStateChangeConsumer consumer;
     QElapsedTimer sinceDelivery;
@@ -343,7 +334,8 @@ TEST_CASE("WebSocket push refuses a cleartext endpoint before connecting",
                      [&connected] { connected = true; });
     const auto endpoint = QStringLiteral("ws://127.0.0.1:%1/jmap").arg(server.serverPort());
 
-    javelin::jmap::sync::WebSocketStateChangeSource source{endpoint.toStdString(), "token"};
+    javelin::jmap::sync::WebSocketStateChangeSource source{
+        endpoint.toStdString(), "token", javelin::jmap::api::TransportSecurity::RequireTls};
     javelin::jmap::sync::StateChangeCancellation cancellation;
     NoopStateChangeConsumer consumer;
     const auto result = QCoro::waitFor(source.consume({.accountId = "account-1",
@@ -394,10 +386,7 @@ TEST_CASE("WebSocket push re-enables without a resume token after a request erro
     const auto endpoint = QStringLiteral("ws://127.0.0.1:%1/jmap").arg(server.serverPort());
 
     javelin::jmap::sync::WebSocketStateChangeSource source{
-        endpoint.toStdString(),
-        "token",
-        {},
-        javelin::jmap::sync::WebSocketEndpointSecurity::AllowCleartextLoopbackForTesting};
+        endpoint.toStdString(), "token", javelin::jmap::api::TransportSecurity::AllowUnencrypted};
     javelin::jmap::sync::StateChangeCancellation cancellation;
     RecordingStateChangeConsumer consumer;
     QTimer deliveryWatch;

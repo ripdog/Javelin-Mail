@@ -182,15 +182,8 @@ namespace javelin::app
         }
 
         const auto requestContext = javelin::jmap::api::ApiRequestContext{
-            .credentials =
-                {
-                    .accountId = target.accountId,
-                    .emailAddress = settings->loginEmail,
-                    .sessionUrl = settings->sessionUrl,
-                    .token = {.accessToken = settings->apiKey,
-                              .refreshToken = std::nullopt,
-                              .expiry = std::nullopt},
-                },
+            .credentials = javelin::jmap::auth::connectionCredentials(
+                liveConnectionSettings(*settings), target.accountId),
             .apiUrl = session->apiUrl,
             .requestLimits = limits,
         };

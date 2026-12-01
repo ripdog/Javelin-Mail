@@ -2,6 +2,7 @@
 
 #include "jmap/api/SessionDiscovery.h"
 #include "jmap/api/SessionParser.h"
+#include "jmap/api/TransportSecurity.h"
 
 #include <glaze/glaze.hpp>
 
@@ -387,6 +388,15 @@ namespace javelin::jmap::auth
             return detail::isSecureOAuthUrl(url);
         }
 
+        // A manually entered session URL never carries credentials or a fragment. Plain HTTP is
+        // usable only for an account that explicitly allows unencrypted transport.
+        [[nodiscard]] bool isUsableManualSessionUrl(const QUrl& url,
+                                                    const api::TransportSecurity security)
+        {
+            return api::permitsHttpEndpoint(security, url) && url.userInfo().isEmpty() &&
+                   !url.hasFragment();
+        }
+
         [[nodiscard]] std::optional<QString> oauthErrorCode(const QByteArray& body)
         {
             const auto error = parseJson<detail::OAuthErrorResponse>(body);
@@ -637,8 +647,8 @@ namespace javelin::jmap::auth
     {
         javelin::app::AccountDiscoveryResult result;
         result.emailAddress = request.emailAddress.trimmed();
-        const auto sessionUrl =
-            co_await api::discoverSessionUrl({}, result.emailAddress.toStdString());
+        const auto sessionUrl = co_await api::discoverSessionUrl(
+            {}, result.emailAddress.toStdString(), api::TransportSecurity::RequireTls);
         if (!sessionUrl.has_value())
         {
             result.error =
@@ -1026,15 +1036,20 @@ namespace javelin::jmap::auth
         if (sessionUrl.isEmpty())
         {
             const auto discovered =
-                co_await api::discoverSessionUrl({}, request.emailAddress.trimmed().toStdString());
+                co_await api::discoverSessionUrl({}, request.emailAddress.trimmed().toStdString(),
+                                                 api::TransportSecurity::RequireTls);
             if (!discovered.has_value())
                 co_return authenticationError(
                     QStringLiteral("Javelin could not find the JMAP server."));
             sessionUrl = discovered->toString();
         }
-        if (!isSecureServerUrl(QUrl{sessionUrl}))
+        if (!isUsableManualSessionUrl(QUrl{sessionUrl}, request.transportSecurity))
+        {
             co_return authenticationError(
-                QStringLiteral("Use an HTTPS address for the JMAP server."));
+                request.transportSecurity == api::TransportSecurity::AllowUnencrypted
+                    ? QStringLiteral("Use an HTTP or HTTPS address for the JMAP server.")
+                    : QStringLiteral("Use an HTTPS address for the JMAP server."));
+        }
         const auto response =
             co_await get(m_networkAccessManager, QUrl{sessionUrl}, request.accessToken.toUtf8());
         const auto session = api::parseSession(response.body.toStdString());
@@ -1057,6 +1072,7 @@ namespace javelin::jmap::auth
             .registrationAccessToken = {},
             .expiresAtEpochSeconds = 0,
             .features = sessionFeatures(*session.session, FeatureEvidence::AuthenticatedAccount),
+            .transportSecurity = request.transportSecurity,
         };
     }
 

@@ -32,16 +32,6 @@ namespace javelin::app
             WorkScheduler& m_scheduler;
         };
 
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        liveSettings(const AccountConnectionSettings& settings)
-        {
-            return {
-                .sessionUrl = settings.sessionUrl,
-                .loginEmail = settings.loginEmail,
-                .apiKey = settings.apiKey,
-            };
-        }
-
         struct IdentityConnection
         {
             std::string ownerAccountId;
@@ -141,7 +131,7 @@ namespace javelin::app
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&resolved))
             co_return *error;
         const auto& connection = std::get<IdentityConnection>(resolved);
-        auto result = co_await m_service.refresh(liveSettings(connection.settings),
+        auto result = co_await m_service.refresh(liveConnectionSettings(connection.settings),
                                                  connection.ownerAccountId, accountId);
         observe(m_errorCoordinator, connection.settings, connection.ownerAccountId,
                 i18n("Load sender identities"), result);
@@ -165,7 +155,7 @@ namespace javelin::app
         const auto operationGroupId =
             QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
         auto result = co_await m_service.save(
-            liveSettings(connection.settings), connection.ownerAccountId, accountId,
+            liveConnectionSettings(connection.settings), connection.ownerAccountId, accountId,
             std::move(identity), operationGroupId, [this, accountId]
             { m_cacheChangePublisher.publishCacheChange(identityCacheChange(accountId, true)); });
         observe(m_errorCoordinator, connection.settings, connection.ownerAccountId,
@@ -186,7 +176,7 @@ namespace javelin::app
         const auto operationGroupId =
             QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
         auto result = co_await m_service.remove(
-            liveSettings(connection.settings), connection.ownerAccountId, accountId,
+            liveConnectionSettings(connection.settings), connection.ownerAccountId, accountId,
             std::move(identityId), operationGroupId, [this, accountId]
             { m_cacheChangePublisher.publishCacheChange(identityCacheChange(accountId, true)); });
         observe(m_errorCoordinator, connection.settings, connection.ownerAccountId,

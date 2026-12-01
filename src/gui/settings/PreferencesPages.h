@@ -6,6 +6,7 @@
 
 #include <QWidget>
 
+class KMessageWidget;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -45,6 +46,7 @@ namespace javelin::gui::settings
         [[nodiscard]] QLineEdit* displayNameEdit() const;
         [[nodiscard]] QLabel* loginEmailLabel() const;
         [[nodiscard]] QLabel* sessionUrlLabel() const;
+        [[nodiscard]] KMessageWidget* unencryptedTransportWarning() const;
 
       private:
         QListWidget* m_accountList = nullptr;
@@ -54,6 +56,7 @@ namespace javelin::gui::settings
         QLineEdit* m_displayNameEdit = nullptr;
         QLabel* m_loginEmailLabel = nullptr;
         QLabel* m_sessionUrlLabel = nullptr;
+        KMessageWidget* m_unencryptedTransportWarning = nullptr;
     };
 
     class MailboxSyncPage final : public QWidget

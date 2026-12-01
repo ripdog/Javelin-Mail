@@ -1,5 +1,7 @@
 #include "jmap/auth/Auth.h"
 
+#include <utility>
+
 namespace javelin::jmap::auth
 {
 
@@ -21,6 +23,23 @@ namespace javelin::jmap::auth
         }
 
         return *expiry <= now + skew;
+    }
+
+    AccountCredentials connectionCredentials(const javelin::jmap::LiveConnectionSettings& settings,
+                                             std::string accountId)
+    {
+        return {
+            .accountId = std::move(accountId),
+            .emailAddress = settings.loginEmail,
+            .sessionUrl = settings.sessionUrl,
+            .token =
+                {
+                    .accessToken = settings.apiKey,
+                    .refreshToken = std::nullopt,
+                    .expiry = std::nullopt,
+                },
+            .transportSecurity = settings.transportSecurity,
+        };
     }
 
 } // namespace javelin::jmap::auth

@@ -7,6 +7,7 @@
 #include "jmap/cache/MailboxReadRepository.h"
 
 #include <KLocalizedString>
+#include <KMessageWidget>
 
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -56,6 +57,16 @@ namespace javelin::gui::settings
         formLayout->addRow(i18n("Email"), m_loginEmailLabel);
         formLayout->addRow(i18n("Mail Server"), m_sessionUrlLabel);
         detailsLayout->addLayout(formLayout);
+        m_unencryptedTransportWarning = new KMessageWidget(
+            i18n("This account connects without encryption. Its access token, mail, contacts and "
+                 "calendars can be read by anyone on the network path. To require encryption, "
+                 "sign in again and clear “Allow unencrypted HTTP”."),
+            detailsPanel);
+        m_unencryptedTransportWarning->setMessageType(KMessageWidget::Warning);
+        m_unencryptedTransportWarning->setWordWrap(true);
+        m_unencryptedTransportWarning->setCloseButtonVisible(false);
+        m_unencryptedTransportWarning->hide();
+        detailsLayout->addWidget(m_unencryptedTransportWarning);
         auto* managedDetails =
             new QLabel(i18n("Sign-in and server details are managed automatically."), detailsPanel);
         managedDetails->setWordWrap(true);
@@ -104,6 +115,11 @@ namespace javelin::gui::settings
     QLabel* AccountsPage::sessionUrlLabel() const
     {
         return m_sessionUrlLabel;
+    }
+
+    KMessageWidget* AccountsPage::unencryptedTransportWarning() const
+    {
+        return m_unencryptedTransportWarning;
     }
 
     MailboxSyncPage::MailboxSyncPage(GuiSettings& settings,

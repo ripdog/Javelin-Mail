@@ -382,6 +382,7 @@ TEST_CASE("settings updates require the current revision and round-trip typed va
         .oauthScope = QStringLiteral("mail offline_access"),
         .revocationEndpoint = QStringLiteral("https://auth.example.test/revoke"),
         .registrationClientUri = QStringLiteral("https://auth.example.test/register/client-id"),
+        .transportSecurity = javelin::jmap::api::TransportSecurity::AllowUnencrypted,
         .hasCredentials = false,
         .credentialHandle = {},
         .tokenExpiresAtEpochSeconds = 1'785'784'100,
@@ -440,6 +441,8 @@ TEST_CASE("settings updates require the current revision and round-trip typed va
           QStringLiteral("https://auth.example.test/revoke"));
     CHECK(reloaded->accounts.front().registrationClientUri ==
           QStringLiteral("https://auth.example.test/register/client-id"));
+    CHECK(reloaded->accounts.front().transportSecurity ==
+          javelin::jmap::api::TransportSecurity::AllowUnencrypted);
     CHECK(reloaded->accounts.front().tokenExpiresAtEpochSeconds == 1'785'784'100);
     CHECK(reloaded->accounts.front().reauthenticationRequired);
     REQUIRE(reloaded->syncedMailboxSelections.size() == 1);

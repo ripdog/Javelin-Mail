@@ -370,6 +370,7 @@ namespace javelin::protocol
                    writer.string(account.oauthResource) && writer.string(account.oauthScope) &&
                    writer.string(account.revocationEndpoint) &&
                    writer.string(account.registrationClientUri) &&
+                   writeEnum(writer, account.transportSecurity) &&
                    writer.boolean(account.hasCredentials) &&
                    writer.string(account.credentialHandle) &&
                    writer.qword(static_cast<quint64>(account.tokenExpiresAtEpochSeconds)) &&
@@ -390,6 +391,8 @@ namespace javelin::protocol
                 !reader.string(account.oauthResource) || !reader.string(account.oauthScope) ||
                 !reader.string(account.revocationEndpoint) ||
                 !reader.string(account.registrationClientUri) ||
+                !readEnum(reader, account.transportSecurity,
+                          static_cast<quint8>(javelin::jmap::api::maximumTransportSecurity)) ||
                 !reader.boolean(account.hasCredentials) ||
                 !reader.string(account.credentialHandle) || !reader.qword(expiresAt) ||
                 !reader.boolean(account.reauthenticationRequired) ||

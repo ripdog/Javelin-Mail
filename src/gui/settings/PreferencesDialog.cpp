@@ -16,6 +16,7 @@
 #include <QCoroTask>
 
 #include <KLocalizedString>
+#include <KMessageWidget>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -287,6 +288,7 @@ namespace javelin::gui::settings
         m_displayNameEdit = accountsPage->displayNameEdit();
         m_loginEmailLabel = accountsPage->loginEmailLabel();
         m_sessionUrlLabel = accountsPage->sessionUrlLabel();
+        m_unencryptedTransportWarning = accountsPage->unencryptedTransportWarning();
         addPage(accountsPage, i18n("Accounts"), QStringLiteral("user-identity"), QString{}, false);
 
         auto* mailboxSyncPage =
@@ -620,6 +622,7 @@ namespace javelin::gui::settings
             m_displayNameEdit->clear();
             m_loginEmailLabel->clear();
             m_sessionUrlLabel->clear();
+            m_unencryptedTransportWarning->hide();
             return;
         }
 
@@ -627,6 +630,8 @@ namespace javelin::gui::settings
         m_displayNameEdit->setText(account.displayName);
         m_loginEmailLabel->setText(account.loginEmail);
         m_sessionUrlLabel->setText(account.sessionUrl);
+        m_unencryptedTransportWarning->setVisible(
+            account.transportSecurity == javelin::jmap::api::TransportSecurity::AllowUnencrypted);
     }
 
     void PreferencesDialog::storeCurrentEdits()

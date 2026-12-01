@@ -36,6 +36,8 @@ namespace
         QString loginEmail;
         std::string sessionUrl;
         std::vector<std::string> cachedAccountIds;
+        javelin::jmap::api::TransportSecurity transportSecurity =
+            javelin::jmap::api::TransportSecurity::RequireTls;
     };
 
     [[nodiscard]] std::vector<ConfiguredAccount>
@@ -59,6 +61,7 @@ namespace
                 .loginEmail = account.loginEmail,
                 .sessionUrl = account.sessionUrl.toStdString(),
                 .cachedAccountIds = std::move(cachedAccountIds),
+                .transportSecurity = account.transportSecurity,
             });
         }
         return result;
@@ -306,7 +309,8 @@ int main(int argc, char* argv[])
                                                           ? std::nullopt
                                                           : std::optional{credentials.refreshToken
                                                                               .toStdString()},
-                                      .expiry = std::nullopt}},
+                                      .expiry = std::nullopt},
+                            .transportSecurity = account.transportSecurity},
             .apiUrl = session->value().apiUrl,
             .transportPolicy = parser.isSet(QStringLiteral("websocket"))
                                    ? javelin::jmap::api::JmapTransportPolicy::ForceWebSocket

@@ -100,31 +100,14 @@ namespace javelin::app::undo
                     .message = i18n("The JMAP history request returned an invalid result.")};
         }
 
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        liveSettings(const javelin::app::AccountConnectionSettings& settings)
-        {
-            return {
-                .sessionUrl = settings.sessionUrl,
-                .loginEmail = settings.loginEmail,
-                .apiKey = settings.apiKey,
-            };
-        }
-
         [[nodiscard]] javelin::jmap::api::ApiRequestContext
         requestContext(const javelin::app::AccountConnectionSettings& settings,
                        const std::string& localAccountId,
                        const javelin::jmap::api::Session& session)
         {
             return {
-                .credentials =
-                    {
-                        .accountId = localAccountId,
-                        .emailAddress = settings.loginEmail,
-                        .sessionUrl = settings.sessionUrl,
-                        .token = {.accessToken = settings.apiKey,
-                                  .refreshToken = std::nullopt,
-                                  .expiry = std::nullopt},
-                    },
+                .credentials = javelin::jmap::auth::connectionCredentials(
+                    liveConnectionSettings(settings), localAccountId),
                 .apiUrl = session.apiUrl,
                 .requestLimits = javelin::jmap::api::coreRequestLimits(session),
             };
@@ -543,8 +526,8 @@ namespace javelin::app::undo
         const auto queued = engine.queue(accountId, std::move(mutation));
         if (const auto* error = std::get_if<OperationError>(&queued))
             co_return *error;
-        co_return co_await engine.submitPending(liveSettings(*settings), std::move(accountId),
-                                                operationGroupId, 1);
+        co_return co_await engine.submitPending(liveConnectionSettings(*settings),
+                                                std::move(accountId), operationGroupId, 1);
     }
 
     QCoro::Task<RecreatedMailTransferSourceResult>
@@ -1044,7 +1027,8 @@ namespace javelin::app::undo
             co_return invalid(i18n("Connection settings are unavailable for this mail account."));
 
         javelin::jmap::MessageContentClient content{m_databaseConnection, m_resourceTransport};
-        auto refreshed = co_await content.refresh(liveSettings(*settings), accountId, emailId);
+        auto refreshed =
+            co_await content.refresh(liveConnectionSettings(*settings), accountId, emailId);
         if (const auto* error = std::get_if<OperationError>(&refreshed))
             co_return *error;
         if (const auto* unavailable =

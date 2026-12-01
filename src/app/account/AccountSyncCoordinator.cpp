@@ -143,7 +143,8 @@ namespace javelin::app
         const bool connectionSettingsUnchanged =
             m_settings.has_value() && m_settings->sessionUrl == settings.sessionUrl &&
             m_settings->loginEmail == settings.loginEmail &&
-            m_settings->apiKey == settings.apiKey && m_accountId == accountId;
+            m_settings->apiKey == settings.apiKey &&
+            m_settings->transportSecurity == settings.transportSecurity && m_accountId == accountId;
         m_settings = std::move(settings);
         m_accountId = std::move(accountId);
         m_mailboxIds = std::move(mailboxIds);
@@ -1262,7 +1263,7 @@ namespace javelin::app
             auto webSocketSource =
                 std::make_unique<javelin::jmap::sync::WebSocketStateChangeSource>(
                     nextConfiguration->websocket->url, nextConfiguration->settings.apiKey,
-                    stateChangeStatusCallback);
+                    nextConfiguration->settings.transportSecurity, stateChangeStatusCallback);
             std::unique_ptr<javelin::jmap::sync::StateChangeSource> httpFallbackSource;
             if (!nextConfiguration->eventSourceUrl.empty())
             {
@@ -1424,18 +1425,8 @@ namespace javelin::app
     AccountSyncCoordinator::requestContext(const RunConfiguration& configuration)
     {
         return {
-            .credentials =
-                {
-                    .accountId = configuration.accountId,
-                    .emailAddress = configuration.settings.loginEmail,
-                    .sessionUrl = configuration.settings.sessionUrl,
-                    .token =
-                        {
-                            .accessToken = configuration.settings.apiKey,
-                            .refreshToken = std::nullopt,
-                            .expiry = std::nullopt,
-                        },
-                },
+            .credentials = javelin::jmap::auth::connectionCredentials(
+                liveConnectionSettings(configuration.settings), configuration.accountId),
             .apiUrl = configuration.apiUrl,
             .requestLimits = configuration.requestLimits,
         };

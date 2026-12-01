@@ -47,16 +47,6 @@ namespace javelin::app
             WorkScheduler& m_scheduler;
         };
 
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        toLiveConnectionSettings(const AccountConnectionSettings& settings)
-        {
-            return {
-                .sessionUrl = settings.sessionUrl,
-                .loginEmail = settings.loginEmail,
-                .apiKey = settings.apiKey,
-            };
-        }
-
         [[nodiscard]] javelin::jmap::OperationError missingConfiguration()
         {
             return {
@@ -367,7 +357,7 @@ namespace javelin::app
             co_return missingConfiguration();
         co_return observeResult(
             m_errorCoordinator, *settings, ownerAccountId, i18n("Upload contact media"),
-            co_await m_contactMediaService.uploadMedia(toLiveConnectionSettings(*settings),
+            co_await m_contactMediaService.uploadMedia(liveConnectionSettings(*settings),
                                                        ownerAccountId, std::move(accountId),
                                                        std::move(payload), std::move(mediaType)));
     }
@@ -382,7 +372,7 @@ namespace javelin::app
             co_return missingConfiguration();
         co_return observeResult(
             m_errorCoordinator, *settings, ownerAccountId, i18n("Download contact media"),
-            co_await m_contactMediaService.downloadMedia(toLiveConnectionSettings(*settings),
+            co_await m_contactMediaService.downloadMedia(liveConnectionSettings(*settings),
                                                          ownerAccountId, std::move(accountId),
                                                          std::move(blobId), std::move(mediaType)));
     }
@@ -397,7 +387,7 @@ namespace javelin::app
             co_return *error;
         auto connection = std::get<ResolvedHistoryConnection>(std::move(resolved));
         auto refreshed = co_await m_contactSyncEngine.refreshAll(
-            toLiveConnectionSettings(connection.settings), connection.ownerAccountId);
+            liveConnectionSettings(connection.settings), connection.ownerAccountId);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&refreshed))
             co_return *error;
         auto contacts = m_contactRepository.listContacts(accountId);
@@ -440,7 +430,7 @@ namespace javelin::app
             co_return *error;
         auto connection = std::get<ResolvedHistoryConnection>(std::move(resolved));
         co_return co_await m_contactMutationEngine.setContactCards(
-            toLiveConnectionSettings(connection.settings), std::move(connection.ownerAccountId),
+            liveConnectionSettings(connection.settings), std::move(connection.ownerAccountId),
             std::move(request), {.refreshAndRetryStateMismatch = true});
     }
 
@@ -454,7 +444,7 @@ namespace javelin::app
             co_return *error;
         auto connection = std::get<ResolvedHistoryConnection>(std::move(resolved));
         auto refreshed = co_await m_contactSyncEngine.refreshAll(
-            toLiveConnectionSettings(connection.settings), connection.ownerAccountId);
+            liveConnectionSettings(connection.settings), connection.ownerAccountId);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&refreshed))
             co_return *error;
         auto books = m_contactRepository.listAddressBooks(accountId);
@@ -497,7 +487,7 @@ namespace javelin::app
             co_return *error;
         auto connection = std::get<ResolvedHistoryConnection>(std::move(resolved));
         co_return co_await m_contactMutationEngine.setAddressBooks(
-            toLiveConnectionSettings(connection.settings), std::move(connection.ownerAccountId),
+            liveConnectionSettings(connection.settings), std::move(connection.ownerAccountId),
             std::move(request));
     }
 
@@ -598,7 +588,7 @@ namespace javelin::app
         auto prepared = std::get<std::optional<undo::HistoryEntry>>(std::move(preparedResult));
         auto result = observeResult(
             m_errorCoordinator, *settings, ownerAccountId, i18n("Change address books"),
-            co_await m_contactMutationEngine.setAddressBooks(toLiveConnectionSettings(*settings),
+            co_await m_contactMutationEngine.setAddressBooks(liveConnectionSettings(*settings),
                                                              ownerAccountId, std::move(request),
                                                              operationGroupId.toStdString()));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
@@ -729,7 +719,7 @@ namespace javelin::app
             co_return reportError(javelin::jmap::operationError(*error));
         auto prepared = std::get<std::optional<undo::HistoryEntry>>(std::move(preparedResult));
         auto result = co_await m_contactMutationEngine.setContactCards(
-            toLiveConnectionSettings(*settings), ownerAccountId, std::move(request),
+            liveConnectionSettings(*settings), ownerAccountId, std::move(request),
             {.refreshAndRetryStateMismatch = true,
              .traceId = traceId,
              .operationGroupId = operationGroupId.toStdString()});
@@ -854,7 +844,7 @@ namespace javelin::app
         auto prepared = std::get<std::optional<undo::HistoryEntry>>(std::move(preparedResult));
         auto result = observeResult(
             m_errorCoordinator, *settings, ownerAccountId, std::move(operationDescription),
-            co_await m_contactMutationEngine.copyContactCards(toLiveConnectionSettings(*settings),
+            co_await m_contactMutationEngine.copyContactCards(liveConnectionSettings(*settings),
                                                               ownerAccountId, std::move(request),
                                                               operationGroupId.toStdString()));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))

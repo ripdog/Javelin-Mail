@@ -142,6 +142,71 @@ TEST_CASE("manual onboarding refuses to send a token over an insecure connection
     CHECK(result.error == QStringLiteral("Use an HTTPS address for the JMAP server."));
 }
 
+TEST_CASE("manual onboarding uses a plain HTTP session only when the account allows it",
+          "[jmap][auth][onboarding]")
+{
+    ensureApplication();
+    ScriptedNetworkAccessManager network;
+    const QUrl sessionUrl{QStringLiteral("http://127.0.0.1:18080/jmap/session")};
+    network.add(sessionUrl, 200, QByteArrayLiteral(R"({
+        "username":"alice@example.com",
+        "apiUrl":"http://127.0.0.1:18080/jmap/",
+        "downloadUrl":"http://127.0.0.1:18080/jmap/download/{accountId}/{blobId}/{name}?type={type}",
+        "uploadUrl":"http://127.0.0.1:18080/jmap/upload/{accountId}/",
+        "eventSourceUrl":"http://127.0.0.1:18080/jmap/eventsource",
+        "state":"session-state",
+        "capabilities":{
+            "urn:ietf:params:jmap:core":{
+                "maxSizeUpload":50000000,
+                "maxConcurrentUpload":4,
+                "maxSizeRequest":10000000,
+                "maxConcurrentRequests":4,
+                "maxCallsInRequest":16,
+                "maxObjectsInGet":500,
+                "maxObjectsInSet":500,
+                "collationAlgorithms":[]
+            },
+            "urn:ietf:params:jmap:mail":{}
+        },
+        "accounts":{
+            "account-1":{
+                "name":"alice@example.com",
+                "isPersonal":true,
+                "isReadOnly":false,
+                "accountCapabilities":{"urn:ietf:params:jmap:mail":{}}
+            }
+        },
+        "primaryAccounts":{"urn:ietf:params:jmap:mail":"account-1"}
+    })"));
+    javelin::jmap::auth::AccountOnboardingService service{network};
+    const javelin::app::ManualAuthenticationRequest request{
+        .emailAddress = QStringLiteral("alice@example.com"),
+        .sessionUrl = sessionUrl.toString(),
+        .accessToken = QStringLiteral("secret-token"),
+    };
+
+    const auto refused = QCoro::waitFor(service.authenticateManually(request));
+    CHECK_FALSE(refused.succeeded);
+    CHECK(refused.error == QStringLiteral("Use an HTTPS address for the JMAP server."));
+    CHECK(network.requests().isEmpty());
+
+    auto allowedRequest = request;
+    allowedRequest.transportSecurity = javelin::jmap::api::TransportSecurity::AllowUnencrypted;
+    const auto allowed = QCoro::waitFor(service.authenticateManually(allowedRequest));
+    REQUIRE(allowed.succeeded);
+    CHECK(allowed.sessionUrl == sessionUrl.toString());
+    CHECK(allowed.transportSecurity == javelin::jmap::api::TransportSecurity::AllowUnencrypted);
+    CHECK(network.requests() == QList<QUrl>{sessionUrl});
+
+    auto withCredentialsInUrl = allowedRequest;
+    withCredentialsInUrl.sessionUrl = QStringLiteral("http://user:pw@127.0.0.1:18080/jmap/session");
+    const auto credentialsRefused =
+        QCoro::waitFor(service.authenticateManually(withCredentialsInUrl));
+    CHECK_FALSE(credentialsRefused.succeeded);
+    CHECK(credentialsRefused.error ==
+          QStringLiteral("Use an HTTP or HTTPS address for the JMAP server."));
+}
+
 TEST_CASE("OAuth refresh refuses an insecure token endpoint", "[jmap][auth][onboarding]")
 {
     ensureApplication();
@@ -565,6 +630,7 @@ TEST_CASE("OAuth authentication credentials survive the daemon boundary",
         .registrationAccessToken = QStringLiteral("registration-token"),
         .expiresAtEpochSeconds = 123456789,
         .features = {},
+        .transportSecurity = javelin::jmap::api::TransportSecurity::AllowUnencrypted,
     };
 
     const auto encoded = javelin::app::remote::encode(result);
@@ -587,4 +653,5 @@ TEST_CASE("OAuth authentication credentials survive the daemon boundary",
     CHECK(restored.registrationClientUri == result.registrationClientUri);
     CHECK(restored.registrationAccessToken == result.registrationAccessToken);
     CHECK(restored.expiresAtEpochSeconds == result.expiresAtEpochSeconds);
+    CHECK(restored.transportSecurity == result.transportSecurity);
 }

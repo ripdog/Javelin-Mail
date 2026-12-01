@@ -22,6 +22,7 @@ TEST_CASE("connection settings adapt into redacted application account settings"
         .revocationEndpoint = QStringLiteral("https://auth.example.test/revoke"),
         .registrationClientUri =
             QStringLiteral("https://auth.example.test/register/javelin-client"),
+        .transportSecurity = javelin::jmap::api::TransportSecurity::AllowUnencrypted,
         .hasCredentials = true,
         .credentialHandle = {},
         .tokenExpiresAtEpochSeconds = 0,
@@ -45,6 +46,7 @@ TEST_CASE("connection settings adapt into redacted application account settings"
     CHECK(actual.revocationEndpoint == "https://auth.example.test/revoke");
     CHECK(actual.registrationClientUri == "https://auth.example.test/register/javelin-client");
     CHECK(actual.registrationAccessToken.empty());
+    CHECK(actual.transportSecurity == javelin::jmap::api::TransportSecurity::AllowUnencrypted);
 }
 
 TEST_CASE("bootstrap adaptation transfers configured mailbox selections")

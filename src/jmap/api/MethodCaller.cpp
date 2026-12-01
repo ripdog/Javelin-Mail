@@ -74,6 +74,7 @@ namespace javelin::jmap::api
             .accountId = requestContext.credentials.accountId,
             .apiUrl = std::move(requestContext.apiUrl),
             .accessToken = std::get<javelin::jmap::auth::OAuthToken>(tokenResult).accessToken,
+            .transportSecurity = requestContext.credentials.transportSecurity,
             .envelope = std::move(request),
             .cancellation = std::move(cancellation),
             .transportPolicy = requestContext.transportPolicy,

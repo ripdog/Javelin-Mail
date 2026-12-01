@@ -999,6 +999,7 @@ set(JAVELIN_FORMAT_FILES
     src/jmap/AccountBootstrapClient.h
     src/jmap/MessageContentClient.h
     src/jmap/api/LiveConnectionSettings.h
+    src/jmap/api/TransportSecurity.h
     src/jmap/api/SessionRefreshClient.h
     src/jmap/query/MailQueryClient.h
     src/jmap/query/MailQueryMaterializer.h
@@ -1305,6 +1306,7 @@ add_library(javelin_jmap STATIC
     src/jmap/AccountBootstrapClient.h
     src/jmap/MessageContentClient.h
     src/jmap/api/LiveConnectionSettings.h
+    src/jmap/api/TransportSecurity.h
     src/jmap/api/SessionRefreshClient.h
     src/jmap/query/MailQueryClient.h
     src/jmap/query/MailQueryMaterializer.h

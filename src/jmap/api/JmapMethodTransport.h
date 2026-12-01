@@ -5,6 +5,7 @@
 #include "jmap/api/Cancellation.h"
 #include "jmap/api/Error.h"
 #include "jmap/api/MethodEnvelope.h"
+#include "jmap/api/TransportSecurity.h"
 #include "jmap/auth/Auth.h"
 
 #include <QCoroTask>
@@ -57,6 +58,7 @@ namespace javelin::jmap::api
         std::string accountId;
         std::string apiUrl;
         std::string accessToken;
+        TransportSecurity transportSecurity = TransportSecurity::RequireTls;
         RequestEnvelope envelope;
         CancellationToken cancellation{};
         JmapTransportPolicy transportPolicy = JmapTransportPolicy::Preferred;

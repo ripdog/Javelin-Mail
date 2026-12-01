@@ -67,23 +67,6 @@ namespace javelin::jmap::submission
             return std::nullopt;
         }
 
-        [[nodiscard]] javelin::jmap::auth::AccountCredentials
-        buildCredentials(const javelin::jmap::LiveConnectionSettings& settings,
-                         std::string accountId)
-        {
-            return javelin::jmap::auth::AccountCredentials{
-                .accountId = std::move(accountId),
-                .emailAddress = settings.loginEmail,
-                .sessionUrl = settings.sessionUrl,
-                .token =
-                    {
-                        .accessToken = settings.apiKey,
-                        .refreshToken = std::nullopt,
-                        .expiry = std::nullopt,
-                    },
-            };
-        }
-
         struct CachedSessionContext
         {
             std::string ownerAccountId;
@@ -156,7 +139,8 @@ namespace javelin::jmap::submission
                                std::string accountId, const javelin::jmap::api::Session& session)
         {
             return javelin::jmap::api::ApiRequestContext{
-                .credentials = buildCredentials(settings, std::move(accountId)),
+                .credentials =
+                    javelin::jmap::auth::connectionCredentials(settings, std::move(accountId)),
                 .apiUrl = session.apiUrl,
                 .requestLimits = javelin::jmap::api::coreRequestLimits(session),
             };
@@ -622,7 +606,8 @@ namespace javelin::jmap::submission
                          javelin::jmap::api::Session session, std::string ownerAccountId,
                          std::string accountId, DraftAttachment attachment, QByteArray body)
         {
-            const auto tokenResult = resolveAccessToken(buildCredentials(settings, ownerAccountId));
+            const auto tokenResult = resolveAccessToken(
+                javelin::jmap::auth::connectionCredentials(settings, ownerAccountId));
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&tokenResult))
             {
                 co_return *error;

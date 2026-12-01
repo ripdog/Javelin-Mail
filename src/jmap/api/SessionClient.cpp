@@ -69,7 +69,8 @@ namespace javelin::jmap::api
         }
 
         const auto sessionUrl = co_await discoverSessionUrl(
-            requestContext.credentials.sessionUrl, requestContext.credentials.emailAddress);
+            requestContext.credentials.sessionUrl, requestContext.credentials.emailAddress,
+            requestContext.credentials.transportSecurity);
         if (!sessionUrl.has_value())
         {
             co_return ProtocolError{.code = ProtocolErrorCode::InvalidResponse,

@@ -40,15 +40,6 @@ namespace javelin::app
             WorkScheduler& m_scheduler;
         };
 
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        toLiveConnectionSettings(AccountConnectionSettings settings)
-        {
-            return javelin::jmap::LiveConnectionSettings{
-                .sessionUrl = std::move(settings.sessionUrl),
-                .loginEmail = std::move(settings.loginEmail),
-                .apiKey = std::move(settings.apiKey),
-            };
-        }
     } // namespace
 
     ComposeService::ComposeService(
@@ -72,8 +63,7 @@ namespace javelin::app
     {
         const ForegroundWorkScope foreground{m_workScheduler};
         const auto accountId = request.accountId;
-        auto result =
-            co_await m_service.open(toLiveConnectionSettings(settings), std::move(request));
+        auto result = co_await m_service.open(liveConnectionSettings(settings), std::move(request));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
             m_errorCoordinator.reportFailure(settings, accountId, QStringLiteral("Open composer"),
                                              *error);
@@ -93,7 +83,7 @@ namespace javelin::app
     {
         const ForegroundWorkScope foreground{m_workScheduler};
         const auto reportedAccountId = accountId;
-        auto result = co_await m_service.loadSenderIdentities(toLiveConnectionSettings(settings),
+        auto result = co_await m_service.loadSenderIdentities(liveConnectionSettings(settings),
                                                               std::move(accountId));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
             m_errorCoordinator.reportFailure(settings, reportedAccountId,
@@ -119,7 +109,7 @@ namespace javelin::app
         else if (snapshot.draftEmailId.has_value())
         {
             auto authoritative = co_await m_service.loadAuthoritativeDraft(
-                toLiveConnectionSettings(settings), snapshot.accountId, *snapshot.draftEmailId,
+                liveConnectionSettings(settings), snapshot.accountId, *snapshot.draftEmailId,
                 snapshot.composeSessionId);
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&authoritative))
                 co_return *error;
@@ -157,9 +147,8 @@ namespace javelin::app
         }
 
         auto savedSnapshot = snapshot;
-        auto result =
-            co_await m_service.saveDraft(toLiveConnectionSettings(settings), std::move(snapshot),
-                                         operationGroupId.toStdString());
+        auto result = co_await m_service.saveDraft(
+            liveConnectionSettings(settings), std::move(snapshot), operationGroupId.toStdString());
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
         {
             m_errorCoordinator.reportFailure(settings, accountId, QStringLiteral("Save draft"),
@@ -235,7 +224,7 @@ namespace javelin::app
                 .message = QStringLiteral("Account synchronization is not configured."),
             };
         co_return co_await m_service.loadAuthoritativeDraft(
-            toLiveConnectionSettings(*settings), std::move(accountId), std::move(draftEmailId),
+            liveConnectionSettings(*settings), std::move(accountId), std::move(draftEmailId),
             std::move(composeSessionId));
     }
 
@@ -267,7 +256,7 @@ namespace javelin::app
         const auto operationGroupId =
             QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
         const auto removedDraftEmailId = draftEmailId;
-        auto result = co_await m_service.deleteDraft(toLiveConnectionSettings(*settings), accountId,
+        auto result = co_await m_service.deleteDraft(liveConnectionSettings(*settings), accountId,
                                                      std::move(draftEmailId), operationGroupId);
         if (std::holds_alternative<javelin::jmap::submission::DraftDeleteSummary>(result))
         {
@@ -307,7 +296,7 @@ namespace javelin::app
             if (!settings.has_value())
                 continue;
             if (const auto submitted = co_await m_service.submitQueuedDraftDeletion(
-                    toLiveConnectionSettings(*settings), draft.accountId, operationGroupId))
+                    liveConnectionSettings(*settings), draft.accountId, operationGroupId))
                 qCWarning(logComposeCommands)
                     << "Destroying superseded draft" << QString::fromStdString(draft.emailId)
                     << "in account" << QString::fromStdString(draft.accountId)
@@ -323,7 +312,7 @@ namespace javelin::app
         const auto accountId = snapshot.accountId;
         const auto composeSessionId = snapshot.composeSessionId;
         auto prepared =
-            co_await m_service.prepareSend(toLiveConnectionSettings(settings), std::move(snapshot));
+            co_await m_service.prepareSend(liveConnectionSettings(settings), std::move(snapshot));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&prepared))
         {
             m_errorCoordinator.reportFailure(settings, accountId, QStringLiteral("Prepare message"),
@@ -362,7 +351,7 @@ namespace javelin::app
             co_return *error;
         }
 
-        auto prepared = co_await m_service.prepareSend(toLiveConnectionSettings(settings),
+        auto prepared = co_await m_service.prepareSend(liveConnectionSettings(settings),
                                                        std::move(request.snapshot));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&prepared))
         {
@@ -373,7 +362,7 @@ namespace javelin::app
         auto& preparedSend = std::get<javelin::jmap::submission::PreparedSend>(prepared);
         auto supersededDrafts = std::move(preparedSend.draft.savedSnapshot.supersededDrafts);
         auto result = co_await m_service.submitPreparedSendAt(
-            toLiveConnectionSettings(settings), std::move(preparedSend), request.sendAt);
+            liveConnectionSettings(settings), std::move(preparedSend), request.sendAt);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
             m_errorCoordinator.reportFailure(settings, accountId,
                                              QStringLiteral("Schedule message"), *error);
@@ -398,7 +387,7 @@ namespace javelin::app
     ComposeService::refreshScheduledSends(AccountConnectionSettings settings, std::string accountId)
     {
         auto result =
-            co_await m_scheduledSendService.refresh(toLiveConnectionSettings(settings), accountId);
+            co_await m_scheduledSendService.refresh(liveConnectionSettings(settings), accountId);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
         {
             m_errorCoordinator.reportFailure(settings, accountId,
@@ -430,7 +419,7 @@ namespace javelin::app
     {
         const ForegroundWorkScope foreground{m_workScheduler};
         const auto accountId = request.accountId;
-        auto result = co_await m_scheduledSendService.cancel(toLiveConnectionSettings(settings),
+        auto result = co_await m_scheduledSendService.cancel(liveConnectionSettings(settings),
                                                              std::move(request));
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
         {

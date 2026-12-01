@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+class KMessageWidget;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
@@ -165,6 +166,7 @@ namespace javelin::gui::settings
         QLineEdit* m_displayNameEdit = nullptr;
         QLabel* m_loginEmailLabel = nullptr;
         QLabel* m_sessionUrlLabel = nullptr;
+        KMessageWidget* m_unencryptedTransportWarning = nullptr;
         QListWidget* m_remoteContentList = nullptr;
         QPushButton* m_removeRemoteContentButton = nullptr;
         QComboBox* m_translationProvider = nullptr;

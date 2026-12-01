@@ -41,24 +41,12 @@ namespace javelin::app
 
         template <typename Response> using CallResult = std::variant<Response, CallFailure>;
 
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        liveSettings(const AccountConnectionSettings& settings)
-        {
-            return {.sessionUrl = settings.sessionUrl,
-                    .loginEmail = settings.loginEmail,
-                    .apiKey = settings.apiKey};
-        }
-
         [[nodiscard]] javelin::jmap::api::ApiRequestContext
         context(const javelin::jmap::LiveConnectionSettings& settings,
                 const javelin::jmap::api::Session& session, std::string accountId)
         {
-            return {.credentials = {.accountId = std::move(accountId),
-                                    .emailAddress = settings.loginEmail,
-                                    .sessionUrl = settings.sessionUrl,
-                                    .token = {.accessToken = settings.apiKey,
-                                              .refreshToken = std::nullopt,
-                                              .expiry = std::nullopt}},
+            return {.credentials =
+                        javelin::jmap::auth::connectionCredentials(settings, std::move(accountId)),
                     .apiUrl = session.apiUrl,
                     .requestLimits = javelin::jmap::api::coreRequestLimits(session)};
         }
@@ -626,7 +614,7 @@ namespace javelin::app
         const auto& session = std::get<std::optional<javelin::jmap::api::Session>>(loadedSession);
         if (!session || !session->capabilities.calendars)
             co_return;
-        const auto settings = liveSettings(*connectionSettings);
+        const auto settings = liveConnectionSettings(*connectionSettings);
         const javelin::jmap::calendar::TimeZoneId zone{
             .value = QTimeZone::systemTimeZoneId().toStdString()};
         const javelin::jmap::calendar::LocalDateTime nowLocal{

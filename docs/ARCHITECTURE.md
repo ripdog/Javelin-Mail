@@ -154,6 +154,12 @@ metadata or automatic client registration is unavailable. The wizard renders onl
 outcomes and typed capability results; it does not expose socket, transport, or wire-format
 diagnostics.
 
+Every connection requires TLS unless its account explicitly allows unencrypted transport. That
+per-account choice is made only during manual sign-in, behind a warning, for servers on the local
+machine or on a fully trusted network such as a VPN. It is stored with the account settings and
+carried into session discovery, HTTP and WebSocket method transport, and push, which then accept
+`http` and `ws` endpoints for that account alone. Domain discovery and OAuth always require HTTPS.
+
 ## Source and component map
 
 The source tree is organized by responsibility rather than by feature alone:

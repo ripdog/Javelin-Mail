@@ -292,12 +292,8 @@ namespace javelin::jmap::calendar
         api::ApiRequestContext context(const LiveConnectionSettings& settings,
                                        const api::Session& session, std::string accountId)
         {
-            return {.credentials = {.accountId = std::move(accountId),
-                                    .emailAddress = settings.loginEmail,
-                                    .sessionUrl = settings.sessionUrl,
-                                    .token = {.accessToken = settings.apiKey,
-                                              .refreshToken = std::nullopt,
-                                              .expiry = std::nullopt}},
+            return {.credentials =
+                        javelin::jmap::auth::connectionCredentials(settings, std::move(accountId)),
                     .apiUrl = session.apiUrl,
                     .requestLimits = api::coreRequestLimits(session)};
         }

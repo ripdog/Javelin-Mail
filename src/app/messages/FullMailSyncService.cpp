@@ -56,14 +56,6 @@ namespace javelin::app
                    QCryptographicHash::hash(key, QCryptographicHash::Sha256).toHex().toStdString();
         }
 
-        [[nodiscard]] javelin::jmap::LiveConnectionSettings
-        liveSettings(const AccountConnectionSettings& settings)
-        {
-            return {.sessionUrl = settings.sessionUrl,
-                    .loginEmail = settings.loginEmail,
-                    .apiKey = settings.apiKey};
-        }
-
         [[nodiscard]] QString checkpoint(const QString& phase, const std::uint64_t position,
                                          const std::uint64_t generation)
         {
@@ -1277,8 +1269,8 @@ namespace javelin::app
                 const auto cacheRevision =
                     std::get<javelin::jmap::sync::MailCacheRevisionFence>(revisionResult).revision;
                 auto pageResult = co_await m_queryClient.fetchFullMailboxPage(
-                    liveSettings(*accountSettings), scope.accountId, scope.mailboxId, position,
-                    pageSize, anchor);
+                    liveConnectionSettings(*accountSettings), scope.accountId, scope.mailboxId,
+                    position, pageSize, anchor);
                 if (!self)
                     co_return;
                 if (const auto* error = std::get_if<javelin::jmap::OperationError>(&pageResult))
@@ -1636,8 +1628,8 @@ namespace javelin::app
                     static_cast<void>(m_scheduler.pause(scope.jobId));
                     co_return;
                 }
-                const auto result = co_await m_contentClient.refresh(liveSettings(*accountSettings),
-                                                                     scope.accountId, emailId);
+                const auto result = co_await m_contentClient.refresh(
+                    liveConnectionSettings(*accountSettings), scope.accountId, emailId);
                 if (!self)
                     co_return;
                 if (const auto* unavailable =

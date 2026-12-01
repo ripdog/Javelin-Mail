@@ -55,17 +55,8 @@ namespace javelin::jmap::identity
         [[nodiscard]] javelin::jmap::auth::AccountCredentials
         credentials(const ResolvedContext& context)
         {
-            return {
-                .accountId = context.ownerAccountId,
-                .emailAddress = context.settings.loginEmail,
-                .sessionUrl = context.settings.sessionUrl,
-                .token =
-                    {
-                        .accessToken = context.settings.apiKey,
-                        .refreshToken = std::nullopt,
-                        .expiry = std::nullopt,
-                    },
-            };
+            return javelin::jmap::auth::connectionCredentials(context.settings,
+                                                              context.ownerAccountId);
         }
 
         [[nodiscard]] api::ApiRequestContext requestContext(const ResolvedContext& context)
