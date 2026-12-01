@@ -143,7 +143,8 @@ namespace javelin::app
         const bool connectionSettingsUnchanged =
             m_settings.has_value() && m_settings->sessionUrl == settings.sessionUrl &&
             m_settings->loginEmail == settings.loginEmail &&
-            m_settings->apiKey == settings.apiKey && m_accountId == accountId;
+            m_settings->apiKey == settings.apiKey &&
+            m_settings->transportSecurity == settings.transportSecurity && m_accountId == accountId;
         m_settings = std::move(settings);
         m_accountId = std::move(accountId);
         m_mailboxIds = std::move(mailboxIds);
