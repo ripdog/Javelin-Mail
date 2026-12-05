@@ -63,8 +63,6 @@ namespace javelin::protocol::actions
         static constexpr AdmissionSemantics admission = Admission;
         static constexpr ReplayPolicy replay = Replay;
         static constexpr ChangedDomainMask changedDomains = ChangedDomains;
-        static constexpr std::uint16_t requestSchemaVersion = 1;
-        static constexpr std::uint16_t resultSchemaVersion = 1;
         static constexpr std::size_t maximumPayloadBytes = MaximumPayloadBytes;
         using Request = RequestType;
         using Result = ResultType;
@@ -100,8 +98,6 @@ namespace javelin::protocol::actions
         ReplayPolicy replay;
         ChangedDomainMask changedDomains;
         std::string_view name;
-        std::uint16_t requestSchemaVersion;
-        std::uint16_t resultSchemaVersion;
         std::size_t maximumPayloadBytes;
     };
 
@@ -112,8 +108,6 @@ namespace javelin::protocol::actions
                 .replay = Action::replay,
                 .changedDomains = Action::changedDomains,
                 .name = Action::registeredName.view(),
-                .requestSchemaVersion = Action::requestSchemaVersion,
-                .resultSchemaVersion = Action::resultSchemaVersion,
                 .maximumPayloadBytes = Action::maximumPayloadBytes};
     }
 } // namespace javelin::protocol::actions

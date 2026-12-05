@@ -206,9 +206,7 @@ namespace javelin::app
             m_acknowledgementsInFlight.contains(acknowledgedKey))
             return;
 
-        auto encoded = javelin::protocol::wire::encodeVersioned<
-            javelin::protocol::actions::AcknowledgeRemoteActionResult::requestSchemaVersion>(
-            acknowledgedKey);
+        auto encoded = javelin::protocol::wire::encode(acknowledgedKey);
         if (std::holds_alternative<javelin::protocol::wire::CodecError>(encoded))
         {
             m_pendingAcknowledgements.erase(acknowledgedKey);

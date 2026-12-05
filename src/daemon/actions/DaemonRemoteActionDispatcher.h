@@ -82,8 +82,8 @@ namespace javelin::app
         dispatchDecoded(const javelin::protocol::CommandId& id,
                         const javelin::protocol::RemoteActionCommand& command, Apply&& apply)
         {
-            auto decoded = javelin::protocol::wire::decodeVersionedTuple<
-                Action::requestSchemaVersion, typename Action::Request>(command.payload);
+            auto decoded =
+                javelin::protocol::wire::decodeTuple<typename Action::Request>(command.payload);
             if (const auto* error = std::get_if<javelin::protocol::wire::CodecError>(&decoded))
                 return reject(id, error->message);
             return std::apply(std::forward<Apply>(apply),
@@ -96,8 +96,7 @@ namespace javelin::app
         {
             static_assert(Action::admission ==
                           javelin::protocol::actions::AdmissionSemantics::Immediate);
-            auto encoded =
-                javelin::protocol::wire::encodeVersioned<Action::resultSchemaVersion>(value);
+            auto encoded = javelin::protocol::wire::encode(value);
             if (const auto* error = std::get_if<javelin::protocol::wire::CodecError>(&encoded))
                 return reject(id, error->message);
             return acceptImmediate(id, Action::id, std::get<QByteArray>(std::move(encoded)));
@@ -127,8 +126,7 @@ namespace javelin::app
                         std::move(task), this,
                         [this, operation](Action::Result result)
                         {
-                            auto encoded = javelin::protocol::wire::encodeVersioned<
-                                Action::resultSchemaVersion>(result);
+                            auto encoded = javelin::protocol::wire::encode(result);
                             if (const auto* error =
                                     std::get_if<javelin::protocol::wire::CodecError>(&encoded))
                                 fail(operation, error->message);

@@ -97,8 +97,8 @@ namespace javelin::app
         static std::variant<typename Action::Request, CommandReply>
         decode(Dispatcher& dispatcher, const CommandId& id, const RemoteActionCommand& command)
         {
-            auto decoded = javelin::protocol::wire::decodeVersionedTuple<
-                Action::requestSchemaVersion, typename Action::Request>(command.payload);
+            auto decoded =
+                javelin::protocol::wire::decodeTuple<typename Action::Request>(command.payload);
             if (const auto* error = std::get_if<javelin::protocol::wire::CodecError>(&decoded))
                 return dispatcher.reject(id, error->message);
             auto arguments = std::get<typename Action::Request>(std::move(decoded));
@@ -233,8 +233,7 @@ namespace javelin::app
             return dispatcher.acceptEmpty<actions::DeveloperLogClear>(id);
         }
 
-        /// Actions that never reach routing: result acknowledgement is handled before replay
-        /// bookkeeping, and reserved wire slots have no implementation.
+        /// Result acknowledgement is handled before replay bookkeeping and never reaches routing.
         static CommandReply unrouted(Dispatcher& dispatcher, const CommandId& id,
                                      const RemoteActionCommand&)
         {
@@ -283,7 +282,6 @@ namespace javelin::app
             Forward<actions::CalendarReadEvent, &S::calendarReader, &CalendarReader::event>,
             Forward<actions::CalendarReadParticipantIdentities, &S::calendarReader,
                     &CalendarReader::participantIdentities>,
-            Route<actions::CalendarReservedRangeSnapshot, &unrouted>,
             Forward<actions::CalendarRequestRange, &S::calendarCommandPort,
                     &CalendarCommandPort::requestCalendarRange>,
             Forward<actions::CalendarCreateEvent, &S::calendarCommandPort,

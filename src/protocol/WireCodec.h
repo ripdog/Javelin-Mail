@@ -710,11 +710,11 @@ namespace javelin::protocol::wire
         return writer.finish();
     }
 
-    template <typename... Values>
-    DecodeResult<std::tuple<Values...>> decode(const QByteArray& payload)
+    /// Decodes a payload into every element of `Tuple`, in order.
+    template <typename Tuple> DecodeResult<Tuple> decodeTuple(const QByteArray& payload)
     {
         detail::Reader reader{payload};
-        std::tuple<Values...> values;
+        Tuple values;
         if (!reader.value(values))
         {
             const auto error = reader.finish();
@@ -726,62 +726,17 @@ namespace javelin::protocol::wire
         return values;
     }
 
+    template <typename... Values>
+    DecodeResult<std::tuple<Values...>> decode(const QByteArray& payload)
+    {
+        return decodeTuple<std::tuple<Values...>>(payload);
+    }
+
     template <typename Value> DecodeResult<Value> decodeValue(const QByteArray& payload)
     {
         const auto decoded = decode<Value>(payload);
         if (const auto* error = std::get_if<CodecError>(&decoded))
             return *error;
         return std::get<0>(std::get<std::tuple<Value>>(decoded));
-    }
-
-    template <std::uint16_t SchemaVersion, typename... Values>
-    EncodeResult encodeVersioned(const Values&... values)
-    {
-        return encode(SchemaVersion, values...);
-    }
-
-    template <std::uint16_t SchemaVersion, typename... Values>
-    DecodeResult<std::tuple<Values...>> decodeVersioned(const QByteArray& payload)
-    {
-        auto decoded = decode<std::uint16_t, Values...>(payload);
-        if (const auto* error = std::get_if<CodecError>(&decoded))
-            return *error;
-        auto values = std::get<std::tuple<std::uint16_t, Values...>>(std::move(decoded));
-        if (std::get<0>(values) != SchemaVersion)
-            return CodecError{.message =
-                                  QStringLiteral("Remote action schema version is unsupported.")};
-        return std::apply([]<typename Version, typename... Rest>(Version&&, Rest&&... rest)
-                          { return std::tuple<Values...>{std::forward<Rest>(rest)...}; },
-                          std::move(values));
-    }
-
-    template <std::uint16_t SchemaVersion, typename Value>
-    DecodeResult<Value> decodeVersionedValue(const QByteArray& payload)
-    {
-        auto decoded = decodeVersioned<SchemaVersion, Value>(payload);
-        if (const auto* error = std::get_if<CodecError>(&decoded))
-            return *error;
-        return std::get<0>(std::get<std::tuple<Value>>(std::move(decoded)));
-    }
-
-    namespace detail
-    {
-        template <std::uint16_t SchemaVersion, typename Tuple> struct VersionedTupleDecoder;
-
-        template <std::uint16_t SchemaVersion, typename... Values>
-        struct VersionedTupleDecoder<SchemaVersion, std::tuple<Values...>>
-        {
-            [[nodiscard]] static DecodeResult<std::tuple<Values...>>
-            decode(const QByteArray& payload)
-            {
-                return javelin::protocol::wire::decodeVersioned<SchemaVersion, Values...>(payload);
-            }
-        };
-    } // namespace detail
-
-    template <std::uint16_t SchemaVersion, typename Tuple>
-    DecodeResult<Tuple> decodeVersionedTuple(const QByteArray& payload)
-    {
-        return detail::VersionedTupleDecoder<SchemaVersion, Tuple>::decode(payload);
     }
 } // namespace javelin::protocol::wire

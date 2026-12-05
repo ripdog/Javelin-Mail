@@ -88,23 +88,16 @@ namespace javelin::protocol::actions
     using CalendarReadParticipantIdentities =
         Descriptor<92, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute, 0,
                    std::tuple<std::string>, javelin::jmap::calendar::ParticipantIdentityListResult>;
-    // Wire action ids are stable and contiguous. Slot 93 is reserved for the removed
-    // CalendarReadRangeSnapshot action so later actions do not need to be renumbered.
-    using CalendarReservedRangeSnapshot =
-        Descriptor<93, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute, 0,
-                   std::tuple<std::string, javelin::jmap::calendar::VisibleInterval,
-                              javelin::jmap::calendar::TimeZoneId>,
-                   javelin::jmap::calendar::CalendarLoadResult>;
     using CalendarSetColor =
-        Descriptor<97, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarOnly,
+        Descriptor<96, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarOnly,
                    std::tuple<std::string, std::string, std::string, std::optional<std::string>>,
                    javelin::jmap::calendar::CalendarMutationResult>;
     using CalendarSetColors =
-        Descriptor<98, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarOnly,
+        Descriptor<97, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarOnly,
                    std::tuple<std::vector<javelin::app::CalendarColorChange>>,
                    javelin::app::CalendarColorBatchResult>;
     using CalendarSetDefaultAlerts =
-        Descriptor<99, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarOnly,
+        Descriptor<98, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarOnly,
                    std::tuple<std::vector<javelin::app::CalendarDefaultAlertsChange>>,
                    javelin::app::CalendarDefaultAlertsBatchResult>;
     using CalendarActionTypes = std::tuple<
@@ -124,7 +117,6 @@ namespace javelin::protocol::actions
         RegisteredAction<CalendarReadPendingInvitations, "CalendarReadPendingInvitations">,
         RegisteredAction<CalendarReadEvent, "CalendarReadEvent">,
         RegisteredAction<CalendarReadParticipantIdentities, "CalendarReadParticipantIdentities">,
-        RegisteredAction<CalendarReservedRangeSnapshot, "CalendarReadRangeSnapshot">,
         RegisteredAction<CalendarSetColor, "CalendarSetColor">,
         RegisteredAction<CalendarSetColors, "CalendarSetColors">,
         RegisteredAction<CalendarSetDefaultAlerts, "CalendarSetDefaultAlerts">>;

@@ -61,13 +61,13 @@ namespace javelin::protocol::actions
                    std::tuple<QString>, std::variant<bool, javelin::jmap::OperationError>>;
 
     using ComposeRefreshScheduledSends =
-        Descriptor<101, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute,
+        Descriptor<100, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute,
                    changedDomains(ChangedDomain::MessageMetadata),
                    std::tuple<javelin::app::AccountConnectionSettings, std::string>,
                    std::variant<javelin::jmap::submission::ScheduledSendRefreshSummary,
                                 javelin::jmap::OperationError>>;
     using ComposeCancelScheduledSend =
-        Descriptor<102, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::composeSend,
+        Descriptor<101, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::composeSend,
                    std::tuple<javelin::app::AccountConnectionSettings,
                               javelin::jmap::submission::CancelScheduledSendRequest>,
                    std::variant<javelin::jmap::submission::CancelScheduledSendSummary,

@@ -65,8 +65,7 @@ namespace
     template <typename Action, typename... Arguments>
     [[nodiscard]] QByteArray actionPayload(const Arguments&... arguments)
     {
-        auto encoded =
-            javelin::protocol::wire::encodeVersioned<Action::requestSchemaVersion>(arguments...);
+        auto encoded = javelin::protocol::wire::encode(arguments...);
         REQUIRE(std::holds_alternative<QByteArray>(encoded));
         return std::get<QByteArray>(std::move(encoded));
     }
@@ -1660,9 +1659,9 @@ TEST_CASE("daemon dispatches typed cross-account mail transfer action asynchrono
     }
     REQUIRE(eventSink.completions.size() == 1);
     CHECK(eventSink.completions.front().operation == *accepted->operation);
-    const auto decoded = javelin::protocol::wire::decodeVersionedValue<
-        javelin::protocol::actions::MailTransferAcrossAccounts::resultSchemaVersion,
-        javelin::app::MailTransferExecutionResult>(eventSink.completions.front().result);
+    const auto decoded =
+        javelin::protocol::wire::decodeValue<javelin::app::MailTransferExecutionResult>(
+            eventSink.completions.front().result);
     const auto* value = std::get_if<javelin::app::MailTransferExecutionResult>(&decoded);
     REQUIRE(value != nullptr);
     REQUIRE(std::holds_alternative<javelin::jmap::OperationError>(*value));

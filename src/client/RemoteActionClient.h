@@ -56,8 +56,7 @@ namespace javelin::app
             static_assert(std::same_as<typename Action::Request,
                                        std::tuple<std::remove_cvref_t<Arguments>...>>,
                           "Remote action arguments do not match the descriptor request type");
-            auto encoded = javelin::protocol::wire::encodeVersioned<Action::requestSchemaVersion>(
-                arguments...);
+            auto encoded = javelin::protocol::wire::encode(arguments...);
             if (const auto* error = std::get_if<javelin::protocol::wire::CodecError>(&encoded))
                 co_return RemoteCallError{.detail = error->message};
             auto future = invoke(Action::id, std::get<QByteArray>(std::move(encoded)));
@@ -65,9 +64,7 @@ namespace javelin::app
             if (const auto* error = std::get_if<RemoteCallError>(&raw))
                 co_return *error;
             using Result = typename Action::Result;
-            auto decoded =
-                javelin::protocol::wire::decodeVersionedValue<Action::resultSchemaVersion, Result>(
-                    std::get<QByteArray>(raw));
+            auto decoded = javelin::protocol::wire::decodeValue<Result>(std::get<QByteArray>(raw));
             if (const auto* error = std::get_if<javelin::protocol::wire::CodecError>(&decoded))
                 co_return RemoteCallError{
                     .code = javelin::protocol::BoundaryErrorCode::ProtocolViolation,
@@ -81,8 +78,7 @@ namespace javelin::app
             static_assert(std::same_as<typename Action::Request,
                                        std::tuple<std::remove_cvref_t<Arguments>...>>,
                           "Remote action arguments do not match the descriptor request type");
-            auto encoded = javelin::protocol::wire::encodeVersioned<Action::requestSchemaVersion>(
-                arguments...);
+            auto encoded = javelin::protocol::wire::encode(arguments...);
             if (std::holds_alternative<javelin::protocol::wire::CodecError>(encoded))
                 co_return false;
             auto future = invoke(Action::id, std::get<QByteArray>(std::move(encoded)));

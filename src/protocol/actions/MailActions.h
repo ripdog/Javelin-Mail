@@ -111,17 +111,17 @@ namespace javelin::protocol::actions
                    detail::messageWindow, std::tuple<javelin::app::ThreadMaterializationIntent>,
                    std::monostate>;
     using MailTransferAcrossAccounts =
-        Descriptor<94, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
+        Descriptor<93, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
                    std::tuple<javelin::app::CrossAccountMailTransferIntent>,
                    javelin::app::MailTransferExecutionResult>;
     using SaveMessages =
-        Descriptor<95, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
+        Descriptor<94, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
                    std::tuple<javelin::app::SaveMessagesIntent>, javelin::app::SaveMessagesResult>;
     using StartMailExport =
-        Descriptor<96, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
+        Descriptor<95, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
                    std::tuple<javelin::app::MailExportIntent>, javelin::app::MailExportStartResult>;
     using StartMailImport =
-        Descriptor<100, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
+        Descriptor<99, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
                    std::tuple<javelin::app::MailImportIntent>, javelin::app::MailImportStartResult>;
 
     using MailActionTypes =
