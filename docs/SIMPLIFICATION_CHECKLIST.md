@@ -79,8 +79,11 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 
 ## 7. CMake (~1.5–2k lines)
 
-- [ ] Each library takes its sources from its own directories.
-- [ ] Derive the format-file list instead of maintaining it by hand.
+- [ ] Each library takes its sources from its own directories. Blocked on layout: `src/app`,
+      `src/app/messages`, `src/app/runtime`, `src/client`, `jmap/api`, and `jmap/calendar` each
+      feed more than one target, so globbing needs file moves or per-target exception lists.
+- [x] Remove the hand-maintained `JAVELIN_FORMAT_FILES` list: nothing had read it since the
+      format targets switched to a glob. Net −832 lines.
 - [ ] Replace the multiple-owner guard with directory-level boundary checks.
 
 ## 8. Fewer pass-through service layers (judgement call)
@@ -90,6 +93,9 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 
 ## 9. Docs and developer tooling
 
-- [ ] Remove implementation plans for shipped features (git history keeps them).
+- [ ] Remove implementation plans for shipped features: needs your call. The import, export,
+      transfer, thread-materialization, and signature documents each state they are kept as the
+      design record for invariants and failure policy; the roadmap and developer-options design
+      are still live.
 - [ ] Remove invariants that ARCHITECTURE.md duplicates from subsystem documents.
 - [ ] Decide whether `UndoRedoAutonomousSuite` and `app/developer` still earn their keep.
