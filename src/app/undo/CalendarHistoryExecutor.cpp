@@ -8,57 +8,11 @@ namespace javelin::app::undo
 {
     namespace
     {
-        [[nodiscard]] HistoryExecutionOutcome outcomeFor(const javelin::jmap::OperationError& error)
-        {
-            using enum javelin::jmap::OperationErrorCode;
-            if (error.code == Conflict || error.code == PreconditionFailed ||
-                error.code == NotFound)
-                return HistoryExecutionOutcome::Conflict;
-            if (javelin::jmap::isTransientError(error))
-                return HistoryExecutionOutcome::Unknown;
-            return HistoryExecutionOutcome::DefinitiveFailure;
-        }
-
-        [[nodiscard]] HistoryExecutionResult failure(const javelin::jmap::OperationError& error)
-        {
-            return {
-                .outcome = outcomeFor(error),
-                .updatedPayload = std::nullopt,
-                .refreshScope = {},
-                .summary = error.message,
-                .objectFailures = {},
-                .mayRemoveFromHistory = !javelin::jmap::isTransientError(error),
-            };
-        }
-
-        [[nodiscard]] HistoryExecutionResult conflict(QString message)
-        {
-            return {
-                .outcome = HistoryExecutionOutcome::Conflict,
-                .updatedPayload = std::nullopt,
-                .refreshScope = {},
-                .summary = std::move(message),
-                .objectFailures = {},
-                .mayRemoveFromHistory = true,
-            };
-        }
-
         [[nodiscard]] HistoryExecutionResult success(CalendarEventHistory history)
         {
-            const auto accountId = QString::fromStdString(history.accountId);
-            return {
-                .outcome = HistoryExecutionOutcome::Success,
-                .updatedPayload = std::move(history),
-                .refreshScope =
-                    {
-                        .accountIds = {accountId},
-                        .objectTypes = {QStringLiteral("CalendarEvent")},
-                        .views = {QStringLiteral("calendar")},
-                    },
-                .summary = {},
-                .objectFailures = {},
-                .mayRemoveFromHistory = false,
-            };
+            const auto accountId = history.accountId;
+            return historySuccess(std::move(history), accountId, {QStringLiteral("CalendarEvent")},
+                                  {QStringLiteral("calendar")});
         }
 
         [[nodiscard]] std::optional<javelin::jmap::calendar::CalendarEvent>
@@ -92,7 +46,7 @@ namespace javelin::app::undo
     {
         auto* history = std::get_if<CalendarEventHistory>(&entry.payload);
         if (history == nullptr || direction == HistoryExecutionDirection::Recover)
-            co_return conflict(
+            co_return historyConflict(
                 QStringLiteral("The calendar operation requires authoritative reconciliation."));
 
         const bool undo = direction == HistoryExecutionDirection::Undo;
@@ -106,7 +60,7 @@ namespace javelin::app::undo
                 expected.has_value() ||
             (undo ? history->beforeDocumentJson : history->afterDocumentJson).has_value() !=
                 desired.has_value())
-            co_return conflict(QStringLiteral("The calendar history payload is invalid."));
+            co_return historyConflict(QStringLiteral("The calendar history payload is invalid."));
 
         javelin::jmap::calendar::AuthoritativeCalendarEvent authoritative{
             .state = {},
@@ -115,28 +69,30 @@ namespace javelin::app::undo
         auto loaded = m_calendarService.getEffectiveCalendarEvent(history->accountId,
                                                                   history->currentEventId);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&loaded))
-            co_return failure(*error);
+            co_return historyFailure(*error);
         authoritative =
             std::get<javelin::jmap::calendar::AuthoritativeCalendarEvent>(std::move(loaded));
 
         if (expected.has_value())
         {
             if (!authoritative.event.has_value() || !history->currentEventId.has_value())
-                co_return conflict(
+                co_return historyConflict(
                     QStringLiteral("The calendar event is no longer available on the server."));
             if (!javelin::jmap::api::calendarEventWritablePropertiesEqual(*authoritative.event,
                                                                           *expected))
-                co_return conflict(QStringLiteral("The calendar event changed on another client."));
+                co_return historyConflict(
+                    QStringLiteral("The calendar event changed on another client."));
         }
         else if (authoritative.event.has_value())
-            co_return conflict(
+            co_return historyConflict(
                 QStringLiteral("A calendar event exists where this history expected none."));
 
         const auto origin = undo ? CommandOrigin::Undo : CommandOrigin::Redo;
         if (!desired.has_value())
         {
             if (!history->currentEventId.has_value())
-                co_return conflict(QStringLiteral("The calendar event identity is unavailable."));
+                co_return historyConflict(
+                    QStringLiteral("The calendar event identity is unavailable."));
             auto removed = co_await m_calendarService.deleteCalendarEvent(
                 history->connectionId,
                 {
@@ -148,7 +104,7 @@ namespace javelin::app::undo
                 },
                 origin);
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&removed))
-                co_return failure(*error);
+                co_return historyFailure(*error);
             history->currentEventId = std::nullopt;
             co_return success(*history);
         }
@@ -171,7 +127,7 @@ namespace javelin::app::undo
                 },
                 origin);
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&updated))
-                co_return failure(*error);
+                co_return historyFailure(*error);
         }
         else
         {
@@ -188,10 +144,10 @@ namespace javelin::app::undo
                 },
                 origin);
             if (const auto* error = std::get_if<javelin::jmap::OperationError>(&created))
-                co_return failure(*error);
+                co_return historyFailure(*error);
             const auto& summary = std::get<javelin::jmap::calendar::CommittedMutation>(created);
             if (!summary.createdId.has_value())
-                co_return conflict(
+                co_return historyConflict(
                     QStringLiteral("The recreated calendar event has no server identity."));
             history->currentEventId = summary.createdId;
             acceptedEvent.id = *summary.createdId;
@@ -199,7 +155,7 @@ namespace javelin::app::undo
         const auto acceptedDocument =
             javelin::jmap::api::serializeCalendarEventDocument(acceptedEvent);
         if (!acceptedDocument.has_value())
-            co_return conflict(
+            co_return historyConflict(
                 QStringLiteral("The accepted calendar event could not be serialized."));
         if (undo)
             history->beforeDocumentJson = *acceptedDocument;

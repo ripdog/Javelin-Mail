@@ -11,38 +11,6 @@ namespace javelin::app::undo
 {
     namespace
     {
-        [[nodiscard]] HistoryExecutionResult conflict(QString message)
-        {
-            return {
-                .outcome = HistoryExecutionOutcome::Conflict,
-                .updatedPayload = std::nullopt,
-                .refreshScope = {},
-                .summary = std::move(message),
-                .objectFailures = {},
-                .mayRemoveFromHistory = true,
-            };
-        }
-
-        [[nodiscard]] HistoryExecutionResult failure(const javelin::jmap::OperationError& error)
-        {
-            using enum javelin::jmap::OperationErrorCode;
-            const auto outcome =
-                isTransientError(error)
-                    ? HistoryExecutionOutcome::Unknown
-                    : (error.code == Conflict || error.code == PreconditionFailed ||
-                               error.code == NotFound
-                           ? HistoryExecutionOutcome::Conflict
-                           : HistoryExecutionOutcome::DefinitiveFailure);
-            return {
-                .outcome = outcome,
-                .updatedPayload = std::nullopt,
-                .refreshScope = {},
-                .summary = error.message,
-                .objectFailures = {},
-                .mayRemoveFromHistory = !isTransientError(error),
-            };
-        }
-
         [[nodiscard]] std::optional<javelin::jmap::api::AddressBook>
         parseBook(const std::optional<std::string>& json,
                   const std::optional<std::string>& currentId)
@@ -89,22 +57,12 @@ namespace javelin::app::undo
 
         [[nodiscard]] HistoryExecutionResult success(AddressBookHistory history)
         {
-            const auto accountId = QString::fromStdString(history.accountId);
-            return {
-                .outcome = HistoryExecutionOutcome::Success,
-                .updatedPayload = std::move(history),
-                .refreshScope =
-                    {
-                        .accountIds = {accountId},
-                        .objectTypes = {QStringLiteral("AddressBook"),
-                                        QStringLiteral("ContactCard")},
-                        .views = {QStringLiteral("contacts")},
-                    },
-                .summary = {},
-                .objectFailures = {},
-                .mayRemoveFromHistory = false,
-            };
+            const auto accountId = history.accountId;
+            return historySuccess(std::move(history), accountId,
+                                  {QStringLiteral("AddressBook"), QStringLiteral("ContactCard")},
+                                  {QStringLiteral("contacts")});
         }
+
     } // namespace
 
     AddressBookHistoryExecutor::AddressBookHistoryExecutor(AddressBookHistoryPort& addressBooks,
@@ -119,7 +77,7 @@ namespace javelin::app::undo
     {
         auto* history = std::get_if<AddressBookHistory>(&entry.payload);
         if (history == nullptr || direction == HistoryExecutionDirection::Recover)
-            co_return conflict(QStringLiteral(
+            co_return historyConflict(QStringLiteral(
                 "The address-book operation requires authoritative reconciliation."));
         const bool undo = direction == HistoryExecutionDirection::Undo;
         const auto expected =
@@ -129,7 +87,7 @@ namespace javelin::app::undo
                                  history->currentAddressBookId);
         auto loaded = m_addressBooks.getEffectiveAddressBooks(history->accountId);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&loaded))
-            co_return failure(*error);
+            co_return historyFailure(*error);
         const auto& authoritative = std::get<AuthoritativeAddressBooks>(loaded);
         const javelin::jmap::api::AddressBook* current = nullptr;
         if (history->currentAddressBookId.has_value())
@@ -144,10 +102,11 @@ namespace javelin::app::undo
         {
             if (current == nullptr || !history->currentAddressBookId.has_value() ||
                 !sameBook(*current, *expected, *history->currentAddressBookId))
-                co_return conflict(QStringLiteral("The address book changed on another client."));
+                co_return historyConflict(
+                    QStringLiteral("The address book changed on another client."));
         }
         else if (current != nullptr)
-            co_return conflict(
+            co_return historyConflict(
                 QStringLiteral("An address book exists where this history expected none."));
 
         javelin::jmap::api::AddressBookSetRequest request{
@@ -165,7 +124,8 @@ namespace javelin::app::undo
         if (!desired.has_value())
         {
             if (current == nullptr)
-                co_return conflict(QStringLiteral("The address-book identity is unavailable."));
+                co_return historyConflict(
+                    QStringLiteral("The address-book identity is unavailable."));
             request.destroy.push_back(current->id);
             request.onDestroyRemoveContents = !history->affectedCards.empty();
         }
@@ -173,7 +133,8 @@ namespace javelin::app::undo
         {
             auto patch = javelin::jmap::api::addressBookUpdateDocument(*current, *desired);
             if (!patch.has_value())
-                co_return conflict(QStringLiteral("The address-book change cannot be patched."));
+                co_return historyConflict(
+                    QStringLiteral("The address-book change cannot be patched."));
             request.update.emplace(current->id, std::move(*patch));
         }
         else
@@ -184,12 +145,12 @@ namespace javelin::app::undo
             history->connectionId, std::move(request),
             undo ? CommandOrigin::Undo : CommandOrigin::Redo);
         if (const auto* error = std::get_if<javelin::jmap::OperationError>(&mutated))
-            co_return failure(*error);
+            co_return historyFailure(*error);
         const auto& summary = std::get<javelin::jmap::contacts::ContactMutationSummary>(mutated);
         if (current == nullptr && desired.has_value())
         {
             if (!summary.createdId.has_value())
-                co_return conflict(
+                co_return historyConflict(
                     QStringLiteral("The recreated address book has no server identity."));
             history->currentAddressBookId = summary.createdId;
             if (!history->affectedCards.empty() && oldId.has_value())
@@ -199,7 +160,7 @@ namespace javelin::app::undo
                     auto rewritten =
                         remapAddressBook(*item.beforeDocumentJson, *oldId, *summary.createdId);
                     if (!rewritten.has_value())
-                        co_return conflict(
+                        co_return historyConflict(
                             QStringLiteral("A captured contact document is invalid."));
                     item.beforeDocumentJson = std::move(*rewritten);
                     item.currentCardId = std::nullopt;
