@@ -46,7 +46,9 @@ namespace javelin::jmap::api
         std::vector<std::string> notFound;
     };
 
-    struct IdentityChangesResponse
+    /// The shared /changes response (RFC 8620 §5.2). Each data type derives its own empty
+    /// type so a method call names the response it expects.
+    struct ChangesResponse
     {
         std::string accountId;
         std::string oldState;
@@ -55,6 +57,10 @@ namespace javelin::jmap::api
         std::vector<std::string> created;
         std::vector<std::string> updated;
         std::vector<std::string> destroyed;
+    };
+
+    struct IdentityChangesResponse : ChangesResponse
+    {
     };
 
     struct SetError
@@ -557,30 +563,12 @@ namespace javelin::jmap::api
         std::unordered_map<std::string, SetError> notUpdated = {};
     };
 
-    struct ChangesResponse
-    {
-        std::string accountId;
-        std::string oldState;
-        std::string newState;
-        bool hasMoreChanges = false;
-        std::vector<std::string> created;
-        std::vector<std::string> updated;
-        std::vector<std::string> destroyed;
-    };
-
     struct MailboxChangesResponse : ChangesResponse
     {
     };
 
-    struct EmailChangesResponse
+    struct EmailChangesResponse : ChangesResponse
     {
-        std::string accountId;
-        std::string oldState;
-        std::string newState;
-        bool hasMoreChanges = false;
-        std::vector<std::string> created;
-        std::vector<std::string> updated;
-        std::vector<std::string> destroyed;
     };
 
     [[nodiscard]] std::optional<std::string> serializeGetRequest(const GetRequest& request);

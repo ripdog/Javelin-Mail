@@ -4,6 +4,8 @@
 
 #include <glaze/glaze.hpp>
 
+#include <concepts>
+
 namespace
 {
 
@@ -28,11 +30,12 @@ namespace
         std::optional<std::uint64_t> maxBodyValueBytes;
     };
 
-    struct RawMailboxGetResponse
+    // The shared shape of a /get response (RFC 8620 §5.1).
+    template <typename Item> struct RawGetResponse
     {
         std::string accountId;
         std::string state;
-        std::vector<glz::generic> list;
+        std::vector<Item> list;
         std::vector<std::string> notFound;
     };
 
@@ -57,14 +60,6 @@ namespace
         std::optional<std::unordered_map<std::string, RawMailboxSetUpdate>> update;
         std::optional<std::vector<std::string>> destroy;
         std::optional<bool> onDestroyRemoveEmails;
-    };
-
-    struct RawIdentityGetResponse
-    {
-        std::string accountId;
-        std::string state;
-        std::vector<glz::generic> list;
-        std::vector<std::string> notFound;
     };
 
     struct RawIdentitySetCreate
@@ -93,22 +88,6 @@ namespace
         std::optional<std::unordered_map<std::string, RawIdentitySetCreate>> create;
         std::optional<std::unordered_map<std::string, RawIdentitySetUpdate>> update;
         std::optional<std::vector<std::string>> destroy;
-    };
-
-    struct RawEmailGetResponse
-    {
-        std::string accountId;
-        std::string state;
-        std::vector<glz::generic> list;
-        std::vector<std::string> notFound;
-    };
-
-    struct RawThreadGetResponse
-    {
-        std::string accountId;
-        std::string state;
-        std::vector<glz::generic> list;
-        std::vector<std::string> notFound;
     };
 
     struct RawChangesRequest
@@ -212,14 +191,6 @@ namespace
         bool fetchHTMLBodyValues = false;
         bool fetchAllBodyValues = false;
         std::optional<std::uint64_t> maxBodyValueBytes;
-    };
-
-    struct RawEmailContentGetResponse
-    {
-        std::string accountId;
-        std::string state;
-        std::vector<RawEmailContent> list;
-        std::vector<std::string> notFound;
     };
 
     struct RawEmailBodyValueCreate
@@ -388,14 +359,6 @@ namespace
         std::string undoStatus;
     };
 
-    struct RawEmailSubmissionGetResponse
-    {
-        std::string accountId;
-        std::string state;
-        std::vector<RawEmailSubmission> list;
-        std::vector<std::string> notFound;
-    };
-
     struct RawEmailSubmissionQueryFilter
     {
         std::optional<std::string> undoStatus;
@@ -409,17 +372,6 @@ namespace
         std::uint64_t position = 0;
         std::optional<std::uint64_t> limit;
         bool calculateTotal = true;
-    };
-
-    struct RawChangesResponse
-    {
-        std::string accountId;
-        std::string oldState;
-        std::string newState;
-        bool hasMoreChanges = false;
-        std::vector<std::string> created;
-        std::vector<std::string> updated;
-        std::vector<std::string> destroyed;
     };
 
     struct RawEmailQueryResponse
@@ -635,6 +587,15 @@ namespace javelin::jmap::api
                 .cid = part.cid,
                 .subParts = std::move(subParts),
             };
+        }
+
+        template <std::derived_from<ChangesResponse> Response>
+        [[nodiscard]] ParsedEnvelope<Response> parseChangesAs(std::string_view json)
+        {
+            auto parsed = parseMethod<ChangesResponse>(json);
+            if (!parsed.ok())
+                return {.value = std::nullopt, .error = parsed.error};
+            return {.value = Response{std::move(*parsed.value)}, .error = std::nullopt};
         }
 
         template <typename Value>
@@ -1055,7 +1016,7 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<IdentityGetResponse> parseIdentityGetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawIdentityGetResponse>(json);
+        const auto parsed = parseMethod<RawGetResponse<glz::generic>>(json);
         if (!parsed.ok())
         {
             return {
@@ -1089,25 +1050,7 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<IdentityChangesResponse> parseIdentityChangesResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawChangesResponse>(json);
-        if (!parsed.ok())
-        {
-            return {.value = std::nullopt, .error = parsed.error};
-        }
-
-        return {
-            .value =
-                IdentityChangesResponse{
-                    .accountId = std::move(parsed.value->accountId),
-                    .oldState = std::move(parsed.value->oldState),
-                    .newState = std::move(parsed.value->newState),
-                    .hasMoreChanges = parsed.value->hasMoreChanges,
-                    .created = std::move(parsed.value->created),
-                    .updated = std::move(parsed.value->updated),
-                    .destroyed = std::move(parsed.value->destroyed),
-                },
-            .error = std::nullopt,
-        };
+        return parseChangesAs<IdentityChangesResponse>(json);
     }
 
     ParsedEnvelope<IdentitySetResponse> parseIdentitySetResponse(std::string_view json)
@@ -1135,7 +1078,7 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<MailboxGetResponse> parseMailboxGetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawMailboxGetResponse>(json);
+        const auto parsed = parseMethod<RawGetResponse<glz::generic>>(json);
         if (!parsed.ok())
         {
             return {
@@ -1192,7 +1135,7 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<EmailGetResponse> parseEmailGetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailGetResponse>(json);
+        const auto parsed = parseMethod<RawGetResponse<glz::generic>>(json);
         if (!parsed.ok())
         {
             return {
@@ -1240,7 +1183,7 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<ThreadGetResponse> parseThreadGetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawThreadGetResponse>(json);
+        const auto parsed = parseMethod<RawGetResponse<glz::generic>>(json);
         if (!parsed.ok())
         {
             return {
@@ -1354,7 +1297,7 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<EmailContentGetResponse> parseEmailContentGetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailContentGetResponse>(json);
+        const auto parsed = parseMethod<RawGetResponse<RawEmailContent>>(json);
         if (!parsed.ok())
         {
             return {
@@ -1489,7 +1432,7 @@ namespace javelin::jmap::api
     ParsedEnvelope<EmailSubmissionGetResponse>
     parseEmailSubmissionGetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailSubmissionGetResponse>(json);
+        const auto parsed = parseMethod<RawGetResponse<RawEmailSubmission>>(json);
         if (!parsed.ok())
             return {.value = std::nullopt, .error = parsed.error};
         std::vector<EmailSubmission> list;
@@ -1549,82 +1492,17 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<ChangesResponse> parseChangesResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawChangesResponse>(json);
-        if (!parsed.ok())
-        {
-            return {
-                .value = std::nullopt,
-                .error = parsed.error,
-            };
-        }
-
-        return {
-            .value =
-                ChangesResponse{
-                    .accountId = std::move(parsed.value->accountId),
-                    .oldState = std::move(parsed.value->oldState),
-                    .newState = std::move(parsed.value->newState),
-                    .hasMoreChanges = parsed.value->hasMoreChanges,
-                    .created = std::move(parsed.value->created),
-                    .updated = std::move(parsed.value->updated),
-                    .destroyed = std::move(parsed.value->destroyed),
-                },
-            .error = std::nullopt,
-        };
+        return parseMethod<ChangesResponse>(json);
     }
 
     ParsedEnvelope<EmailChangesResponse> parseEmailChangesResponse(std::string_view json)
     {
-        const auto parsed = parseChangesResponse(json);
-        if (!parsed.ok() || !parsed.value.has_value())
-        {
-            return {
-                .value = std::nullopt,
-                .error = parsed.error,
-            };
-        }
-
-        return {
-            .value =
-                EmailChangesResponse{
-                    .accountId = std::move(parsed.value->accountId),
-                    .oldState = std::move(parsed.value->oldState),
-                    .newState = std::move(parsed.value->newState),
-                    .hasMoreChanges = parsed.value->hasMoreChanges,
-                    .created = std::move(parsed.value->created),
-                    .updated = std::move(parsed.value->updated),
-                    .destroyed = std::move(parsed.value->destroyed),
-                },
-            .error = std::nullopt,
-        };
+        return parseChangesAs<EmailChangesResponse>(json);
     }
 
     ParsedEnvelope<MailboxChangesResponse> parseMailboxChangesResponse(std::string_view json)
     {
-        const auto parsed = parseChangesResponse(json);
-        if (!parsed.ok() || !parsed.value.has_value())
-        {
-            return {
-                .value = std::nullopt,
-                .error = parsed.error,
-            };
-        }
-
-        return {
-            .value =
-                MailboxChangesResponse{
-                    ChangesResponse{
-                        .accountId = std::move(parsed.value->accountId),
-                        .oldState = std::move(parsed.value->oldState),
-                        .newState = std::move(parsed.value->newState),
-                        .hasMoreChanges = parsed.value->hasMoreChanges,
-                        .created = std::move(parsed.value->created),
-                        .updated = std::move(parsed.value->updated),
-                        .destroyed = std::move(parsed.value->destroyed),
-                    },
-                },
-            .error = std::nullopt,
-        };
+        return parseChangesAs<MailboxChangesResponse>(json);
     }
 
     std::optional<MethodRequest<IdentityGetResponse>> identityGet(const GetRequest& request)
