@@ -61,7 +61,7 @@ namespace javelin::app
             return locationFor(std::get<QUuid>(instanceId));
         }
 
-        return replaceCacheInstance();
+        return createInstance();
     }
 
     CacheLocationResult CacheLocationProvider::replaceCacheInstance() const
@@ -71,6 +71,29 @@ namespace javelin::app
             return error(CacheLocationErrorCode::InvalidRoot, m_rootPath,
                          QStringLiteral("cache root path is empty"));
         }
+        const auto current = std::get<CacheLocation>(locationFor({}));
+        for (const auto suffix : {"", "-wal", "-shm", "-journal"})
+        {
+            const auto path = current.databasePath + QLatin1StringView{suffix};
+            if (QFileInfo::exists(path) && !QFile::remove(path))
+            {
+                return error(CacheLocationErrorCode::DiscardFailed, path,
+                             QStringLiteral("could not delete the cache database"));
+            }
+        }
+        for (const auto& directory : {current.vaultRootPath, current.searchIndexRootPath})
+        {
+            if (QFileInfo::exists(directory) && !QDir{directory}.removeRecursively())
+            {
+                return error(CacheLocationErrorCode::DiscardFailed, directory,
+                             QStringLiteral("could not delete cached files"));
+            }
+        }
+        return createInstance();
+    }
+
+    CacheLocationResult CacheLocationProvider::createInstance() const
+    {
         if (!QDir{}.mkpath(m_rootPath))
         {
             return error(CacheLocationErrorCode::DirectoryCreationFailed, m_rootPath,

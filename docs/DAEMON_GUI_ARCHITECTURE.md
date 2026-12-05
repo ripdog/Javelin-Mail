@@ -811,8 +811,9 @@ The migration should:
 There is no fallback reader after migration. An ambiguous migration fails visibly rather than
 starting with empty accounts or invented defaults.
 
-Cache schema migration is separate. Failure to migrate the cache may cause the cache to be moved
-aside and rebuilt without deleting settings.
+Cache schema migration is separate. A cache older than the schema baseline is discarded and rebuilt
+under a new cache instance identity without touching settings; see
+[DATABASE_ACCESS.md](DATABASE_ACCESS.md#schema).
 
 ## Database concurrency
 

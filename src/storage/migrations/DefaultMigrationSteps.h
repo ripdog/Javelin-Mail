@@ -2,15 +2,11 @@
 
 #include "storage/migrations/MigrationRunner.h"
 
-#include <vector>
-
 namespace javelin::jmap::cache::migrations
 {
-    [[nodiscard]] std::vector<MigrationStep> migrationSteps1To13();
-    [[nodiscard]] std::vector<MigrationStep> migrationSteps14To28();
-    [[nodiscard]] std::vector<MigrationStep> migrationSteps29To36();
-    [[nodiscard]] std::vector<MigrationStep> migrationSteps37To51();
-    [[nodiscard]] std::vector<MigrationStep> migrationSteps52To60();
-    [[nodiscard]] std::vector<MigrationStep> migrationSteps61To69();
-    [[nodiscard]] std::vector<MigrationStep> migrationSteps70To78();
+    /// The version the baseline creates. A database older than this is not migrated: the daemon
+    /// discards it and builds a new cache.
+    inline constexpr int baselineVersion = 82;
+
+    [[nodiscard]] MigrationStep baselineStep();
 } // namespace javelin::jmap::cache::migrations

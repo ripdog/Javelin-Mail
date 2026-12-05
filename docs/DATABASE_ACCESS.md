@@ -49,6 +49,16 @@ before dispatching more work or crossing an asynchronous suspension point. Long-
 transactions prevent WAL checkpoint progress even though they do not block ordinary writers.
 No `QSqlQuery` may remain active across `co_await`.
 
+## Schema
+
+`storage/migrations/BaselineSchema.cpp` creates the complete schema at the baseline version in one
+step. Each later schema change is appended in `DefaultMigrations.cpp` as an ordinary step with the
+next version. A database between empty and the baseline is refused as too old, and the daemon then
+discards the cache database, MailVault, and search indexes and starts again under a new cache
+instance identity: the cache is rebuildable from the server, and configured accounts live in
+settings. Raising the baseline means regenerating it from a database built by the full chain and
+deleting the steps it absorbs.
+
 ## Testing
 
 Contention tests must use multiple real connections to the same temporary database. Mutex-only

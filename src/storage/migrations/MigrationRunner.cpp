@@ -103,6 +103,18 @@ namespace javelin::jmap::cache
                                .arg(latestVersion()),
             };
         }
+        // The first step is the baseline: it builds an empty database, and anything between empty
+        // and the baseline has no path forward.
+        if (currentVersion > 0 && !m_steps.empty() && currentVersion < m_steps.front().version)
+        {
+            return DatabaseError{
+                .code = DatabaseErrorCode::SchemaTooOld,
+                .message = QStringLiteral("The database schema version %1 is older than the oldest "
+                                          "version %2 this build can migrate")
+                               .arg(currentVersion)
+                               .arg(m_steps.front().version),
+            };
+        }
         for (const auto& step : m_steps)
         {
             if (step.version <= currentVersion)

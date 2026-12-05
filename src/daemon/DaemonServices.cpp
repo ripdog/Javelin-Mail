@@ -123,11 +123,29 @@ namespace javelin::app
 
     DaemonServices::DaemonServices(CacheLocation location)
     {
-        auto databaseResult = javelin::jmap::cache::DaemonDatabaseFactory{
-            javelin::jmap::cache::DatabaseConnectionOptions{
-                .connectionName = QStringLiteral("javelin-daemon-main"),
-                .databasePath = location.databasePath,
-            }}.open();
+        const auto openCache = [&location]
+        {
+            return javelin::jmap::cache::DaemonDatabaseFactory{
+                javelin::jmap::cache::DatabaseConnectionOptions{
+                    .connectionName = QStringLiteral("javelin-daemon-main"),
+                    .databasePath = location.databasePath,
+                }}
+                .open();
+        };
+        auto databaseResult = openCache();
+        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&databaseResult);
+            error != nullptr &&
+            error->code == javelin::jmap::cache::DatabaseErrorCode::SchemaTooOld)
+        {
+            // The cache is rebuildable from the server, so a schema too old to migrate is replaced.
+            qInfo().noquote() << QStringLiteral("Rebuilding the cache at %1: %2")
+                                     .arg(location.rootPath, error->message);
+            const auto replaced = CacheLocationProvider{location.rootPath}.replaceCacheInstance();
+            if (const auto* failure = std::get_if<CacheLocationError>(&replaced))
+                throw std::runtime_error(failure->detail.toStdString());
+            location = std::get<CacheLocation>(replaced);
+            databaseResult = openCache();
+        }
         if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&databaseResult))
         {
             throw std::runtime_error(error->message.toStdString());

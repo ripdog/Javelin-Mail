@@ -24,6 +24,7 @@
 #include "jmap/sync/MailboxRefreshExecutor.h"
 #include "protocol/WireCodec.h"
 #include "protocol/actions/ActionCatalog.h"
+#include "storage/migrations/MigrationRunner.h"
 #include "storage/sqlite/DatabaseConnection.h"
 
 #include <QCoroTask>
@@ -34,6 +35,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QSettings>
+#include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QThread>
@@ -589,6 +591,69 @@ TEST_CASE("account bootstrap hydrates credentials before reaching the JMAP servi
     const auto* rejected = std::get_if<javelin::protocol::CommandRejected>(&reply);
     REQUIRE(rejected != nullptr);
     CHECK(rejected->error.detail == QStringLiteral("credential hydration sentinel"));
+}
+
+TEST_CASE("daemon rebuilds a cache older than the baseline schema", "[app][daemon][cache]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    QTemporaryDir temporaryDirectory;
+    REQUIRE(temporaryDirectory.isValid());
+
+    const auto runtimeDirectory = temporaryDirectory.filePath(QStringLiteral("runtime"));
+    const auto cacheRoot = temporaryDirectory.filePath(QStringLiteral("cache"));
+    const auto settingsPath = temporaryDirectory.filePath(QStringLiteral("settings.ini"));
+    REQUIRE(QDir{}.mkpath(runtimeDirectory));
+    REQUIRE(QFile::setPermissions(runtimeDirectory, QFileDevice::ReadOwner |
+                                                        QFileDevice::WriteOwner |
+                                                        QFileDevice::ExeOwner));
+    const auto created = javelin::app::CacheLocationProvider{cacheRoot}.loadOrCreate();
+    REQUIRE(std::holds_alternative<javelin::app::CacheLocation>(created));
+    const auto legacy = std::get<javelin::app::CacheLocation>(created);
+    const auto legacyConnection = QStringLiteral("legacy-cache");
+    {
+        auto database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), legacyConnection);
+        database.setDatabaseName(legacy.databasePath);
+        REQUIRE(database.open());
+        QSqlQuery query{database};
+        REQUIRE(query.exec(QStringLiteral(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY,name TEXT NOT NULL,"
+            "applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT")));
+        REQUIRE(query.exec(
+            QStringLiteral("INSERT INTO schema_migrations(version,name) VALUES(40,'legacy')")));
+        REQUIRE(query.exec(QStringLiteral("CREATE TABLE legacy_marker (value INTEGER)")));
+        query.finish();
+        database.close();
+    }
+    QSqlDatabase::removeDatabase(legacyConnection);
+
+    javelin::app::DaemonProcess process{optionsFor(runtimeDirectory, cacheRoot, settingsPath)};
+    const auto startupError = process.start();
+    INFO((startupError.has_value() ? startupError->detail.toStdString() : std::string{"no error"}));
+    REQUIRE_FALSE(startupError.has_value());
+
+    const auto hello = process.handleHello({.build = {.application = QStringLiteral("Javelin-Mail"),
+                                                      .revision = QStringLiteral("daemon-test")}});
+    const auto* ready = std::get_if<javelin::protocol::ReadyReply>(&hello);
+    REQUIRE(ready != nullptr);
+    CHECK(ready->cache.instance.value != legacy.instanceId);
+    CHECK(ready->cache.schema.value ==
+          static_cast<std::uint32_t>(
+              javelin::jmap::cache::createDefaultMigrationRunner().latestVersion()));
+    {
+        auto database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), legacyConnection);
+        database.setDatabaseName(legacy.databasePath);
+        REQUIRE(database.open());
+        QSqlQuery marker{database};
+        REQUIRE(marker.exec(
+            QStringLiteral("SELECT COUNT(*) FROM sqlite_master WHERE name='legacy_marker'")));
+        REQUIRE(marker.next());
+        CHECK(marker.value(0).toInt() == 0);
+        marker.finish();
+        database.close();
+    }
+    QSqlDatabase::removeDatabase(legacyConnection);
+    process.stop();
 }
 
 TEST_CASE("daemon process migrates settings before exposing readiness", "[app][daemon]")

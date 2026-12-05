@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
@@ -45,14 +46,29 @@ TEST_CASE("cache location provider creates identity without opening SQLite", "[a
     CHECK(second == first);
 }
 
-TEST_CASE("cache replacement receives a new persistent instance identity", "[app][cache]")
+TEST_CASE("cache replacement discards cached files under a new instance identity", "[app][cache]")
 {
     QTemporaryDir temporaryDir;
     REQUIRE(temporaryDir.isValid());
 
     const CacheLocationProvider provider{temporaryDir.filePath(QStringLiteral("cache-root"))};
     const auto before = requireLocation(provider.loadOrCreate());
+    const auto touch = [](const QString& path)
+    {
+        REQUIRE(QDir{}.mkpath(QFileInfo{path}.path()));
+        QFile file{path};
+        REQUIRE(file.open(QIODevice::WriteOnly));
+    };
+    touch(before.databasePath);
+    touch(before.databasePath + QStringLiteral("-wal"));
+    touch(before.vaultRootPath + QStringLiteral("/objects/message"));
+    touch(before.searchIndexRootPath + QStringLiteral("/account.sqlite3"));
     const auto after = requireLocation(provider.replaceCacheInstance());
+
+    CHECK_FALSE(QFileInfo::exists(before.databasePath));
+    CHECK_FALSE(QFileInfo::exists(before.databasePath + QStringLiteral("-wal")));
+    CHECK_FALSE(QFileInfo::exists(before.vaultRootPath));
+    CHECK_FALSE(QFileInfo::exists(before.searchIndexRootPath));
 
     CHECK(after.rootPath == before.rootPath);
     CHECK(after.databasePath == before.databasePath);

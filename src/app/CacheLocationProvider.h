@@ -27,6 +27,7 @@ namespace javelin::app
         IdentityReadFailed,
         IdentityWriteFailed,
         InvalidIdentity,
+        DiscardFailed,
     };
 
     struct CacheLocationError
@@ -46,9 +47,12 @@ namespace javelin::app
         [[nodiscard]] static CacheLocationProvider forApplication();
 
         [[nodiscard]] CacheLocationResult loadOrCreate() const;
+        /// Deletes the cache database, MailVault, and search indexes, and gives the empty cache a
+        /// new instance identity so no reader mistakes it for the old one.
         [[nodiscard]] CacheLocationResult replaceCacheInstance() const;
 
       private:
+        [[nodiscard]] CacheLocationResult createInstance() const;
         [[nodiscard]] CacheLocationResult locationFor(const QUuid& instanceId) const;
         [[nodiscard]] std::variant<QUuid, CacheLocationError> readInstanceId() const;
         [[nodiscard]] std::variant<QUuid, CacheLocationError>

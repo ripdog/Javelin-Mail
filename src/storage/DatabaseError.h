@@ -12,6 +12,8 @@ namespace javelin::jmap::cache
         OpenFailed,
         QueryFailed,
         MigrationFailed,
+        /// The database predates the oldest schema this build can migrate; it must be rebuilt.
+        SchemaTooOld,
         TransientContention,
         ThreadAffinityViolation,
     };
