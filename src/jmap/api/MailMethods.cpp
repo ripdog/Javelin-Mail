@@ -59,31 +59,6 @@ namespace
         std::optional<bool> onDestroyRemoveEmails;
     };
 
-    struct RawMailboxSetCreated
-    {
-        std::string id;
-    };
-
-    struct RawMailboxSetError
-    {
-        std::string type;
-        std::optional<std::string> description;
-        std::vector<std::string> properties;
-    };
-
-    struct RawMailboxSetResponse
-    {
-        std::string accountId;
-        std::optional<std::string> oldState;
-        std::optional<std::string> newState;
-        std::optional<std::unordered_map<std::string, RawMailboxSetCreated>> created;
-        std::optional<std::unordered_map<std::string, glz::generic>> updated;
-        std::optional<std::vector<std::string>> destroyed;
-        std::optional<std::unordered_map<std::string, RawMailboxSetError>> notCreated;
-        std::optional<std::unordered_map<std::string, RawMailboxSetError>> notUpdated;
-        std::optional<std::unordered_map<std::string, RawMailboxSetError>> notDestroyed;
-    };
-
     struct RawIdentityGetResponse
     {
         std::string accountId;
@@ -118,32 +93,6 @@ namespace
         std::optional<std::unordered_map<std::string, RawIdentitySetCreate>> create;
         std::optional<std::unordered_map<std::string, RawIdentitySetUpdate>> update;
         std::optional<std::vector<std::string>> destroy;
-    };
-
-    struct RawIdentitySetCreated
-    {
-        std::string id;
-    };
-
-    struct RawIdentitySetError
-    {
-        std::string type;
-        std::optional<std::string> description;
-        std::vector<std::string> properties;
-        std::optional<std::string> existingId;
-    };
-
-    struct RawIdentitySetResponse
-    {
-        std::string accountId;
-        std::optional<std::string> oldState;
-        std::optional<std::string> newState;
-        std::optional<std::unordered_map<std::string, RawIdentitySetCreated>> created;
-        std::optional<std::unordered_map<std::string, glz::generic>> updated;
-        std::optional<std::vector<std::string>> destroyed;
-        std::optional<std::unordered_map<std::string, RawIdentitySetError>> notCreated;
-        std::optional<std::unordered_map<std::string, RawIdentitySetError>> notUpdated;
-        std::optional<std::unordered_map<std::string, RawIdentitySetError>> notDestroyed;
     };
 
     struct RawEmailGetResponse
@@ -309,14 +258,6 @@ namespace
         std::unordered_map<std::string, RawEmailBodyValueCreate> bodyValues;
     };
 
-    struct RawEmailSetCreated
-    {
-        std::string id;
-        std::string blobId;
-        std::string threadId;
-        std::uint64_t size = 0;
-    };
-
     struct RawEmailSetRequest
     {
         std::string accountId;
@@ -328,17 +269,25 @@ namespace
         std::optional<std::vector<std::string>> destroy;
     };
 
-    struct RawEmailSetResponse
+    struct RawCreatedId
+    {
+        std::string id;
+    };
+
+    // The shared shape of a /set response (RFC 8620 §5.3). The maps are optional because servers
+    // send null for an empty one; `State` is optional where servers are known to send a null
+    // newState.
+    template <typename Created, typename State = std::optional<std::string>> struct RawSetResponse
     {
         std::string accountId;
         std::optional<std::string> oldState;
-        std::string newState;
-        std::optional<std::unordered_map<std::string, RawEmailSetCreated>> created;
+        State newState;
+        std::optional<std::unordered_map<std::string, Created>> created;
         std::optional<std::unordered_map<std::string, glz::generic>> updated;
         std::optional<std::vector<std::string>> destroyed;
-        std::optional<std::unordered_map<std::string, RawMailboxSetError>> notCreated;
-        std::optional<std::unordered_map<std::string, RawMailboxSetError>> notUpdated;
-        std::optional<std::unordered_map<std::string, RawMailboxSetError>> notDestroyed;
+        std::optional<std::unordered_map<std::string, javelin::jmap::api::SetError>> notCreated;
+        std::optional<std::unordered_map<std::string, javelin::jmap::api::SetError>> notUpdated;
+        std::optional<std::unordered_map<std::string, javelin::jmap::api::SetError>> notDestroyed;
     };
 
     struct RawEmailCopyCreate
@@ -366,8 +315,8 @@ namespace
         std::string accountId;
         std::optional<std::string> oldState;
         std::string newState;
-        std::optional<std::unordered_map<std::string, RawEmailSetCreated>> created;
-        std::optional<std::unordered_map<std::string, RawIdentitySetError>> notCreated;
+        std::optional<std::unordered_map<std::string, javelin::jmap::api::EmailSetCreated>> created;
+        std::optional<std::unordered_map<std::string, javelin::jmap::api::SetError>> notCreated;
     };
 
     struct RawEmailImport
@@ -390,8 +339,8 @@ namespace
         std::string accountId;
         std::optional<std::string> oldState;
         std::string newState;
-        std::optional<std::unordered_map<std::string, RawEmailSetCreated>> created;
-        std::optional<std::unordered_map<std::string, RawIdentitySetError>> notCreated;
+        std::optional<std::unordered_map<std::string, javelin::jmap::api::EmailSetCreated>> created;
+        std::optional<std::unordered_map<std::string, javelin::jmap::api::SetError>> notCreated;
     };
 
     struct RawEnvelopeAddress
@@ -413,11 +362,6 @@ namespace
         std::optional<RawEmailSubmissionEnvelope> envelope;
     };
 
-    struct RawEmailSubmissionCreated
-    {
-        std::string id;
-    };
-
     struct RawEmailSubmissionUpdate
     {
         std::string undoStatus;
@@ -432,28 +376,6 @@ namespace
             std::string,
             std::unordered_map<std::string, javelin::jmap::api::EmailSubmissionPatchValue>>>
             onSuccessUpdateEmail;
-    };
-
-    struct RawEmailSubmissionSetError
-    {
-        std::string type;
-        std::optional<std::string> description;
-        std::vector<std::string> properties;
-        std::optional<std::string> existingId;
-        std::optional<std::vector<std::string>> invalidRecipients;
-        std::optional<std::uint64_t> maxRecipients;
-        std::optional<std::uint64_t> maxSize;
-    };
-
-    struct RawEmailSubmissionSetResponse
-    {
-        std::string accountId;
-        std::optional<std::string> oldState;
-        std::string newState;
-        std::optional<std::unordered_map<std::string, RawEmailSubmissionCreated>> created;
-        std::optional<std::unordered_map<std::string, RawEmailSubmissionSetError>> notCreated;
-        std::optional<std::unordered_map<std::string, glz::generic>> updated;
-        std::optional<std::unordered_map<std::string, RawEmailSubmissionSetError>> notUpdated;
     };
 
     struct RawEmailSubmission
@@ -715,42 +637,30 @@ namespace javelin::jmap::api
             };
         }
 
-        [[nodiscard]] std::unordered_map<std::string, EmailSetCreated> convertEmailCreated(
-            const std::optional<std::unordered_map<std::string, RawEmailSetCreated>>& rawCreated)
+        template <typename Value>
+        [[nodiscard]] std::unordered_map<std::string, Value>
+        orEmpty(std::optional<std::unordered_map<std::string, Value>> values)
         {
-            std::unordered_map<std::string, EmailSetCreated> created;
-            if (!rawCreated.has_value())
-                return created;
-            created.reserve(rawCreated->size());
-            for (const auto& [creationId, value] : *rawCreated)
-            {
-                created.emplace(creationId, EmailSetCreated{
-                                                .id = value.id,
-                                                .blobId = value.blobId,
-                                                .threadId = value.threadId,
-                                                .size = value.size,
-                                            });
-            }
-            return created;
+            return std::move(values).value_or(std::unordered_map<std::string, Value>{});
         }
 
-        [[nodiscard]] std::unordered_map<std::string, SetError> convertSetErrors(
-            const std::optional<std::unordered_map<std::string, RawIdentitySetError>>& rawErrors)
+        [[nodiscard]] std::unordered_map<std::string, std::string>
+        createdIds(std::optional<std::unordered_map<std::string, RawCreatedId>> created)
         {
-            std::unordered_map<std::string, SetError> errors;
-            if (!rawErrors.has_value())
-                return errors;
-            errors.reserve(rawErrors->size());
-            for (const auto& [id, error] : *rawErrors)
-            {
-                errors.emplace(id, SetError{
-                                       .type = error.type,
-                                       .description = error.description,
-                                       .properties = error.properties,
-                                       .existingId = error.existingId,
-                                   });
-            }
-            return errors;
+            std::unordered_map<std::string, std::string> ids;
+            for (auto& [creationId, value] : orEmpty(std::move(created)))
+                ids.emplace(creationId, std::move(value.id));
+            return ids;
+        }
+
+        [[nodiscard]] std::vector<std::string>
+        updatedIds(const std::optional<std::unordered_map<std::string, glz::generic>>& updated)
+        {
+            std::vector<std::string> ids;
+            if (updated.has_value())
+                for (const auto& [id, serverChanges] : *updated)
+                    ids.push_back(id);
+            return ids;
         }
 
     } // namespace
@@ -1202,59 +1112,25 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<IdentitySetResponse> parseIdentitySetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawIdentitySetResponse>(json);
+        auto parsed = parseMethod<RawSetResponse<RawCreatedId>>(json);
         if (!parsed.ok())
-        {
             return {.value = std::nullopt, .error = parsed.error};
-        }
-
-        IdentitySetResponse response{
-            .accountId = std::move(parsed.value->accountId),
-            .oldState = parsed.value->oldState.value_or(std::string{}),
-            .newState = std::move(parsed.value->newState),
-            .created = {},
-            .updated = {},
-            .destroyed = parsed.value->destroyed.value_or(std::vector<std::string>{}),
-            .notCreated = {},
-            .notUpdated = {},
-            .notDestroyed = {},
+        auto& raw = *parsed.value;
+        return {
+            .value =
+                IdentitySetResponse{
+                    .accountId = std::move(raw.accountId),
+                    .oldState = raw.oldState.value_or(std::string{}),
+                    .newState = std::move(raw.newState),
+                    .created = createdIds(std::move(raw.created)),
+                    .updated = updatedIds(raw.updated),
+                    .destroyed = std::move(raw.destroyed).value_or(std::vector<std::string>{}),
+                    .notCreated = orEmpty(std::move(raw.notCreated)),
+                    .notUpdated = orEmpty(std::move(raw.notUpdated)),
+                    .notDestroyed = orEmpty(std::move(raw.notDestroyed)),
+                },
+            .error = std::nullopt,
         };
-
-        for (auto& [creationId, created] : parsed.value->created.value_or(
-                 std::unordered_map<std::string, RawIdentitySetCreated>{}))
-        {
-            response.created.emplace(std::move(creationId), std::move(created.id));
-        }
-        for (const auto& [identityId, ignored] :
-             parsed.value->updated.value_or(std::unordered_map<std::string, glz::generic>{}))
-        {
-            static_cast<void>(ignored);
-            response.updated.push_back(identityId);
-        }
-
-        const auto appendErrors = [](auto& destination, auto source)
-        {
-            for (auto& [id, error] : source)
-            {
-                destination.emplace(std::move(id), IdentitySetError{
-                                                       .type = std::move(error.type),
-                                                       .description = std::move(error.description),
-                                                       .properties = std::move(error.properties),
-                                                       .existingId = std::move(error.existingId),
-                                                   });
-            }
-        };
-        appendErrors(response.notCreated,
-                     parsed.value->notCreated.value_or(
-                         std::unordered_map<std::string, RawIdentitySetError>{}));
-        appendErrors(response.notUpdated,
-                     parsed.value->notUpdated.value_or(
-                         std::unordered_map<std::string, RawIdentitySetError>{}));
-        appendErrors(response.notDestroyed,
-                     parsed.value->notDestroyed.value_or(
-                         std::unordered_map<std::string, RawIdentitySetError>{}));
-
-        return {.value = std::move(response), .error = std::nullopt};
     }
 
     ParsedEnvelope<MailboxGetResponse> parseMailboxGetResponse(std::string_view json)
@@ -1293,63 +1169,25 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<MailboxSetResponse> parseMailboxSetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawMailboxSetResponse>(json);
+        auto parsed = parseMethod<RawSetResponse<RawCreatedId>>(json);
         if (!parsed.ok())
             return {.value = std::nullopt, .error = parsed.error};
-
-        MailboxSetResponse response{
-            .accountId = std::move(parsed.value->accountId),
-            .oldState = parsed.value->oldState.value_or(std::string{}),
-            .newState = std::move(parsed.value->newState),
-            .created = {},
-            .updated = {},
-            .destroyed = parsed.value->destroyed.value_or(std::vector<std::string>{}),
-            .notCreated = {},
-            .notUpdated = {},
-            .notDestroyed = {},
+        auto& raw = *parsed.value;
+        return {
+            .value =
+                MailboxSetResponse{
+                    .accountId = std::move(raw.accountId),
+                    .oldState = raw.oldState.value_or(std::string{}),
+                    .newState = std::move(raw.newState),
+                    .created = createdIds(std::move(raw.created)),
+                    .updated = updatedIds(raw.updated),
+                    .destroyed = std::move(raw.destroyed).value_or(std::vector<std::string>{}),
+                    .notCreated = orEmpty(std::move(raw.notCreated)),
+                    .notUpdated = orEmpty(std::move(raw.notUpdated)),
+                    .notDestroyed = orEmpty(std::move(raw.notDestroyed)),
+                },
+            .error = std::nullopt,
         };
-        for (auto& [creationId, created] : parsed.value->created.value_or(
-                 std::unordered_map<std::string, RawMailboxSetCreated>{}))
-        {
-            response.created.emplace(std::move(creationId), std::move(created.id));
-        }
-        for (const auto& [mailboxId, ignored] :
-             parsed.value->updated.value_or(std::unordered_map<std::string, glz::generic>{}))
-        {
-            static_cast<void>(ignored);
-            response.updated.push_back(mailboxId);
-        }
-        for (auto& [creationId, rejected] : parsed.value->notCreated.value_or(
-                 std::unordered_map<std::string, RawMailboxSetError>{}))
-        {
-            response.notCreated.emplace(
-                std::move(creationId),
-                MailboxSetError{.type = std::move(rejected.type),
-                                .description = std::move(rejected.description),
-                                .properties = std::move(rejected.properties),
-                                .existingId = std::nullopt});
-        }
-        for (auto& [mailboxId, rejected] : parsed.value->notUpdated.value_or(
-                 std::unordered_map<std::string, RawMailboxSetError>{}))
-        {
-            response.notUpdated.emplace(
-                std::move(mailboxId),
-                MailboxSetError{.type = std::move(rejected.type),
-                                .description = std::move(rejected.description),
-                                .properties = std::move(rejected.properties),
-                                .existingId = std::nullopt});
-        }
-        for (auto& [mailboxId, rejected] : parsed.value->notDestroyed.value_or(
-                 std::unordered_map<std::string, RawMailboxSetError>{}))
-        {
-            response.notDestroyed.emplace(
-                std::move(mailboxId),
-                MailboxSetError{.type = std::move(rejected.type),
-                                .description = std::move(rejected.description),
-                                .properties = std::move(rejected.properties),
-                                .existingId = std::nullopt});
-        }
-        return {.value = std::move(response), .error = std::nullopt};
     }
 
     ParsedEnvelope<EmailGetResponse> parseEmailGetResponse(std::string_view json)
@@ -1545,78 +1383,28 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<EmailSetResponse> parseEmailSetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailSetResponse>(json);
+        auto parsed = parseMethod<RawSetResponse<EmailSetCreated, std::string>>(json);
         if (!parsed.ok())
-        {
-            return {
-                .value = std::nullopt,
-                .error = parsed.error,
-            };
-        }
-
-        std::unordered_map<std::string, EmailSetCreated> created;
-        const auto& rawCreated =
-            parsed.value->created.value_or(std::unordered_map<std::string, RawEmailSetCreated>{});
-        for (const auto& [creationId, value] : rawCreated)
-        {
-            created.emplace(creationId, EmailSetCreated{
-                                            .id = value.id,
-                                            .blobId = value.blobId,
-                                            .threadId = value.threadId,
-                                            .size = value.size,
-                                        });
-        }
-
-        std::vector<std::string> updated;
+            return {.value = std::nullopt, .error = parsed.error};
+        auto& raw = *parsed.value;
         std::vector<std::string> updatedWithServerChanges;
-        const auto& rawUpdated =
-            parsed.value->updated.value_or(std::unordered_map<std::string, glz::generic>{});
-        updated.reserve(rawUpdated.size());
-        for (const auto& [emailId, serverChanges] : rawUpdated)
-        {
-            updated.push_back(emailId);
-            if (serverChanges.is_object() && !serverChanges.get_object().empty())
-                updatedWithServerChanges.push_back(emailId);
-        }
-
-        std::vector<std::string> destroyed =
-            parsed.value->destroyed.value_or(std::vector<std::string>{});
-
-        const auto setErrors = [](auto&& raw)
-        {
-            std::unordered_map<std::string, SetError> errors;
-            for (auto& [id, error] : raw)
-            {
-                errors.emplace(std::move(id), SetError{.type = std::move(error.type),
-                                                       .description = std::move(error.description),
-                                                       .properties = std::move(error.properties),
-                                                       .existingId = std::nullopt});
-            }
-            return errors;
-        };
-        auto notCreated =
-            setErrors(std::move(parsed.value->notCreated)
-                          .value_or(std::unordered_map<std::string, RawMailboxSetError>{}));
-        auto notUpdated =
-            setErrors(std::move(parsed.value->notUpdated)
-                          .value_or(std::unordered_map<std::string, RawMailboxSetError>{}));
-        auto notDestroyed =
-            setErrors(std::move(parsed.value->notDestroyed)
-                          .value_or(std::unordered_map<std::string, RawMailboxSetError>{}));
-
+        if (raw.updated.has_value())
+            for (const auto& [emailId, serverChanges] : *raw.updated)
+                if (serverChanges.is_object() && !serverChanges.get_object().empty())
+                    updatedWithServerChanges.push_back(emailId);
         return {
             .value =
                 EmailSetResponse{
-                    .accountId = std::move(parsed.value->accountId),
-                    .oldState = parsed.value->oldState.value_or(std::string{}),
-                    .newState = std::move(parsed.value->newState),
-                    .created = std::move(created),
-                    .updated = std::move(updated),
+                    .accountId = std::move(raw.accountId),
+                    .oldState = raw.oldState.value_or(std::string{}),
+                    .newState = std::move(raw.newState),
+                    .created = orEmpty(std::move(raw.created)),
+                    .updated = updatedIds(raw.updated),
                     .updatedWithServerChanges = std::move(updatedWithServerChanges),
-                    .destroyed = std::move(destroyed),
-                    .notCreated = std::move(notCreated),
-                    .notUpdated = std::move(notUpdated),
-                    .notDestroyed = std::move(notDestroyed),
+                    .destroyed = std::move(raw.destroyed).value_or(std::vector<std::string>{}),
+                    .notCreated = orEmpty(std::move(raw.notCreated)),
+                    .notUpdated = orEmpty(std::move(raw.notUpdated)),
+                    .notDestroyed = orEmpty(std::move(raw.notDestroyed)),
                 },
             .error = std::nullopt,
         };
@@ -1624,7 +1412,7 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<EmailCopyResponse> parseEmailCopyResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailCopyResponse>(json);
+        auto parsed = parseMethod<RawEmailCopyResponse>(json);
         if (!parsed.ok())
         {
             return {
@@ -1640,8 +1428,8 @@ namespace javelin::jmap::api
                     .accountId = std::move(parsed.value->accountId),
                     .oldState = std::move(parsed.value->oldState),
                     .newState = std::move(parsed.value->newState),
-                    .created = convertEmailCreated(parsed.value->created),
-                    .notCreated = convertSetErrors(parsed.value->notCreated),
+                    .created = orEmpty(std::move(parsed.value->created)),
+                    .notCreated = orEmpty(std::move(parsed.value->notCreated)),
                 },
             .error = std::nullopt,
         };
@@ -1649,7 +1437,7 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<EmailImportResponse> parseEmailImportResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailImportResponse>(json);
+        auto parsed = parseMethod<RawEmailImportResponse>(json);
         if (!parsed.ok())
         {
             return {
@@ -1664,8 +1452,8 @@ namespace javelin::jmap::api
                     .accountId = std::move(parsed.value->accountId),
                     .oldState = std::move(parsed.value->oldState),
                     .newState = std::move(parsed.value->newState),
-                    .created = convertEmailCreated(parsed.value->created),
-                    .notCreated = convertSetErrors(parsed.value->notCreated),
+                    .created = orEmpty(std::move(parsed.value->created)),
+                    .notCreated = orEmpty(std::move(parsed.value->notCreated)),
                 },
             .error = std::nullopt,
         };
@@ -1674,70 +1462,20 @@ namespace javelin::jmap::api
     ParsedEnvelope<EmailSubmissionSetResponse>
     parseEmailSubmissionSetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailSubmissionSetResponse>(json);
+        auto parsed = parseMethod<RawSetResponse<EmailSubmissionCreated, std::string>>(json);
         if (!parsed.ok())
-        {
-            return {
-                .value = std::nullopt,
-                .error = parsed.error,
-            };
-        }
-
-        std::unordered_map<std::string, EmailSubmissionCreated> created;
-        const auto& rawCreated = parsed.value->created.value_or(
-            std::unordered_map<std::string, RawEmailSubmissionCreated>{});
-        for (const auto& [creationId, value] : rawCreated)
-        {
-            created.emplace(creationId, EmailSubmissionCreated{.id = value.id});
-        }
-
-        std::unordered_map<std::string, SetError> notCreated;
-        const auto& rawNotCreated = parsed.value->notCreated.value_or(
-            std::unordered_map<std::string, RawEmailSubmissionSetError>{});
-        notCreated.reserve(rawNotCreated.size());
-        for (const auto& [creationId, error] : rawNotCreated)
-        {
-            notCreated.emplace(creationId, SetError{
-                                               .type = error.type,
-                                               .description = error.description,
-                                               .properties = error.properties,
-                                               .existingId = error.existingId,
-                                               .invalidRecipients = error.invalidRecipients,
-                                               .maxRecipients = error.maxRecipients,
-                                               .maxSize = error.maxSize,
-                                           });
-        }
-
-        std::vector<std::string> updated;
-        if (parsed.value->updated.has_value())
-            for (const auto& [submissionId, value] : *parsed.value->updated)
-            {
-                static_cast<void>(value);
-                updated.push_back(submissionId);
-            }
-        std::unordered_map<std::string, SetError> notUpdated;
-        if (parsed.value->notUpdated.has_value())
-            for (const auto& [submissionId, error] : *parsed.value->notUpdated)
-                notUpdated.emplace(submissionId, SetError{
-                                                     .type = error.type,
-                                                     .description = error.description,
-                                                     .properties = error.properties,
-                                                     .existingId = error.existingId,
-                                                     .invalidRecipients = error.invalidRecipients,
-                                                     .maxRecipients = error.maxRecipients,
-                                                     .maxSize = error.maxSize,
-                                                 });
-
+            return {.value = std::nullopt, .error = parsed.error};
+        auto& raw = *parsed.value;
         return {
             .value =
                 EmailSubmissionSetResponse{
-                    .accountId = std::move(parsed.value->accountId),
-                    .oldState = parsed.value->oldState.value_or(std::string{}),
-                    .newState = std::move(parsed.value->newState),
-                    .created = std::move(created),
-                    .notCreated = std::move(notCreated),
-                    .updated = std::move(updated),
-                    .notUpdated = std::move(notUpdated),
+                    .accountId = std::move(raw.accountId),
+                    .oldState = raw.oldState.value_or(std::string{}),
+                    .newState = std::move(raw.newState),
+                    .created = orEmpty(std::move(raw.created)),
+                    .notCreated = orEmpty(std::move(raw.notCreated)),
+                    .updated = updatedIds(raw.updated),
+                    .notUpdated = orEmpty(std::move(raw.notUpdated)),
                 },
             .error = std::nullopt,
         };
