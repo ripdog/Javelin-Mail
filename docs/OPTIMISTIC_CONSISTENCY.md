@@ -125,10 +125,6 @@ an accepted mutation remains authoritative and may legitimately show a subsequen
 
 ## Protocol Rules
 
-The Thread-specific resolution and batching rules below are the accepted target for
-[THREAD_MATERIALIZATION_IMPLEMENTATION_PLAN.md](THREAD_MATERIALIZATION_IMPLEMENTATION_PLAN.md) and
-remain pending until that migration lands.
-
 - Mutations use exact PatchObject paths for changed properties. They do not send complete
   collection-valued properties when the intent changes individual entries.
 - Per-object `/set` success and failure are handled independently.

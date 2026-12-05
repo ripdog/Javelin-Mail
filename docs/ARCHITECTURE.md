@@ -12,11 +12,9 @@ The process split and IPC contract are defined in
 in the focused documents for [optimistic consistency](OPTIMISTIC_CONSISTENCY.md),
 [offline mail](OFFLINE_MAIL_ARCHITECTURE.md), [query windows](QUERY_WINDOWS.md),
 [database access](DATABASE_ACCESS.md), [Undo/Redo](UNDO_REDO.md),
-[email signatures](EMAIL_SIGNATURES_DESIGN.md), [message rendering](RENDERING.md),
-[mail export](MAIL_EXPORT_IMPLEMENTATION_PLAN.md), and
-[mail import](MAIL_IMPORT_IMPLEMENTATION_PLAN.md). The split between foreground collapsed-query
-materialization and bounded background thread hydration is specified in
-[THREAD_MATERIALIZATION_IMPLEMENTATION_PLAN.md](THREAD_MATERIALIZATION_IMPLEMENTATION_PLAN.md).
+[message rendering](RENDERING.md), and [mail jobs](MAIL_JOBS.md) (transfer, export, and import).
+The split between foreground collapsed-query materialization and bounded background thread hydration
+is specified in [QUERY_WINDOWS.md](QUERY_WINDOWS.md).
 
 Javelin targets Qt 6.10 or newer, KDE Frameworks 6.27 or newer, KDE PIM 6.8 or newer, and C++23. Glaze provides typed JSON parsing at
 the JMAP boundary; QCoro provides coroutine-based Qt networking. KDE Plasma is the primary desktop
@@ -358,10 +356,9 @@ mixed-residency selection can target a mailbox already containing only part of t
 Search selections use the same per-Email rule and never acquire an implied source mailbox.
 Ordinary Delete always targets Trash from those real residencies; only the distinct permanent-delete
 command may destroy Email objects, regardless of which mailbox tab happens to expose a row.
-Cross-account and cross-server Move/Copy operations extend these semantics through the durable workflow in
-[CROSS_SERVER_MAIL_TRANSFER_IMPLEMENTATION_PLAN.md](CROSS_SERVER_MAIL_TRANSFER_IMPLEMENTATION_PLAN.md);
-same-account membership mutation remains the fast path. Cross-server transfer and
-[mail export](MAIL_EXPORT_IMPLEMENTATION_PLAN.md) share daemon-owned exact scope enumeration,
+Cross-account and cross-server Move/Copy operations extend these semantics through the durable
+workflow described in [MAIL_JOBS.md](MAIL_JOBS.md); same-account membership mutation remains the
+fast path. Cross-server transfer and export share daemon-owned exact scope enumeration,
 raw-RFC-5322 materialization, and file-backed MailVault leases, but retain separate workflow journals
 and destination/failure semantics.
 
@@ -397,8 +394,7 @@ untyped JMAP value bag.
 
 Authoritative collapsed-query materialization is intentionally narrower than complete conversation
 hydration. The implemented daemon path is coordinated by `ThreadMaterializationCoordinator` and
-`ThreadMembershipMaterializationWorker`; the staged design history remains in
-[THREAD_MATERIALIZATION_IMPLEMENTATION_PLAN.md](THREAD_MATERIALIZATION_IMPLEMENTATION_PLAN.md). A
+`ThreadMembershipMaterializationWorker`. A
 complete mailbox or search query window contains the exact ordered `Email/query` representative ids
 and enough representative Email objects to render every row in that window. Thread membership and
 non-representative child Email objects are separate cache coverage. Their absence does not make the
@@ -651,6 +647,14 @@ calendar values from its read-only cache surface and commands through applicatio
 `CalendarCommandPort`; it
 never constructs method names or raw JSON. GUI connection-status changes are presentation state and
 do not create calendar synchronization demand; opening or navigating a calendar range does.
+
+## Email signatures
+
+JMAP `Identity` objects are the only durable store of signatures. SQLite holds a rebuildable cache of
+identities and their optimistic mutation state; `QSettings` holds no signature content, local
+signature ids, or shadow identity list. Every cached Identity stays individually selectable, even
+when several share an address. Drafts and compose working copies contain the exact visible body, so
+reopening or sending one never injects another signature.
 
 ## Contacts synchronization
 

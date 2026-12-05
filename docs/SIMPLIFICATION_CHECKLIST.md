@@ -95,9 +95,8 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 
 ## 9. Docs and developer tooling
 
-- [ ] Remove implementation plans for shipped features: needs your call. The import, export,
-      transfer, thread-materialization, and signature documents each state they are kept as the
-      design record for invariants and failure policy; the roadmap and developer-options design
-      are still live.
+- [x] Removed the implementation plans for shipped features (transfer, export, import, thread
+      materialization, signatures). Their acceptance invariants now live in `MAIL_JOBS.md` and a
+      short signatures section of `ARCHITECTURE.md`. Net ≈ −3.2k lines.
 - [ ] Remove invariants that ARCHITECTURE.md duplicates from subsystem documents.
 - [ ] Decide whether `UndoRedoAutonomousSuite` and `app/developer` still earn their keep.

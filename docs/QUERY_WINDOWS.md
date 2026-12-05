@@ -51,8 +51,7 @@ or window satisfy the request.
 ## Thread membership and child materialization
 
 The daemon implements this coverage split through `ThreadMaterializationCoordinator` and
-`ThreadMembershipMaterializationWorker`; the earlier staged design is recorded in
-[THREAD_MATERIALIZATION_IMPLEMENTATION_PLAN.md](THREAD_MATERIALIZATION_IMPLEMENTATION_PLAN.md). A
+`ThreadMembershipMaterializationWorker`. A
 collapsed query window is complete when every ordered representative id returned by `Email/query`
 has the representative Email data required by the message-list row. It is deliberately **not** a
 claim that every Email in every represented Thread is cached. Query-window coverage, Thread
