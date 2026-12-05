@@ -90,58 +90,6 @@ namespace
 
 } // namespace
 
-template <> struct glz::meta<javelin::jmap::domain::MailboxRights>
-{
-    using T = javelin::jmap::domain::MailboxRights;
-
-    static constexpr auto value = glz::object(
-        "mayReadItems", &T::mayReadItems, "mayAddItems", &T::mayAddItems, "mayRemoveItems",
-        &T::mayRemoveItems, "maySetSeen", &T::maySetSeen, "maySetKeywords", &T::maySetKeywords,
-        "mayCreateChild", &T::mayCreateChild, "mayRename", &T::mayRename, "mayDelete",
-        &T::mayDelete, "maySubmit", &T::maySubmit);
-};
-
-template <> struct glz::meta<javelin::jmap::domain::Mailbox>
-{
-    using T = javelin::jmap::domain::Mailbox;
-
-    static constexpr auto value =
-        glz::object("id", &T::id, "name", &T::name, "parentId", &T::parentId, "role", &T::role,
-                    "sortOrder", &T::sortOrder, "totalEmails", &T::totalEmails, "unreadEmails",
-                    &T::unreadEmails, "totalThreads", &T::totalThreads, "unreadThreads",
-                    &T::unreadThreads, "isSubscribed", &T::isSubscribed, "myRights", &T::myRights);
-};
-
-template <> struct glz::meta<javelin::jmap::domain::Thread>
-{
-    using T = javelin::jmap::domain::Thread;
-
-    static constexpr auto value = glz::object("id", &T::id, "emailIds", &T::emailIds);
-};
-
-template <> struct glz::meta<RawEmail>
-{
-    using T = RawEmail;
-
-    static constexpr auto value =
-        glz::object("id", &T::id, "blobId", &T::blobId, "threadId", &T::threadId, "mailboxIds",
-                    &T::mailboxIds, "keywords", &T::keywords, "size", &T::size, "receivedAt",
-                    &T::receivedAt, "sentAt", &T::sentAt, "messageId", &T::messageId, "inReplyTo",
-                    &T::inReplyTo, "references", &T::references, "hasAttachment", &T::hasAttachment,
-                    "subject", &T::subject, "from", &T::from, "to", &T::to, "cc", &T::cc, "bcc",
-                    &T::bcc, "replyTo", &T::replyTo, "preview", &T::preview);
-};
-
-template <> struct glz::meta<RawIdentity>
-{
-    using T = RawIdentity;
-
-    static constexpr auto value =
-        glz::object("id", &T::id, "name", &T::name, "email", &T::email, "replyTo", &T::replyTo,
-                    "bcc", &T::bcc, "textSignature", &T::textSignature, "htmlSignature",
-                    &T::htmlSignature, "mayDelete", &T::mayDelete);
-};
-
 namespace javelin::jmap::domain
 {
 

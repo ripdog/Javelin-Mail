@@ -46,12 +46,6 @@ namespace javelin::jmap::contacts::detail
     };
 } // namespace javelin::jmap::contacts::detail
 
-template <> struct glz::meta<javelin::jmap::contacts::detail::CreatedObject>
-{
-    using T = javelin::jmap::contacts::detail::CreatedObject;
-    static constexpr auto value = glz::object("id", &T::id);
-};
-
 namespace javelin::jmap::contacts
 {
     Q_LOGGING_CATEGORY(logContactMutations, "jmap.contacts.mutation")

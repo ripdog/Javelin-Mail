@@ -51,34 +51,6 @@ namespace javelin::jmap::cache
 
 } // namespace javelin::jmap::cache
 
-template <> struct glz::meta<javelin::jmap::cache::detail::RawCoreCapability>
-{
-    using T = javelin::jmap::cache::detail::RawCoreCapability;
-
-    static constexpr auto value = glz::object(
-        "maxSizeUpload", &T::maxSizeUpload, "maxConcurrentUpload", &T::maxConcurrentUpload,
-        "maxSizeRequest", &T::maxSizeRequest, "maxConcurrentRequests", &T::maxConcurrentRequests,
-        "maxCallsInRequest", &T::maxCallsInRequest, "maxObjectsInGet", &T::maxObjectsInGet,
-        "maxObjectsInSet", &T::maxObjectsInSet, "collationAlgorithms", &T::collationAlgorithms);
-};
-
-template <> struct glz::meta<javelin::jmap::cache::detail::RawContactsCapability>
-{
-    using T = javelin::jmap::cache::detail::RawContactsCapability;
-    static constexpr auto value = glz::object("maxAddressBooksPerCard", &T::maxAddressBooksPerCard,
-                                              "mayCreateAddressBook", &T::mayCreateAddressBook);
-};
-
-template <> struct glz::meta<javelin::jmap::cache::detail::RawCalendarsCapability>
-{
-    using T = javelin::jmap::cache::detail::RawCalendarsCapability;
-    static constexpr auto value =
-        glz::object("maxCalendarsPerEvent", &T::maxCalendarsPerEvent, "minDateTime",
-                    &T::minDateTime, "maxDateTime", &T::maxDateTime, "maxExpandedQueryDuration",
-                    &T::maxExpandedQueryDuration, "maxParticipantsPerEvent",
-                    &T::maxParticipantsPerEvent, "mayCreateCalendar", &T::mayCreateCalendar);
-};
-
 namespace javelin::jmap::cache
 {
 

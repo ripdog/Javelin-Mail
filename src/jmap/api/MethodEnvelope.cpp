@@ -63,14 +63,6 @@ template <> struct glz::meta<RawWebSocketRequestEnvelope>
                     &T::methodCalls, "createdIds", &T::createdIds);
 };
 
-template <> struct glz::meta<RawResponseEnvelope>
-{
-    using T = RawResponseEnvelope;
-
-    static constexpr auto value = glz::object("methodResponses", &T::methodResponses, "createdIds",
-                                              &T::createdIds, "sessionState", &T::sessionState);
-};
-
 namespace javelin::jmap::api
 {
 

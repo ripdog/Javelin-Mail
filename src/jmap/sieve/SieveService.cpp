@@ -102,49 +102,6 @@ namespace javelin::jmap::sieve::detail
     using UploadResult = std::variant<std::string, OperationError>;
 } // namespace javelin::jmap::sieve::detail
 
-template <> struct glz::meta<javelin::jmap::sieve::detail::GetRequest>
-{
-    using T = javelin::jmap::sieve::detail::GetRequest;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "ids", &T::ids);
-};
-
-template <> struct glz::meta<javelin::jmap::sieve::detail::GetResponse>
-{
-    using T = javelin::jmap::sieve::detail::GetResponse;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "state", &T::state,
-                                              "list", &T::list, "notFound", &T::notFound);
-};
-
-template <> struct glz::meta<javelin::jmap::sieve::detail::ValidateRequest>
-{
-    using T = javelin::jmap::sieve::detail::ValidateRequest;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "blobId", &T::blobId);
-};
-
-template <> struct glz::meta<javelin::jmap::sieve::detail::SetError>
-{
-    using T = javelin::jmap::sieve::detail::SetError;
-    static constexpr auto value = glz::object("type", &T::type, "description", &T::description);
-};
-
-template <> struct glz::meta<javelin::jmap::sieve::detail::ValidateResponse>
-{
-    using T = javelin::jmap::sieve::detail::ValidateResponse;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "error", &T::error);
-};
-
-template <> struct glz::meta<javelin::jmap::sieve::detail::ScriptUpdate>
-{
-    using T = javelin::jmap::sieve::detail::ScriptUpdate;
-    static constexpr auto value = glz::object("blobId", &T::blobId);
-};
-
-template <> struct glz::meta<javelin::jmap::sieve::detail::ScriptCreate>
-{
-    using T = javelin::jmap::sieve::detail::ScriptCreate;
-    static constexpr auto value = glz::object("name", &T::name, "blobId", &T::blobId);
-};
-
 template <> struct glz::meta<javelin::jmap::sieve::detail::SetRequest>
 {
     using T = javelin::jmap::sieve::detail::SetRequest;

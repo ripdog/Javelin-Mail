@@ -391,31 +391,6 @@ namespace javelin::jmap::api::detail
 
 JAVELIN_GLZ_META(RawParticipantIdentity, "id", &T::id, "name", &T::name, "calendarAddress",
                  &T::calendarAddress, "isDefault", &T::isDefault);
-JAVELIN_GLZ_META(RawParticipantIdentityGetResponse, "accountId", &T::accountId, "state", &T::state,
-                 "list", &T::list, "notFound", &T::notFound);
-JAVELIN_GLZ_META(RawCalendarRights, "mayReadFreeBusy", &T::mayReadFreeBusy, "mayReadItems",
-                 &T::mayReadItems, "mayWriteAll", &T::mayWriteAll, "mayWriteOwn", &T::mayWriteOwn,
-                 "mayUpdatePrivate", &T::mayUpdatePrivate, "mayRSVP", &T::mayRSVP, "mayShare",
-                 &T::mayShare, "mayDelete", &T::mayDelete);
-JAVELIN_GLZ_META(RawCalendar, "id", &T::id, "name", &T::name, "description", &T::description,
-                 "color", &T::color, "sortOrder", &T::sortOrder, "isSubscribed", &T::isSubscribed,
-                 "isVisible", &T::isVisible, "isDefault", &T::isDefault, "timeZone", &T::timeZone,
-                 "defaultAlertsWithTime", &T::defaultAlertsWithTime, "defaultAlertsWithoutTime",
-                 &T::defaultAlertsWithoutTime, "myRights", &T::myRights);
-JAVELIN_GLZ_META(RawCalendarGetResponse, "accountId", &T::accountId, "state", &T::state, "list",
-                 &T::list, "notFound", &T::notFound);
-JAVELIN_GLZ_META(RawCalendarCreate, "name", &T::name, "description", &T::description, "color",
-                 &T::color, "sortOrder", &T::sortOrder, "isSubscribed", &T::isSubscribed,
-                 "isVisible", &T::isVisible, "timeZone", &T::timeZone);
-JAVELIN_GLZ_META(RawQueryFilter, "inCalendar", &T::inCalendar, "after", &T::after, "before",
-                 &T::before, "text", &T::text, "uid", &T::uid);
-JAVELIN_GLZ_META(RawQueryRequest, "accountId", &T::accountId, "filter", &T::filter,
-                 "expandRecurrences", &T::expandRecurrences, "timeZone", &T::timeZone, "position",
-                 &T::position, "limit", &T::limit, "calculateTotal", &T::calculateTotal);
-JAVELIN_GLZ_META(RawQueryResponse, "accountId", &T::accountId, "queryState", &T::queryState,
-                 "canCalculateChanges", &T::canCalculateChanges, "position", &T::position, "ids",
-                 &T::ids, "total", &T::total, "limit", &T::limit);
-JAVELIN_GLZ_META(RawResultReference, "resultOf", &T::resultOf, "name", &T::name, "path", &T::path);
 JAVELIN_GLZ_META(RawEventGetRequest, "accountId", &T::accountId, "ids", &T::ids, "#ids",
                  &T::idsReference, "properties", &T::properties, "recurrenceOverridesBefore",
                  &T::recurrenceOverridesBefore, "recurrenceOverridesAfter",
@@ -451,47 +426,6 @@ JAVELIN_GLZ_META(RawEventWrite, "@type", &T::type, "uid", &T::uid, "calendarIds"
                  "recurrenceRule", &T::recurrenceRule, "recurrenceOverrides",
                  &T::recurrenceOverrides, "participants", &T::participants, "useDefaultAlerts",
                  &T::useDefaultAlerts, "alerts", &T::alerts);
-JAVELIN_GLZ_META(RawEventGetResponse, "accountId", &T::accountId, "state", &T::state, "list",
-                 &T::list, "notFound", &T::notFound);
-JAVELIN_GLZ_META(RawEventTiming, "id", &T::id, "utcStart", &T::utcStart, "utcEnd", &T::utcEnd);
-JAVELIN_GLZ_META(RawEventTimingGetResponse, "accountId", &T::accountId, "state", &T::state, "list",
-                 &T::list, "notFound", &T::notFound);
-JAVELIN_GLZ_META(RawCalendarEventNotificationPerson, "name", &T::name, "email", &T::email,
-                 "principalId", &T::principalId, "calendarAddress", &T::calendarAddress);
-JAVELIN_GLZ_META(RawCalendarEventNotification, "id", &T::id, "created", &T::created, "changedBy",
-                 &T::changedBy, "comment", &T::comment, "type", &T::type, "calendarEventId",
-                 &T::calendarEventId, "isDraft", &T::isDraft, "event", &T::event, "eventPatch",
-                 &T::eventPatch);
-JAVELIN_GLZ_META(RawCalendarEventNotificationGetResponse, "accountId", &T::accountId, "state",
-                 &T::state, "list", &T::list, "notFound", &T::notFound);
-JAVELIN_GLZ_META(RawCalendarEventNotificationQueryFilter, "after", &T::after, "before", &T::before,
-                 "type", &T::type, "calendarEventIds", &T::calendarEventIds);
-JAVELIN_GLZ_META(RawComparator, "property", &T::property, "isAscending", &T::isAscending);
-JAVELIN_GLZ_META(RawCalendarEventNotificationQueryRequest, "accountId", &T::accountId, "filter",
-                 &T::filter, "sort", &T::sort, "position", &T::position, "limit", &T::limit,
-                 "calculateTotal", &T::calculateTotal);
-JAVELIN_GLZ_META(RawCalendarEventNotificationQueryResponse, "accountId", &T::accountId,
-                 "queryState", &T::queryState, "canCalculateChanges", &T::canCalculateChanges,
-                 "position", &T::position, "ids", &T::ids, "total", &T::total, "limit", &T::limit);
-JAVELIN_GLZ_META(RawSetError, "type", &T::type, "description", &T::description, "properties",
-                 &T::properties);
-JAVELIN_GLZ_META(RawCalendarSetRequest, "accountId", &T::accountId, "ifInState", &T::ifInState,
-                 "create", &T::create, "update", &T::update, "destroy", &T::destroy,
-                 "onDestroyRemoveEvents", &T::onDestroyRemoveEvents, "onSuccessSetIsDefault",
-                 &T::onSuccessSetIsDefault);
-JAVELIN_GLZ_META(RawCalendarSetResult, "id", &T::id, "isDefault", &T::isDefault);
-JAVELIN_GLZ_META(RawCalendarSetResponse, "accountId", &T::accountId, "oldState", &T::oldState,
-                 "newState", &T::newState, "created", &T::created, "updated", &T::updated,
-                 "destroyed", &T::destroyed, "notCreated", &T::notCreated, "notUpdated",
-                 &T::notUpdated, "notDestroyed", &T::notDestroyed);
-JAVELIN_GLZ_META(RawCalendarEventSetResult, "id", &T::id);
-JAVELIN_GLZ_META(RawSetRequest, "accountId", &T::accountId, "ifInState", &T::ifInState, "create",
-                 &T::create, "update", &T::update, "destroy", &T::destroy, "sendSchedulingMessages",
-                 &T::sendSchedulingMessages);
-JAVELIN_GLZ_META(RawSetResponse, "accountId", &T::accountId, "oldState", &T::oldState, "newState",
-                 &T::newState, "created", &T::created, "updated", &T::updated, "destroyed",
-                 &T::destroyed, "notCreated", &T::notCreated, "notUpdated", &T::notUpdated,
-                 "notDestroyed", &T::notDestroyed);
 
 #undef JAVELIN_GLZ_META
 

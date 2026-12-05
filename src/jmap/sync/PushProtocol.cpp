@@ -52,12 +52,6 @@ namespace javelin::jmap::sync
     };
 } // namespace javelin::jmap::sync
 
-template <> struct glz::meta<javelin::jmap::sync::RawRequestError>
-{
-    using T = javelin::jmap::sync::RawRequestError;
-    static constexpr auto value = glz::object("type", &T::type, "detail", &T::detail);
-};
-
 template <> struct glz::meta<javelin::jmap::sync::RawEventSourceStateChange>
 {
     using T = javelin::jmap::sync::RawEventSourceStateChange;
@@ -70,12 +64,6 @@ template <> struct glz::meta<javelin::jmap::sync::RawWebSocketStateChange>
     using T = javelin::jmap::sync::RawWebSocketStateChange;
     static constexpr auto value =
         glz::object("@type", &T::type, "changed", &T::changed, "pushState", &T::pushState);
-};
-
-template <> struct glz::meta<javelin::jmap::sync::RawPushPing>
-{
-    using T = javelin::jmap::sync::RawPushPing;
-    static constexpr auto value = glz::object("interval", &T::interval);
 };
 
 template <> struct glz::meta<javelin::jmap::sync::RawCalendarAlert>

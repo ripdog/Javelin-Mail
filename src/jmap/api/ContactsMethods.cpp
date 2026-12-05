@@ -88,26 +88,6 @@ template <> struct glz::meta<javelin::jmap::api::AddressBook>
                     "shareWith", &T::shareWith, "myRights", &T::myRights);
 };
 
-template <> struct glz::meta<javelin::jmap::api::AddressBookGetResponse>
-{
-    using T = javelin::jmap::api::AddressBookGetResponse;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "state", &T::state,
-                                              "list", &T::list, "notFound", &T::notFound);
-};
-
-template <> struct glz::meta<javelin::jmap::api::detail::RawContactCardSummary>
-{
-    using T = javelin::jmap::api::detail::RawContactCardSummary;
-    static constexpr auto value = glz::object("id", &T::id, "uid", &T::uid, "kind", &T::kind);
-};
-
-template <> struct glz::meta<javelin::jmap::api::detail::RawContactCardGetResponse>
-{
-    using T = javelin::jmap::api::detail::RawContactCardGetResponse;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "state", &T::state,
-                                              "list", &T::list, "notFound", &T::notFound);
-};
-
 template <> struct glz::meta<javelin::jmap::api::ContactCardQueryFilter>
 {
     using T = javelin::jmap::api::ContactCardQueryFilter;
@@ -122,30 +102,6 @@ template <> struct glz::meta<javelin::jmap::api::ContactCardQueryFilter>
                     "onlineService", &T::onlineService, "address", &T::address, "note", &T::note);
 };
 
-template <> struct glz::meta<javelin::jmap::api::ContactCardComparator>
-{
-    using T = javelin::jmap::api::ContactCardComparator;
-    static constexpr auto value = glz::object("property", &T::property, "isAscending",
-                                              &T::isAscending, "collation", &T::collation);
-};
-
-template <> struct glz::meta<javelin::jmap::api::ContactCardQueryRequest>
-{
-    using T = javelin::jmap::api::ContactCardQueryRequest;
-    static constexpr auto value =
-        glz::object("accountId", &T::accountId, "filter", &T::filter, "sort", &T::sort, "position",
-                    &T::position, "anchor", &T::anchor, "anchorOffset", &T::anchorOffset, "limit",
-                    &T::limit, "calculateTotal", &T::calculateTotal);
-};
-
-template <> struct glz::meta<javelin::jmap::api::detail::RawDocumentSetRequest>
-{
-    using T = javelin::jmap::api::detail::RawDocumentSetRequest;
-    static constexpr auto value =
-        glz::object("accountId", &T::accountId, "ifInState", &T::ifInState, "create", &T::create,
-                    "update", &T::update, "destroy", &T::destroy);
-};
-
 template <> struct glz::meta<javelin::jmap::api::detail::RawAddressBookSetRequest>
 {
     using T = javelin::jmap::api::detail::RawAddressBookSetRequest;
@@ -153,33 +109,6 @@ template <> struct glz::meta<javelin::jmap::api::detail::RawAddressBookSetReques
         "accountId", &T::accountId, "ifInState", &T::ifInState, "create", &T::create, "update",
         &T::update, "destroy", &T::destroy, "onDestroyRemoveContents", &T::onDestroyRemoveContents,
         "onSuccessSetIsDefault", &T::onSuccessSetIsDefault);
-};
-
-template <> struct glz::meta<javelin::jmap::api::detail::RawContactCardCopyRequest>
-{
-    using T = javelin::jmap::api::detail::RawContactCardCopyRequest;
-    static constexpr auto value =
-        glz::object("fromAccountId", &T::fromAccountId, "accountId", &T::accountId, "ifFromInState",
-                    &T::ifFromInState, "ifInState", &T::ifInState, "create", &T::create,
-                    "onSuccessDestroyOriginal", &T::onSuccessDestroyOriginal,
-                    "destroyFromIfInState", &T::destroyFromIfInState);
-};
-
-template <> struct glz::meta<javelin::jmap::api::detail::RawAddressBookCreate>
-{
-    using T = javelin::jmap::api::detail::RawAddressBookCreate;
-    static constexpr auto value =
-        glz::object("name", &T::name, "description", &T::description, "sortOrder", &T::sortOrder,
-                    "isSubscribed", &T::isSubscribed, "shareWith", &T::shareWith);
-};
-
-template <> struct glz::meta<javelin::jmap::api::detail::RawSetResult>
-{
-    using T = javelin::jmap::api::detail::RawSetResult;
-    static constexpr auto value = glz::object(
-        "accountId", &T::accountId, "oldState", &T::oldState, "newState", &T::newState, "created",
-        &T::created, "updated", &T::updated, "destroyed", &T::destroyed, "notCreated",
-        &T::notCreated, "notUpdated", &T::notUpdated, "notDestroyed", &T::notDestroyed);
 };
 
 namespace javelin::jmap::api

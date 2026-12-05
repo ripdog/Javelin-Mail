@@ -49,36 +49,6 @@ namespace javelin::jmap::contacts::detail
     };
 } // namespace javelin::jmap::contacts::detail
 
-template <> struct glz::meta<javelin::jmap::contacts::detail::NameComponent>
-{
-    using T = javelin::jmap::contacts::detail::NameComponent;
-    static constexpr auto value = glz::object("kind", &T::kind, "value", &T::value);
-};
-template <> struct glz::meta<javelin::jmap::contacts::detail::Name>
-{
-    using T = javelin::jmap::contacts::detail::Name;
-    static constexpr auto value = glz::object("full", &T::full, "components", &T::components);
-};
-template <> struct glz::meta<javelin::jmap::contacts::detail::Email>
-{
-    using T = javelin::jmap::contacts::detail::Email;
-    static constexpr auto value = glz::object("address", &T::address, "label", &T::label, "pref",
-                                              &T::pref, "contexts", &T::contexts);
-};
-template <> struct glz::meta<javelin::jmap::contacts::detail::Organization>
-{
-    using T = javelin::jmap::contacts::detail::Organization;
-    static constexpr auto value = glz::object("name", &T::name);
-};
-template <> struct glz::meta<javelin::jmap::contacts::detail::Card>
-{
-    using T = javelin::jmap::contacts::detail::Card;
-    static constexpr auto value =
-        glz::object("id", &T::id, "uid", &T::uid, "kind", &T::kind, "addressBookIds",
-                    &T::addressBookIds, "keywords", &T::keywords, "name", &T::name, "emails",
-                    &T::emails, "organizations", &T::organizations);
-};
-
 namespace javelin::jmap::contacts
 {
     namespace

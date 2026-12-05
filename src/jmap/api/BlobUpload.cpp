@@ -125,13 +125,6 @@ namespace
 
 } // namespace
 
-template <> struct glz::meta<RawBlobUploadResponse>
-{
-    using T = RawBlobUploadResponse;
-    static constexpr auto value = glz::object("accountId", &T::accountId, "blobId", &T::blobId,
-                                              "type", &T::type, "size", &T::size);
-};
-
 namespace javelin::jmap::api
 {
     BlobUploadContextResult blobUploadContext(const Session& session,

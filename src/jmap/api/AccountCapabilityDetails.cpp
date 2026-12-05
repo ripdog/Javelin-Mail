@@ -24,15 +24,6 @@ namespace javelin::jmap::api::persisted
     };
 } // namespace javelin::jmap::api::persisted
 
-template <> struct glz::meta<javelin::jmap::api::persisted::StoredMailCapability>
-{
-    using T = javelin::jmap::api::persisted::StoredMailCapability;
-    static constexpr auto value = glz::object(
-        "maxMailboxesPerEmail", &T::maxMailboxesPerEmail, "maxMailboxDepth", &T::maxMailboxDepth,
-        "maxSizeMailboxName", &T::maxSizeMailboxName, "maxSizeAttachmentsPerEmail",
-        &T::maxSizeAttachmentsPerEmail, "emailQuerySortOptions", &T::emailQuerySortOptions);
-};
-
 namespace javelin::jmap::api
 {
 

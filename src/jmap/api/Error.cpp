@@ -14,13 +14,6 @@ namespace
 
 } // namespace
 
-template <> struct glz::meta<RawMethodError>
-{
-    using T = RawMethodError;
-
-    static constexpr auto value = glz::object("type", &T::type, "description", &T::description);
-};
-
 namespace javelin::jmap::api
 {
 
