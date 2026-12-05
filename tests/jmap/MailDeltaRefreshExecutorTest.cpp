@@ -2520,9 +2520,14 @@ TEST_CASE("incoming Email delta commits selected bodies with the notification ev
     {
         object += R"(,"textBody":[{"partId":"plain","type":"text/plain"}],"bodyValues":{}})";
     }
+    // The metadata Email/get uses the default properties, which RFC 8621 §4.2 says include
+    // textBody, while bodyValues stays empty without fetch*BodyValues. Those value-less parts must
+    // not hide the body fetched afterwards.
+    auto metadata = emailJson("inbox", false);
+    metadata.pop_back();
+    metadata += R"(,"textBody":[{"partId":"plain","type":"text/plain"}],"bodyValues":{}})";
     FakeTransport transport;
-    transport.queuedResults.push_back(
-        emailDeltaResponse(R"("email-1")", {}, {}, emailJson("inbox", false)));
+    transport.queuedResults.push_back(emailDeltaResponse(R"("email-1")", {}, {}, metadata));
     transport.queuedResults.push_back(notificationBodyResponse(object));
     javelin::jmap::api::MethodCaller caller{transport};
     javelin::jmap::sync::MailDeltaRefreshExecutor executor{database.connection, caller,
@@ -2634,14 +2639,16 @@ TEST_CASE("mixed Email updates fetch bodies only for possible new mailbox arriva
     arrivalJson.pop_back();
     arrivalJson +=
         R"(,"textBody":[{"partId":"1","type":"text/plain"}],"bodyValues":{"1":{"value":"Your sign in code is 123456.","isTruncated":false,"isEncodingProblem":false}}})";
+    // Default Email/get properties include textBody without body values (RFC 8621 §4.2).
+    auto arrivalMetadata = emailJsonWithIdentity("email-2", "thread-2", "inbox", false);
+    arrivalMetadata.pop_back();
+    arrivalMetadata += R"(,"textBody":[{"partId":"1","type":"text/plain"}],"bodyValues":{}})";
     const auto metadata = javelin::jmap::api::ResponseEnvelope{
         .methodResponses =
             {
                 {.name = "Email/get",
-                 .arguments =
-                     getArguments("email-state-2",
-                                  emailJson("inbox", true) + "," +
-                                      emailJsonWithIdentity("email-2", "thread-2", "inbox", false)),
+                 .arguments = getArguments("email-state-2",
+                                           emailJson("inbox", true) + "," + arrivalMetadata),
                  .callId = "relevant-updated-emails"},
             },
         .createdIds = std::nullopt,

@@ -110,7 +110,7 @@ namespace javelin::jmap::sync
             bool mailboxNeedsFullRefresh = false;
             std::optional<EmailChangesResponse> emailChanges;
             std::vector<javelin::jmap::domain::Email> emails;
-            std::vector<javelin::jmap::api::EmailContent> bodyContents;
+            std::vector<javelin::jmap::api::EmailContent> notificationBodies;
             std::vector<std::string> lateDestroyedEmails;
             bool emailNeedsContinuation = false;
             bool emailNeedsFullRefresh = false;
@@ -640,8 +640,9 @@ namespace javelin::jmap::sync
                     {
                         parsed.emailNeedsContinuation = createdAssessment.needsContinuation;
                         parsed.lateDestroyedEmails = createdAssessment.lateDestroyed;
+                        // Default properties carry textBody without bodyValues; notification bodies
+                        // come only from the separate notification-bodies pages.
                         parsed.emails = std::move(created.list);
-                        parsed.bodyContents = std::move(created.bodyContents);
                     }
                 }
             }
@@ -1256,7 +1257,7 @@ namespace javelin::jmap::sync
                         summary.emailNeedsFullRefresh = true;
                         parsed.emailChanges.reset();
                         parsed.emails.clear();
-                        parsed.bodyContents.clear();
+                        parsed.notificationBodies.clear();
                         parsed.lateDestroyedEmails.clear();
                         parsed.emailNeedsContinuation = false;
                         trackedMailboxIds.clear();
@@ -1268,10 +1269,6 @@ namespace javelin::jmap::sync
                         parsed.emailNeedsContinuation =
                             parsed.emailNeedsContinuation || assessment.needsContinuation;
                         appendUnique(parsed.lateDestroyedEmails, assessment.lateDestroyed);
-                        parsed.bodyContents.insert(
-                            parsed.bodyContents.end(),
-                            std::make_move_iterator(updated.bodyContents.begin()),
-                            std::make_move_iterator(updated.bodyContents.end()));
                         parsed.emails.insert(parsed.emails.end(),
                                              std::make_move_iterator(updated.list.begin()),
                                              std::make_move_iterator(updated.list.end()));
@@ -1343,9 +1340,10 @@ namespace javelin::jmap::sync
                     };
                 // Email content is immutable, so bodies fetched after the change page still belong
                 // to the Emails it materialized; a destroyed Email simply has no body.
-                parsed.bodyContents.insert(parsed.bodyContents.end(),
-                                           std::make_move_iterator(bodies.bodyContents.begin()),
-                                           std::make_move_iterator(bodies.bodyContents.end()));
+                parsed.notificationBodies.insert(
+                    parsed.notificationBodies.end(),
+                    std::make_move_iterator(bodies.bodyContents.begin()),
+                    std::make_move_iterator(bodies.bodyContents.end()));
             }
         }
 
@@ -1439,7 +1437,7 @@ namespace javelin::jmap::sync
                         .threadId = effectiveCurrent.threadId,
                         .subject = effectiveCurrent.subject,
                         .receivedAt = effectiveCurrent.receivedAt,
-                        .body = notificationBody(parsed.bodyContents, effectiveCurrent.id),
+                        .body = notificationBody(parsed.notificationBodies, effectiveCurrent.id),
                     });
                 }
             }
