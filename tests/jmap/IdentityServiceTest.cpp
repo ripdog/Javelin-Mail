@@ -748,3 +748,53 @@ TEST_CASE("ambiguous identity updates stay projected and recover from a matching
         active));
     CHECK(std::get<std::vector<javelin::jmap::identity::IdentityMutationRecord>>(active).empty());
 }
+
+TEST_CASE("identity journal reads payloads written before the shared journal codec",
+          "[jmap][identity][journal]")
+{
+    ensureApplication();
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto connection = database(directory, QStringLiteral("identity-journal-format"));
+    javelin::jmap::cache::IdentityRepository repository{connection};
+    javelin::jmap::sync::MutationJournalRepository generic{connection};
+    REQUIRE_FALSE(
+        generic
+            .put({
+                .mutationId = "identity-mutation-1",
+                .operationGroupId = std::nullopt,
+                .domain = {.accountId = "mail-account", .dataType = "Identity"},
+                .objectId = "identity-1",
+                .mutationKind = "identity_set",
+                .status = javelin::jmap::sync::MutationStatus::Pending,
+                .payloadJson =
+                    R"({"kind":"update","before":{"id":"identity-1","name":"Alice","email":"alice@example.test","replyTo":[{"name":"Desk","email":"desk@example.test"}],"bcc":[],"mayDelete":true,"textSignature":"Old"},"after":{"id":"identity-1","name":"Alice Work","email":"alice@example.test","replyTo":[],"bcc":[{"email":"archive@example.test"}],"mayDelete":true,"htmlSignature":"<p>New</p>"}})",
+                .baseState = "i1",
+                .acceptedState = std::nullopt,
+                .errorJson = std::nullopt,
+            })
+            .has_value());
+
+    javelin::jmap::identity::IdentityMutationJournal journal{connection, repository};
+    const auto active = journal.listActive("mail-account");
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::identity::IdentityMutationRecord>>(
+        active));
+    const auto& records =
+        std::get<std::vector<javelin::jmap::identity::IdentityMutationRecord>>(active);
+    REQUIRE(records.size() == 1);
+    const auto& record = records.front();
+    CHECK(record.mutationId == "identity-mutation-1");
+    CHECK(record.objectId == "identity-1");
+    CHECK(record.kind == javelin::jmap::identity::IdentityMutationKind::Update);
+    CHECK(record.baseState == std::optional<std::string>{"i1"});
+    REQUIRE(record.before.has_value());
+    CHECK(record.before->textSignature == std::optional<std::string>{"Old"});
+    CHECK_FALSE(record.before->htmlSignature.has_value());
+    REQUIRE(record.before->replyTo.size() == 1);
+    CHECK(record.before->replyTo.front().name == std::optional<std::string>{"Desk"});
+    REQUIRE(record.after.has_value());
+    CHECK(record.after->name == "Alice Work");
+    REQUIRE(record.after->bcc.size() == 1);
+    CHECK_FALSE(record.after->bcc.front().name.has_value());
+    CHECK(record.after->htmlSignature == std::optional<std::string>{"<p>New</p>"});
+}

@@ -90,13 +90,6 @@ namespace
 
 } // namespace
 
-template <> struct glz::meta<javelin::jmap::domain::EmailAddress>
-{
-    using T = javelin::jmap::domain::EmailAddress;
-
-    static constexpr auto value = glz::object("name", &T::name, "email", &T::email);
-};
-
 template <> struct glz::meta<javelin::jmap::domain::MailboxRights>
 {
     using T = javelin::jmap::domain::MailboxRights;

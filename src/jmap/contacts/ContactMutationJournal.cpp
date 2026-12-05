@@ -2,131 +2,35 @@
 
 #include "jmap/contacts/ContactTypes.h"
 
-#include <glaze/glaze.hpp>
+#include "jmap/sync/TypedMutationRecord.h"
 
-#include <algorithm>
-#include <array>
-
-namespace
+template <> struct glz::meta<javelin::jmap::contacts::ContactMutationKind>
 {
-    struct RawContactMutation
-    {
-        std::string kind;
-        std::optional<std::string> creationId;
-        std::string requestedDocument;
-        std::optional<std::string> baseDocument;
-        std::optional<std::string> projectedDocument;
-    };
-} // namespace
+    using enum javelin::jmap::contacts::ContactMutationKind;
+    static constexpr auto value =
+        glz::enumerate("create", Create, "update", Update, "destroy", Destroy);
+};
 
-template <> struct glz::meta<RawContactMutation>
+template <> struct glz::meta<javelin::jmap::contacts::ContactMutationRecord>
 {
-    using T = RawContactMutation;
+    using T = javelin::jmap::contacts::ContactMutationRecord;
     static constexpr auto value = glz::object(
         "kind", &T::kind, "creationId", &T::creationId, "requestedDocument", &T::requestedDocument,
         "baseDocument", &T::baseDocument, "projectedDocument", &T::projectedDocument);
 };
 
+template <>
+struct javelin::jmap::sync::MutationRecordTraits<javelin::jmap::contacts::ContactMutationRecord>
+{
+    static constexpr std::string_view dataType = "ContactCard";
+    static constexpr std::string_view mutationKind = "contact_card_patch";
+};
+
+#include <algorithm>
+#include <array>
+
 namespace javelin::jmap::contacts
 {
-    namespace
-    {
-        [[nodiscard]] std::string_view kindName(const ContactMutationKind kind)
-        {
-            switch (kind)
-            {
-            case ContactMutationKind::Create:
-                return "create";
-            case ContactMutationKind::Update:
-                return "update";
-            case ContactMutationKind::Destroy:
-                return "destroy";
-            }
-            return "update";
-        }
-
-        [[nodiscard]] std::optional<ContactMutationKind> parseKind(const std::string_view kind)
-        {
-            if (kind == "create")
-                return ContactMutationKind::Create;
-            if (kind == "update")
-                return ContactMutationKind::Update;
-            if (kind == "destroy")
-                return ContactMutationKind::Destroy;
-            return std::nullopt;
-        }
-
-        [[nodiscard]] std::variant<sync::MutationRecord, cache::DatabaseError>
-        genericRecord(const ContactMutationRecord& record)
-        {
-            std::string payload;
-            if (glz::write_json(
-                    RawContactMutation{
-                        .kind = std::string{kindName(record.kind)},
-                        .creationId = record.creationId,
-                        .requestedDocument = record.requestedDocument,
-                        .baseDocument = record.baseDocument,
-                        .projectedDocument = record.projectedDocument,
-                    },
-                    payload))
-            {
-                return cache::DatabaseError{
-                    .code = cache::DatabaseErrorCode::QueryFailed,
-                    .message = QStringLiteral("Unable to serialize a ContactCard mutation."),
-                };
-            }
-            return sync::MutationRecord{
-                .mutationId = record.mutationId,
-                .operationGroupId = record.operationGroupId,
-                .domain = {.accountId = record.accountId, .dataType = "ContactCard"},
-                .objectId = record.objectId,
-                .mutationKind = "contact_card_patch",
-                .status = record.status,
-                .payloadJson = std::move(payload),
-                .baseState = record.baseState,
-                .acceptedState = record.acceptedState,
-                .errorJson = record.errorJson,
-            };
-        }
-
-        [[nodiscard]] std::variant<ContactMutationRecord, cache::DatabaseError>
-        typedRecord(sync::MutationRecord record)
-        {
-            RawContactMutation payload;
-            if (record.mutationKind != "contact_card_patch" ||
-                glz::read<glz::opts{.error_on_unknown_keys = false}>(payload, record.payloadJson))
-            {
-                return cache::DatabaseError{
-                    .code = cache::DatabaseErrorCode::QueryFailed,
-                    .message = QStringLiteral("Invalid ContactCard mutation journal payload."),
-                };
-            }
-            const auto kind = parseKind(payload.kind);
-            if (!kind.has_value())
-            {
-                return cache::DatabaseError{
-                    .code = cache::DatabaseErrorCode::QueryFailed,
-                    .message = QStringLiteral("Invalid ContactCard mutation kind."),
-                };
-            }
-            return ContactMutationRecord{
-                .mutationId = std::move(record.mutationId),
-                .operationGroupId = std::move(record.operationGroupId),
-                .accountId = std::move(record.domain.accountId),
-                .objectId = std::move(record.objectId),
-                .creationId = std::move(payload.creationId),
-                .kind = *kind,
-                .status = record.status,
-                .requestedDocument = std::move(payload.requestedDocument),
-                .baseDocument = std::move(payload.baseDocument),
-                .projectedDocument = std::move(payload.projectedDocument),
-                .baseState = std::move(record.baseState),
-                .acceptedState = std::move(record.acceptedState),
-                .errorJson = std::move(record.errorJson),
-            };
-        }
-    } // namespace
-
     ContactMutationJournal::ContactMutationJournal(cache::DatabaseConnection& connection,
                                                    cache::ContactRepository& contacts)
         : m_connection(connection), m_contacts(contacts), m_journal(connection)
@@ -183,18 +87,8 @@ namespace javelin::jmap::contacts
         }
         auto transaction =
             std::get<sync::MutationProjectionTransaction>(std::move(transactionResult));
-        for (const auto& record : records)
-        {
-            const auto generic = genericRecord(record);
-            if (const auto* error = std::get_if<cache::DatabaseError>(&generic))
-            {
-                return *error;
-            }
-            if (const auto error = transaction.append(std::get<sync::MutationRecord>(generic)))
-            {
-                return error;
-            }
-        }
+        if (const auto error = sync::appendRecords<ContactMutationRecord>(transaction, records))
+            return error;
         for (const auto& projection : projections)
         {
             if (const auto error =
@@ -219,41 +113,15 @@ namespace javelin::jmap::contacts
     ContactMutationJournal::listForContact(const std::string_view accountId,
                                            const std::string_view contactId) const
     {
-        auto result = m_journal.listForObject(
-            {.accountId = std::string{accountId}, .dataType = "ContactCard"}, contactId);
-        if (const auto* error = std::get_if<cache::DatabaseError>(&result))
-        {
-            return *error;
-        }
-        std::vector<ContactMutationRecord> records;
-        for (auto& generic : std::get<std::vector<sync::MutationRecord>>(result))
-        {
-            auto typed = typedRecord(std::move(generic));
-            if (const auto* error = std::get_if<cache::DatabaseError>(&typed))
-            {
-                return *error;
-            }
-            records.push_back(std::get<ContactMutationRecord>(std::move(typed)));
-        }
-        return records;
+        return sync::fromJournalRecords<ContactMutationRecord>(m_journal.listForObject(
+            sync::journalDomain<ContactMutationRecord>(accountId), contactId));
     }
 
     std::variant<std::vector<ContactMutationRecord>, cache::DatabaseError>
     ContactMutationJournal::listActive(const std::string_view accountId) const
     {
-        auto result =
-            m_journal.listActive({.accountId = std::string{accountId}, .dataType = "ContactCard"});
-        if (const auto* error = std::get_if<cache::DatabaseError>(&result))
-            return *error;
-        std::vector<ContactMutationRecord> records;
-        for (auto& generic : std::get<std::vector<sync::MutationRecord>>(result))
-        {
-            auto typed = typedRecord(std::move(generic));
-            if (const auto* error = std::get_if<cache::DatabaseError>(&typed))
-                return *error;
-            records.push_back(std::get<ContactMutationRecord>(std::move(typed)));
-        }
-        return records;
+        return sync::fromJournalRecords<ContactMutationRecord>(
+            m_journal.listActive(sync::journalDomain<ContactMutationRecord>(accountId)));
     }
 
     std::optional<cache::DatabaseError>
@@ -262,27 +130,8 @@ namespace javelin::jmap::contacts
                                        const std::optional<std::string_view> acceptedState,
                                        const std::optional<std::string_view> errorJson)
     {
-        if (records.empty())
-        {
-            return std::nullopt;
-        }
-        auto transactionResult = sync::MutationProjectionTransaction::begin(
-            m_connection, QStringLiteral("Transition ContactCard mutations"));
-        if (const auto* error = std::get_if<cache::DatabaseError>(&transactionResult))
-        {
-            return *error;
-        }
-        auto transaction =
-            std::get<sync::MutationProjectionTransaction>(std::move(transactionResult));
-        for (const auto& record : records)
-        {
-            if (const auto error =
-                    transaction.transition(record.mutationId, status, acceptedState, errorJson))
-            {
-                return error;
-            }
-        }
-        return transaction.commit();
+        return sync::transitionRecords<ContactMutationRecord>(m_connection, records, status,
+                                                              acceptedState, errorJson);
     }
 
     std::optional<cache::DatabaseError>
@@ -358,7 +207,7 @@ namespace javelin::jmap::contacts
         std::vector<sync::ConsistencyDomain> domains;
         domains.reserve(projections.size());
         for (const auto& projection : projections)
-            domains.push_back({.accountId = projection.accountId, .dataType = "ContactCard"});
+            domains.push_back(sync::journalDomain<ContactMutationRecord>(projection.accountId));
         if (const auto error = transaction.advance(domains))
             return error;
         if (const auto error = transaction.retireTerminal())

@@ -102,13 +102,6 @@ namespace javelin::jmap::sieve::detail
     using UploadResult = std::variant<std::string, OperationError>;
 } // namespace javelin::jmap::sieve::detail
 
-template <> struct glz::meta<javelin::jmap::sieve::SieveScript>
-{
-    using T = javelin::jmap::sieve::SieveScript;
-    static constexpr auto value =
-        glz::object("id", &T::id, "name", &T::name, "blobId", &T::blobId, "isActive", &T::isActive);
-};
-
 template <> struct glz::meta<javelin::jmap::sieve::detail::GetRequest>
 {
     using T = javelin::jmap::sieve::detail::GetRequest;
