@@ -212,7 +212,7 @@ The principal runtime objects are:
 | `ThreadMaterializationCoordinator` | daemon | Coalesces transient Thread targets from committed query windows and admits prefetch or interactive demand without persistent job rows |
 | `ThreadMembershipMaterializationWorker` | daemon | Fetches represented Thread membership and missing child Emails in explicit negotiated bounded batches, commits through optimistic consistency, and reconciles membership races |
 | `DaemonBackgroundController` | daemon | Composes desktop notification/action routing and fans typed committed background effects into maintenance, offline catch-up, indexing, tray refresh, reminders, delayed sends, and network recovery |
-| `GuiDaemonSession` | GUI | Connects, negotiates protocol/build identity, handles reconnect, and coordinates cache barriers |
+| `GuiDaemonSession` | GUI | Connects, checks build identity, handles reconnect, and coordinates cache barriers |
 | `GuiServices` | GUI | Constructs read-only repositories and typed remote application-port adapters |
 | `RemoteActionClient` | GUI | Correlates bounded request/reply actions over the daemon session |
 | `MainWindow` | GUI | Owns the top-level KDE shell, KXMLGUI registration, shared presentation surfaces, and shutdown/persistence coordination |

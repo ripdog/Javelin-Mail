@@ -23,9 +23,11 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
       a frozen byte layout (pinned by a test) so mismatched builds still get a typed
       incompatibility. The field-by-field reader/writer and the unused `estimatedEncodedSize` are
       gone; the protocol version is 6.0 in one place. Net ≈ −1,900 lines.
-- [ ] Decision needed: enforce the exact build identity on the command socket (the GUI restarts
-      a daemon from another build), then remove the hand-bumped protocol version and the
-      per-action schema versions.
+- [x] Exact build identity: each build is identified by its version plus `git describe --dirty`;
+      a starting GUI replaces a daemon from another build, a reconnecting one reports it. The
+      hand-bumped protocol version (a fixed layout marker keeps its slot in the frozen HELLO), the
+      per-action schema versions, and the reserved action slot are gone. Aggregates keep their
+      self-describing field names as a check for development builds that share a revision.
 
 ## 2. JMAP method layer: generic request/response templates (~3–5k lines)
 

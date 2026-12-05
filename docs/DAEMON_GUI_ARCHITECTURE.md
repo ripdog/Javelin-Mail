@@ -418,7 +418,7 @@ than ordinary IPC byte payloads.
 
 ```text
 GUI -> daemon
-    HELLO(protocol version, GUI build identity)
+    HELLO(GUI build identity)
     SUBMIT_COMMAND(command ID, typed command)
     REQUEST_MATERIALIZATION(request ID, scope ID, typed request)
     CANCEL_MATERIALIZATION_SCOPE(scope ID)
@@ -429,8 +429,8 @@ GUI -> daemon
     PING
 
 Daemon -> GUI
-    READY(protocol version, cache schema version, daemon instance ID, cache instance ID,
-          current invalidation epoch, settings revision)
+    READY(cache schema version, daemon instance ID, cache instance ID, current invalidation epoch,
+          settings revision)
     COMMAND_ACCEPTED(command ID, optional operation ID, cache epoch, changed domains,
                      optional affected keys)
     COMMAND_REJECTED(command ID, typed error)
@@ -461,8 +461,9 @@ is known (`HELLO`, its `READY` or rejection reply, protocol errors, and the acti
 reply) keep a frozen byte layout, so a peer from another build always receives a typed
 incompatibility rather than a decoding failure. Every later message is encoded by the generic
 `protocol/WireCodec.h` from the shared contract types, because a successful handshake proves both
-peers use the same protocol version; changing any contract type therefore requires a protocol version
-change. Payloads contain no Qt object pointers, C++ addresses, raw JMAP JSON, credentials, or mutable
+peers are the same build. The build identity is the release version plus the exact source revision
+(`git describe --always --dirty`), so contract types and action ids change freely between builds
+without any version number to bump. Payloads contain no Qt object pointers, C++ addresses, raw JMAP JSON, credentials, or mutable
 SQLite values. The configured maximum frame size includes the 24-byte header; partial frames are
 accumulated, while unsupported wire versions, unknown kinds, invalid variant tags, and trailing
 payload bytes are rejected, and the daemon validates every decoded request's bounds before dispatch.
@@ -564,8 +565,10 @@ mode merely because old cache rows are readable without daemon coordination.
 
 At startup, the GUI connects to the configured local endpoint and completes the version handshake and
 bulk settings snapshot before constructing its operational workspace. If the daemon is absent,
-unresponsive, or protocol-incompatible, the bootstrap path attempts the configured safe start or
-restart mechanism. A version-mismatch restart is graceful: the daemon first stops admitting commands,
+unresponsive, or from another build, the bootstrap path attempts the configured safe start or
+restart mechanism. Only a starting GUI replaces a daemon from another build; a reconnecting GUI
+reports the mismatch instead, so an old and a new GUI never take turns replacing each other's daemon.
+A replacement is graceful: the daemon first stops admitting commands,
 finishes or safely classifies active transactions and dispatched operations, closes the cache, and
 only then exits. The GUI never kills a daemon during a cache transaction merely to accelerate startup.
 
@@ -1045,7 +1048,7 @@ The split requires deterministic tests for:
 - model replacement with selection callbacks suppressed until stable IDs are restored;
 - reconnect with the same and a different daemon instance and with unchanged versus changed SQLite
   `data_version`;
-- graceful recovery from a protocol-incompatible daemon;
+- graceful recovery from a daemon of another build;
 - cache migration and cache-file replacement while a GUI is connected and actively reading;
 - an unresponsive GUI during a required cache-access barrier;
 - settings bulk snapshot, update, stale-revision rejection, and migration failure;
