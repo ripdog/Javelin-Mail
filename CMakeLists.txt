@@ -1325,6 +1325,20 @@ foreach(daemon_source IN LISTS javelin_daemon_core_sources)
     endif()
 endforeach()
 
+# The exact build identity: the GUI and daemon refuse to talk across builds, so every commit and
+# every dirty tree gets its own revision.
+set(JAVELIN_BUILD_REVISION_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/BuildRevision.h")
+add_custom_target(javelin_build_revision
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+        -DVERSION=${PROJECT_VERSION}
+        -DOUTPUT=${JAVELIN_BUILD_REVISION_HEADER}
+        -P ${PROJECT_SOURCE_DIR}/cmake/BuildRevision.cmake
+    BYPRODUCTS ${JAVELIN_BUILD_REVISION_HEADER}
+    COMMENT "Recording the build revision"
+    VERBATIM
+)
+
 qt_add_executable(javelind
     src/daemon/main.cpp
 )
@@ -1335,6 +1349,8 @@ target_link_libraries(javelind
         KF6::I18n
 )
 target_compile_definitions(javelind PRIVATE JAVELIN_APP_VERSION="${PROJECT_VERSION}")
+target_include_directories(javelind PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_dependencies(javelind javelin_build_revision)
 target_compile_options(javelind PRIVATE -fexceptions)
 javelin_set_project_warnings(javelind)
 javelin_enable_static_analysis(javelind)
@@ -1430,6 +1446,8 @@ target_compile_definitions(javelin PRIVATE
     JAVELIN_APP_VERSION="${PROJECT_VERSION}"
     JAVELIN_INSTALL_BINDIR="${JAVELIN_INSTALL_BINDIR_ABSOLUTE}"
 )
+target_include_directories(javelin PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_dependencies(javelin javelin_build_revision)
 target_compile_options(javelin PRIVATE -fexceptions)
 javelin_set_project_warnings(javelin)
 javelin_enable_static_analysis(javelin)

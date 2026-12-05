@@ -1,3 +1,4 @@
+#include "BuildRevision.h"
 #include "app/AccountRefreshApplicationPorts.h"
 #include "app/LogStore.h"
 #include "app/MessageNavigationPort.h"
@@ -312,7 +313,7 @@ int main(int argc, char* argv[])
         .limits = {},
         .expectedBuild =
             javelin::protocol::BuildIdentity{.application = QStringLiteral("Javelin-Mail"),
-                                             .revision = QStringLiteral(JAVELIN_APP_VERSION)},
+                                             .revision = QStringLiteral(JAVELIN_BUILD_REVISION)},
         .maximumQueuedFrames = 1,
         .maximumQueuedBytes = 4096,
         .responseTimeoutMilliseconds = 100,
@@ -458,7 +459,7 @@ int main(int argc, char* argv[])
          .daemonExecutable =
              QDir{QCoreApplication::applicationDirPath()}.filePath(QStringLiteral("javelind")),
          .build = {.application = QStringLiteral("Javelin-Mail"),
-                   .revision = QStringLiteral(JAVELIN_APP_VERSION)},
+                   .revision = QStringLiteral(JAVELIN_BUILD_REVISION)},
          .startTimeoutMilliseconds = 5000,
          .startDaemonIfMissing = false}};
 

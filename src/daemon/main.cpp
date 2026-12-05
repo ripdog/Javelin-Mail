@@ -1,3 +1,4 @@
+#include "BuildRevision.h"
 #include "app/LogStore.h"
 #include "app/PerformanceMetrics.h"
 #include "daemon/DaemonProcess.h"
@@ -89,7 +90,7 @@ int main(int argc, char* argv[])
                    .responseTimeoutMilliseconds = 5000,
                    .enforcePeerCredentials = true},
         .build = {.application = QStringLiteral("Javelin-Mail"),
-                  .revision = QStringLiteral(JAVELIN_APP_VERSION)},
+                  .revision = QStringLiteral(JAVELIN_BUILD_REVISION)},
         .guiExecutable =
             QDir{QCoreApplication::applicationDirPath()}.filePath(QStringLiteral("javelin")),
         .cacheRootPath = {},
