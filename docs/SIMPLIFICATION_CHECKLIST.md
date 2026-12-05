@@ -29,11 +29,18 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 
 ## 2. JMAP method layer: generic request/response templates (~3–5k lines)
 
-- [ ] Generic `GetResponse<T>`, `ChangesResponse`, `SetResponse<Created, Error>`, and
-      `QueryResponse`, parsed directly with Glaze.
-- [ ] Remove the 106 `Raw*` mirror structs and their copy functions, keeping raw JSON only where
-      complete JSContact/JSCalendar documents must be preserved.
-- [ ] Replace per-type `MethodResponseTraits` specializations with the generic templates.
+- [x] Remove the `glz::meta` specializations that only restate a struct's members (≈120 across
+      the method, session, push, contacts, and Sieve code); Glaze reflection produces the same
+      JSON. Net ≈ −890 lines.
+- [x] Mail `/set` responses: one `RawSetResponse<Created, State>` with the public `SetError`,
+      `EmailSetCreated`, and `EmailSubmissionCreated` parsed directly. Net ≈ −260 lines.
+- [x] Mail `/get` and `/changes`: one `RawGetResponse<Item>`; Identity and Email changes derive
+      from `ChangesResponse` and parse it directly.
+- [ ] Calendar `/set`: needs a Glaze reader for `CalendarSetErrorType` with an unknown fallback
+      before it can share the template; small gain.
+- [ ] Request mirrors (`Raw*SetRequest` and friends) omit empty maps, while the public requests
+      would send `{}`; serializing the public types directly changes wire JSON, so leave them
+      unless the wire change is accepted.
 
 ## 3. One mutation journal and generic object undo (~4.6k → ~1.5k, plus ~1.5–2k in undo)
 
