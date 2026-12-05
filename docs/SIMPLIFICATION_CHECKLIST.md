@@ -37,12 +37,21 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 
 ## 3. One mutation journal and generic object undo (~4.6k → ~1.5k, plus ~1.5–2k in undo)
 
-- [ ] `TypedMutationJournal<Traits>` over `MutationJournalRepository`: Glaze-serialized
-      before/after snapshots; each domain supplies only cache projection and removal.
-- [ ] Port the Identity, Sieve, Contact, AddressBook, Calendar, Draft, and Mailbox journals.
-- [ ] Generic object history executor (reverse change, guarded by the "after" state of the changed
-      properties) for Identity, Sieve, Contact, AddressBook, and Calendar. Mail patch and
-      cross-account transfer undo stay specific.
+- [x] One journal codec: `jmap/sync/TypedMutationRecord.h` converts typed records to and from the
+      shared journal row, lists, and bulk-transitions them; each domain gives only its data type,
+      mutation kind, and a Glaze field list. Stored payload keys are unchanged (pinned by a test).
+      Net ≈ −780 lines.
+- [x] Ported Identity, Sieve, ContactCard, AddressBook, and CalendarEvent.
+- [ ] Mailbox journal: its hand-written QJson payload stores numbers as quoted strings and
+      `domain::Mailbox` already has a JMAP-shaped Glaze meta, so porting it changes the stored
+      format of pending mutations. Do it together with item 6 (migration baseline). Draft and
+      Email already use Glaze with mixed-kind payloads and gain little.
+- [x] Shared history result helpers (`historyConflict`, `historyFailure`, `historySuccess`).
+      Net ≈ −160 lines.
+- [x] Generic object history executor: evaluated and rejected. The five executors share a loop
+      shape, but their matching, normalization, and request building differ (contact UID matching,
+      address-book membership remapping, Sieve activation, calendar parsing); a generic version
+      would be a set of hooks no shorter than the code it replaces.
 
 ## 4. One durable mail-job pipeline for transfer, import, and export (~4–6k lines)
 
