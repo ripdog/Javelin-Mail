@@ -97,9 +97,9 @@ namespace javelin::app
         static std::variant<typename Action::Request, CommandReply>
         decode(Dispatcher& dispatcher, const CommandId& id, const RemoteActionCommand& command)
         {
-            auto decoded = remote::decodeVersionedTuple<Action::requestSchemaVersion,
-                                                        typename Action::Request>(command.payload);
-            if (const auto* error = std::get_if<remote::CodecError>(&decoded))
+            auto decoded = javelin::protocol::wire::decodeVersionedTuple<
+                Action::requestSchemaVersion, typename Action::Request>(command.payload);
+            if (const auto* error = std::get_if<javelin::protocol::wire::CodecError>(&decoded))
                 return dispatcher.reject(id, error->message);
             auto arguments = std::get<typename Action::Request>(std::move(decoded));
             QString hydrationError;

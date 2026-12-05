@@ -80,12 +80,11 @@ namespace javelin::protocol
                       std::size_t maximumFrameBytes = BoundaryLimits{}.maximumFrameBytes);
 
     [[nodiscard]] std::variant<QByteArray, SocketFrameError>
-    encodeActivationRoute(const ActivationRoute& route, const BoundaryLimits& limits = {});
+    encodeActivationRoute(const ActivationRoute& route);
     [[nodiscard]] std::variant<ActivationRoute, SocketFrameError>
-    decodeActivationRoute(const QByteArray& payload, const BoundaryLimits& limits = {});
+    decodeActivationRoute(const QByteArray& payload);
     [[nodiscard]] std::variant<QByteArray, SocketFrameError>
-    encodeActivationReply(const std::optional<BoundaryError>& error,
-                          const BoundaryLimits& limits = {});
+    encodeActivationReply(const std::optional<BoundaryError>& error);
     [[nodiscard]] std::variant<std::optional<BoundaryError>, SocketFrameError>
-    decodeActivationReply(const QByteArray& payload, const BoundaryLimits& limits = {});
+    decodeActivationReply(const QByteArray& payload);
 } // namespace javelin::protocol

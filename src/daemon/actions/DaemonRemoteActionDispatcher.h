@@ -3,9 +3,9 @@
 #include "app/AccountConnectionSettings.h"
 #include "app/OnboardingTypes.h"
 #include "app/RemoteActionTypes.h"
-#include "app/RemoteCodec.h"
 #include "protocol/ActionContract.h"
 #include "protocol/BoundaryEventContract.h"
+#include "protocol/WireCodec.h"
 #include "protocol/actions/ActionCatalog.h"
 
 #include <QCoroTask>
@@ -82,9 +82,9 @@ namespace javelin::app
         dispatchDecoded(const javelin::protocol::CommandId& id,
                         const javelin::protocol::RemoteActionCommand& command, Apply&& apply)
         {
-            auto decoded = remote::decodeVersionedTuple<Action::requestSchemaVersion,
-                                                        typename Action::Request>(command.payload);
-            if (const auto* error = std::get_if<remote::CodecError>(&decoded))
+            auto decoded = javelin::protocol::wire::decodeVersionedTuple<
+                Action::requestSchemaVersion, typename Action::Request>(command.payload);
+            if (const auto* error = std::get_if<javelin::protocol::wire::CodecError>(&decoded))
                 return reject(id, error->message);
             return std::apply(std::forward<Apply>(apply),
                               std::get<typename Action::Request>(std::move(decoded)));
@@ -96,8 +96,9 @@ namespace javelin::app
         {
             static_assert(Action::admission ==
                           javelin::protocol::actions::AdmissionSemantics::Immediate);
-            auto encoded = remote::encodeVersioned<Action::resultSchemaVersion>(value);
-            if (const auto* error = std::get_if<remote::CodecError>(&encoded))
+            auto encoded =
+                javelin::protocol::wire::encodeVersioned<Action::resultSchemaVersion>(value);
+            if (const auto* error = std::get_if<javelin::protocol::wire::CodecError>(&encoded))
                 return reject(id, error->message);
             return acceptImmediate(id, Action::id, std::get<QByteArray>(std::move(encoded)));
         }
@@ -126,9 +127,10 @@ namespace javelin::app
                         std::move(task), this,
                         [this, operation](Action::Result result)
                         {
-                            auto encoded =
-                                remote::encodeVersioned<Action::resultSchemaVersion>(result);
-                            if (const auto* error = std::get_if<remote::CodecError>(&encoded))
+                            auto encoded = javelin::protocol::wire::encodeVersioned<
+                                Action::resultSchemaVersion>(result);
+                            if (const auto* error =
+                                    std::get_if<javelin::protocol::wire::CodecError>(&encoded))
                                 fail(operation, error->message);
                             else
                                 complete(operation, std::get<QByteArray>(std::move(encoded)));

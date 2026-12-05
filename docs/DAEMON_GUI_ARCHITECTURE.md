@@ -456,11 +456,16 @@ The socket implementation uses a fixed 24-byte big-endian `JVIP` frame header:
 - bytes 12-15: payload byte length;
 - bytes 16-23: request/reply correlation number.
 
-The payload is encoded with Qt 6.6 `QDataStream` in big-endian mode, but only through the explicit
-typed protocol codecs. It contains no Qt object pointers, C++ addresses, raw JMAP JSON, credentials,
-or mutable SQLite values. The configured maximum frame size includes the 24-byte header; partial
-frames are accumulated, while unsupported wire versions, unknown kinds, invalid enum/variant tags,
-trailing payload bytes, and over-limit values are rejected before dispatch.
+Payloads are Qt 6.6 big-endian `QDataStream` data. Messages exchanged before build compatibility
+is known (`HELLO`, its `READY` or rejection reply, protocol errors, and the activation header and
+reply) keep a frozen byte layout, so a peer from another build always receives a typed
+incompatibility rather than a decoding failure. Every later message is encoded by the generic
+`protocol/WireCodec.h` from the shared contract types, because a successful handshake proves both
+peers use the same protocol version; changing any contract type therefore requires a protocol version
+change. Payloads contain no Qt object pointers, C++ addresses, raw JMAP JSON, credentials, or mutable
+SQLite values. The configured maximum frame size includes the 24-byte header; partial frames are
+accumulated, while unsupported wire versions, unknown kinds, invalid variant tags, and trailing
+payload bytes are rejected, and the daemon validates every decoded request's bounds before dispatch.
 
 The connection also has explicit queue and coalescing policy. Command replies, settings replies,
 cache-access barriers, and activation requests are lossless and ordered. Cache invalidations merge

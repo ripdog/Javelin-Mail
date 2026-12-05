@@ -196,7 +196,7 @@ namespace javelin::protocol
                             QStringLiteral("boundary event correlation is non-zero"));
                 return;
             }
-            const auto event = decodeBoundaryEvent(frame.payload, m_options.limits);
+            const auto event = decodeBoundaryEvent(frame.payload);
             if (auto* error = std::get_if<SocketFrameError>(&event))
             {
                 clearSocket(SocketDisconnectReason::ProtocolViolation, error->detail);
@@ -217,7 +217,7 @@ namespace javelin::protocol
         }
         if (frame.kind == SocketFrameKind::ProtocolError)
         {
-            const auto error = decodeProtocolError(frame.payload, m_options.limits);
+            const auto error = decodeProtocolError(frame.payload);
             if (auto* frameError = std::get_if<SocketFrameError>(&error))
             {
                 clearSocket(SocketDisconnectReason::ProtocolViolation, frameError->detail);
@@ -624,7 +624,7 @@ namespace javelin::protocol
     CommandReply SocketDaemonClient::submitCommand(CommandRequest request)
     {
         const auto id = request.id;
-        const auto encoded = encodeClientRequest(ClientRequest{request}, m_options.limits);
+        const auto encoded = encodeClientRequest(ClientRequest{request});
         if (auto* error = std::get_if<SocketFrameError>(&encoded))
             return CommandRejected{
                 .id = id,
@@ -635,8 +635,7 @@ namespace javelin::protocol
                                           SocketFrameKind::CommandReplyFrame);
         if (auto* error = std::get_if<SocketTransportError>(&result))
             return CommandRejected{.id = id, .error = boundaryError(*error)};
-        const auto reply =
-            decodeCommandReply(std::get<ReceivedFrame>(result).payload, m_options.limits);
+        const auto reply = decodeCommandReply(std::get<ReceivedFrame>(result).payload);
         if (auto* error = std::get_if<SocketFrameError>(&reply))
             return CommandRejected{
                 .id = id,
@@ -657,7 +656,7 @@ namespace javelin::protocol
             promise->finish();
         };
 
-        const auto encoded = encodeClientRequest(ClientRequest{request}, m_options.limits);
+        const auto encoded = encodeClientRequest(ClientRequest{request});
         if (auto* error = std::get_if<SocketFrameError>(&encoded))
         {
             complete(CommandRejected{.id = id,
@@ -678,8 +677,7 @@ namespace javelin::protocol
                         complete(CommandRejected{.id = id, .error = boundaryError(*error)});
                         return;
                     }
-                    const auto reply = decodeCommandReply(std::get<ReceivedFrame>(result).payload,
-                                                          m_options.limits);
+                    const auto reply = decodeCommandReply(std::get<ReceivedFrame>(result).payload);
                     if (const auto* error = std::get_if<SocketFrameError>(&reply))
                     {
                         complete(
@@ -700,7 +698,7 @@ namespace javelin::protocol
     MaterializationReply SocketDaemonClient::requestMaterialization(MaterializationRequest request)
     {
         const auto id = request.id;
-        const auto encoded = encodeClientRequest(ClientRequest{request}, m_options.limits);
+        const auto encoded = encodeClientRequest(ClientRequest{request});
         if (auto* error = std::get_if<SocketFrameError>(&encoded))
             return MaterializationRejected{
                 .id = id,
@@ -711,8 +709,7 @@ namespace javelin::protocol
                                           SocketFrameKind::MaterializationReplyFrame);
         if (auto* error = std::get_if<SocketTransportError>(&result))
             return MaterializationRejected{.id = id, .error = boundaryError(*error)};
-        const auto reply =
-            decodeMaterializationReply(std::get<ReceivedFrame>(result).payload, m_options.limits);
+        const auto reply = decodeMaterializationReply(std::get<ReceivedFrame>(result).payload);
         if (auto* error = std::get_if<SocketFrameError>(&reply))
             return MaterializationRejected{
                 .id = id,
@@ -723,8 +720,8 @@ namespace javelin::protocol
 
     void SocketDaemonClient::cancelMaterializationScope(const ScopeId scope)
     {
-        const auto encoded = encodeClientRequest(
-            ClientRequest{CancelMaterializationScopeRequest{.scope = scope}}, m_options.limits);
+        const auto encoded =
+            encodeClientRequest(ClientRequest{CancelMaterializationScopeRequest{.scope = scope}});
         if (auto* error = std::get_if<SocketFrameError>(&encoded))
         {
             m_lastError = SocketTransportError{.reason = SocketDisconnectReason::ProtocolViolation,
@@ -736,8 +733,7 @@ namespace javelin::protocol
                                     SocketFrameKind::CancelMaterializationScopeReply);
         if (std::holds_alternative<SocketTransportError>(result))
             return;
-        const auto reply =
-            decodeOptionalError(std::get<ReceivedFrame>(result).payload, m_options.limits);
+        const auto reply = decodeOptionalError(std::get<ReceivedFrame>(result).payload);
         if (auto* error = std::get_if<SocketFrameError>(&reply))
             m_lastError = SocketTransportError{.reason = SocketDisconnectReason::ProtocolViolation,
                                                .detail = error->detail};
@@ -745,8 +741,7 @@ namespace javelin::protocol
 
     SettingsReadReply SocketDaemonClient::getSettings()
     {
-        const auto encoded =
-            encodeClientRequest(ClientRequest{GetSettingsRequest{}}, m_options.limits);
+        const auto encoded = encodeClientRequest(ClientRequest{GetSettingsRequest{}});
         if (auto* error = std::get_if<SocketFrameError>(&encoded))
             return SettingsReadRejected{
                 .error = boundaryError(SocketTransportError{
@@ -756,8 +751,7 @@ namespace javelin::protocol
                                     SocketFrameKind::SettingsReadReplyFrame);
         if (auto* error = std::get_if<SocketTransportError>(&result))
             return SettingsReadRejected{.error = boundaryError(*error)};
-        const auto reply =
-            decodeSettingsReadReply(std::get<ReceivedFrame>(result).payload, m_options.limits);
+        const auto reply = decodeSettingsReadReply(std::get<ReceivedFrame>(result).payload);
         if (auto* error = std::get_if<SocketFrameError>(&reply))
             return SettingsReadRejected{
                 .error = boundaryError(SocketTransportError{
@@ -768,7 +762,7 @@ namespace javelin::protocol
     SettingsUpdateReply SocketDaemonClient::updateSettings(UpdateSettingsRequest request)
     {
         const auto baseRevision = request.baseRevision;
-        const auto encoded = encodeClientRequest(ClientRequest{request}, m_options.limits);
+        const auto encoded = encodeClientRequest(ClientRequest{request});
         if (auto* error = std::get_if<SocketFrameError>(&encoded))
             return SettingsUpdateRejected{
                 .currentRevision = baseRevision,
@@ -780,8 +774,7 @@ namespace javelin::protocol
         if (auto* error = std::get_if<SocketTransportError>(&result))
             return SettingsUpdateRejected{.currentRevision = baseRevision,
                                           .error = boundaryError(*error)};
-        const auto reply =
-            decodeSettingsUpdateReply(std::get<ReceivedFrame>(result).payload, m_options.limits);
+        const auto reply = decodeSettingsUpdateReply(std::get<ReceivedFrame>(result).payload);
         if (auto* error = std::get_if<SocketFrameError>(&reply))
             return SettingsUpdateRejected{
                 .currentRevision = baseRevision,
@@ -792,7 +785,7 @@ namespace javelin::protocol
 
     HandshakeReply SocketDaemonClient::hello(HelloRequest request)
     {
-        const auto encoded = encodeClientRequest(ClientRequest{request}, m_options.limits);
+        const auto encoded = encodeClientRequest(ClientRequest{request});
         if (auto* error = std::get_if<SocketFrameError>(&encoded))
             return HandshakeRejected{
                 .error = boundaryError(SocketTransportError{
@@ -802,8 +795,7 @@ namespace javelin::protocol
                           std::get<EncodedPayload>(encoded).payload, SocketFrameKind::HelloReply);
         if (auto* error = std::get_if<SocketTransportError>(&result))
             return HandshakeRejected{.error = boundaryError(*error)};
-        const auto reply =
-            decodeHandshakeReply(std::get<ReceivedFrame>(result).payload, m_options.limits);
+        const auto reply = decodeHandshakeReply(std::get<ReceivedFrame>(result).payload);
         if (auto* error = std::get_if<SocketFrameError>(&reply))
             return HandshakeRejected{
                 .error = boundaryError(SocketTransportError{
@@ -820,7 +812,7 @@ namespace javelin::protocol
 
     std::optional<BoundaryError> SocketDaemonClient::ping()
     {
-        const auto encoded = encodeClientRequest(ClientRequest{PingRequest{}}, m_options.limits);
+        const auto encoded = encodeClientRequest(ClientRequest{PingRequest{}});
         if (auto* error = std::get_if<SocketFrameError>(&encoded))
             return boundaryError(SocketTransportError{
                 .reason = SocketDisconnectReason::ProtocolViolation, .detail = error->detail});
@@ -829,8 +821,7 @@ namespace javelin::protocol
                     std::get<EncodedPayload>(encoded).payload, SocketFrameKind::PingReply);
         if (auto* error = std::get_if<SocketTransportError>(&result))
             return boundaryError(*error);
-        const auto reply =
-            decodeOptionalError(std::get<ReceivedFrame>(result).payload, m_options.limits);
+        const auto reply = decodeOptionalError(std::get<ReceivedFrame>(result).payload);
         if (auto* error = std::get_if<SocketFrameError>(&reply))
             return boundaryError(SocketTransportError{
                 .reason = SocketDisconnectReason::ProtocolViolation, .detail = error->detail});
@@ -843,8 +834,7 @@ namespace javelin::protocol
                                     SocketFrameKind::ReadyForActivationReply);
         if (auto* error = std::get_if<SocketTransportError>(&result))
             return boundaryError(*error);
-        const auto reply =
-            decodeOptionalError(std::get<ReceivedFrame>(result).payload, m_options.limits);
+        const auto reply = decodeOptionalError(std::get<ReceivedFrame>(result).payload);
         if (auto* error = std::get_if<SocketFrameError>(&reply))
             return boundaryError(SocketTransportError{
                 .reason = SocketDisconnectReason::ProtocolViolation, .detail = error->detail});
@@ -854,7 +844,7 @@ namespace javelin::protocol
     std::optional<BoundaryError> SocketDaemonClient::acknowledgeCacheAccessSuspended(
         CacheAccessSuspendedAcknowledgement acknowledgement)
     {
-        const auto encoded = encodeClientRequest(ClientRequest{acknowledgement}, m_options.limits);
+        const auto encoded = encodeClientRequest(ClientRequest{acknowledgement});
         if (auto* error = std::get_if<SocketFrameError>(&encoded))
             return boundaryError(SocketTransportError{
                 .reason = SocketDisconnectReason::ProtocolViolation, .detail = error->detail});
@@ -863,8 +853,7 @@ namespace javelin::protocol
                                     SocketFrameKind::CacheAccessSuspendedReply);
         if (auto* error = std::get_if<SocketTransportError>(&result))
             return boundaryError(*error);
-        const auto reply =
-            decodeOptionalError(std::get<ReceivedFrame>(result).payload, m_options.limits);
+        const auto reply = decodeOptionalError(std::get<ReceivedFrame>(result).payload);
         if (auto* error = std::get_if<SocketFrameError>(&reply))
             return boundaryError(SocketTransportError{
                 .reason = SocketDisconnectReason::ProtocolViolation, .detail = error->detail});

@@ -1,5 +1,5 @@
 #include "jmap/auth/AccountOnboardingService.h"
-#include "app/RemoteCodec.h"
+#include "protocol/WireCodec.h"
 
 #include <QCoroTask>
 
@@ -340,9 +340,9 @@ TEST_CASE("OAuth revocation request survives the daemon boundary", "[jmap][auth]
         .registrationAccessToken = QStringLiteral("registration-token"),
     };
 
-    const auto encoded = javelin::app::remote::encode(request);
+    const auto encoded = javelin::protocol::wire::encode(request);
     REQUIRE(std::holds_alternative<QByteArray>(encoded));
-    const auto decoded = javelin::app::remote::decodeValue<javelin::app::OAuthRevocationRequest>(
+    const auto decoded = javelin::protocol::wire::decodeValue<javelin::app::OAuthRevocationRequest>(
         std::get<QByteArray>(encoded));
     REQUIRE(std::holds_alternative<javelin::app::OAuthRevocationRequest>(decoded));
     const auto& restored = std::get<javelin::app::OAuthRevocationRequest>(decoded);
@@ -358,9 +358,9 @@ TEST_CASE("OAuth cancellation request survives the daemon boundary", "[jmap][aut
 {
     const javelin::app::OAuthCancelRequest request{.flowId = QStringLiteral("flow-id")};
 
-    const auto encoded = javelin::app::remote::encode(request);
+    const auto encoded = javelin::protocol::wire::encode(request);
     REQUIRE(std::holds_alternative<QByteArray>(encoded));
-    const auto decoded = javelin::app::remote::decodeValue<javelin::app::OAuthCancelRequest>(
+    const auto decoded = javelin::protocol::wire::decodeValue<javelin::app::OAuthCancelRequest>(
         std::get<QByteArray>(encoded));
     REQUIRE(std::holds_alternative<javelin::app::OAuthCancelRequest>(decoded));
     CHECK(std::get<javelin::app::OAuthCancelRequest>(decoded).flowId == request.flowId);
@@ -550,9 +550,9 @@ TEST_CASE("OAuth start callback identity survives the daemon boundary", "[jmap][
         .callbackState = QStringLiteral("callback-state"),
     };
 
-    const auto encoded = javelin::app::remote::encode(result);
+    const auto encoded = javelin::protocol::wire::encode(result);
     REQUIRE(std::holds_alternative<QByteArray>(encoded));
-    const auto decoded = javelin::app::remote::decodeValue<javelin::app::OAuthStartResult>(
+    const auto decoded = javelin::protocol::wire::decodeValue<javelin::app::OAuthStartResult>(
         std::get<QByteArray>(encoded));
     REQUIRE(std::holds_alternative<javelin::app::OAuthStartResult>(decoded));
     const auto& restored = std::get<javelin::app::OAuthStartResult>(decoded);
@@ -579,9 +579,9 @@ TEST_CASE("OAuth discovery resource survives the daemon boundary", "[jmap][auth]
         .features = {},
     };
 
-    const auto encoded = javelin::app::remote::encode(result);
+    const auto encoded = javelin::protocol::wire::encode(result);
     REQUIRE(std::holds_alternative<QByteArray>(encoded));
-    const auto decoded = javelin::app::remote::decodeValue<javelin::app::AccountDiscoveryResult>(
+    const auto decoded = javelin::protocol::wire::decodeValue<javelin::app::AccountDiscoveryResult>(
         std::get<QByteArray>(encoded));
     REQUIRE(std::holds_alternative<javelin::app::AccountDiscoveryResult>(decoded));
     const auto& restored = std::get<javelin::app::AccountDiscoveryResult>(decoded);
@@ -599,9 +599,9 @@ TEST_CASE("OAuth browser callback identity survives the daemon boundary",
         .issuer = QStringLiteral("https://mail.example.com"),
     };
 
-    const auto encoded = javelin::app::remote::encode(request);
+    const auto encoded = javelin::protocol::wire::encode(request);
     REQUIRE(std::holds_alternative<QByteArray>(encoded));
-    const auto decoded = javelin::app::remote::decodeValue<javelin::app::OAuthFinishRequest>(
+    const auto decoded = javelin::protocol::wire::decodeValue<javelin::app::OAuthFinishRequest>(
         std::get<QByteArray>(encoded));
     REQUIRE(std::holds_alternative<javelin::app::OAuthFinishRequest>(decoded));
     const auto& restored = std::get<javelin::app::OAuthFinishRequest>(decoded);
@@ -633,10 +633,10 @@ TEST_CASE("OAuth authentication credentials survive the daemon boundary",
         .transportSecurity = javelin::jmap::api::TransportSecurity::AllowUnencrypted,
     };
 
-    const auto encoded = javelin::app::remote::encode(result);
+    const auto encoded = javelin::protocol::wire::encode(result);
     REQUIRE(std::holds_alternative<QByteArray>(encoded));
     const auto decoded =
-        javelin::app::remote::decodeValue<javelin::app::AccountAuthenticationResult>(
+        javelin::protocol::wire::decodeValue<javelin::app::AccountAuthenticationResult>(
             std::get<QByteArray>(encoded));
     REQUIRE(std::holds_alternative<javelin::app::AccountAuthenticationResult>(decoded));
     const auto& restored = std::get<javelin::app::AccountAuthenticationResult>(decoded);

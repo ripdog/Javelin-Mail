@@ -216,12 +216,11 @@ namespace javelin::protocol
             }
             enqueueReply(SocketFrameKind::ReadyForActivationReply,
                          encodeOptionalError(SocketFrameKind::ReadyForActivationReply,
-                                             m_handler.handleGuiReadyForActivation(),
-                                             m_options.limits));
+                                             m_handler.handleGuiReadyForActivation()));
             return;
         }
 
-        auto decoded = decodeClientRequest(frame.kind, frame.payload, m_options.limits);
+        auto decoded = decodeClientRequest(frame.kind, frame.payload);
         if (auto* error = std::get_if<SocketFrameError>(&decoded))
         {
             sendProtocolError(frame.correlation, *error);
@@ -232,18 +231,16 @@ namespace javelin::protocol
         {
             if (const auto* command = std::get_if<CommandRequest>(&request))
             {
-                enqueueReply(SocketFrameKind::CommandReplyFrame,
-                             encodeCommandReply(CommandRejected{.id = command->id, .error = *error},
-                                                m_options.limits));
+                enqueueReply(
+                    SocketFrameKind::CommandReplyFrame,
+                    encodeCommandReply(CommandRejected{.id = command->id, .error = *error}));
                 return;
             }
             if (const auto* materialization = std::get_if<MaterializationRequest>(&request))
             {
-                enqueueReply(
-                    SocketFrameKind::MaterializationReplyFrame,
-                    encodeMaterializationReply(
-                        MaterializationRejected{.id = materialization->id, .error = *error},
-                        m_options.limits));
+                enqueueReply(SocketFrameKind::MaterializationReplyFrame,
+                             encodeMaterializationReply(MaterializationRejected{
+                                 .id = materialization->id, .error = *error}));
                 return;
             }
             sendProtocolError(frame.correlation,
@@ -270,8 +267,7 @@ namespace javelin::protocol
                               .field = QStringLiteral("hello"),
                               .detail = QStringLiteral(
                                   "socket peer is not compatible with this daemon")}};
-                enqueueReply(SocketFrameKind::HelloReply,
-                             encodeHandshakeReply(rejected, m_options.limits));
+                enqueueReply(SocketFrameKind::HelloReply, encodeHandshakeReply(rejected));
                 return;
             }
             const auto reply = m_handler.handleHello(*hello);
@@ -286,8 +282,7 @@ namespace javelin::protocol
                     .reason = SocketDisconnectReason::IncompatiblePeer,
                     .detail = QStringLiteral("daemon rejected the socket handshake")};
             }
-            enqueueReply(SocketFrameKind::HelloReply,
-                         encodeHandshakeReply(reply, m_options.limits));
+            enqueueReply(SocketFrameKind::HelloReply, encodeHandshakeReply(reply));
             return;
         }
 
@@ -304,15 +299,13 @@ namespace javelin::protocol
                 using Request = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<Request, CommandRequest>)
                     enqueueReply(SocketFrameKind::CommandReplyFrame,
-                                 encodeCommandReply(m_handler.handleCommand(std::move(value)),
-                                                    m_options.limits));
+                                 encodeCommandReply(m_handler.handleCommand(std::move(value))));
                 else if constexpr (std::is_same_v<Request, MaterializationRequest>)
                 {
                     m_activeScopes.push_back(value.scope);
-                    enqueueReply(
-                        SocketFrameKind::MaterializationReplyFrame,
-                        encodeMaterializationReply(
-                            m_handler.handleMaterialization(std::move(value)), m_options.limits));
+                    enqueueReply(SocketFrameKind::MaterializationReplyFrame,
+                                 encodeMaterializationReply(
+                                     m_handler.handleMaterialization(std::move(value))));
                 }
                 else if constexpr (std::is_same_v<Request, CancelMaterializationScopeRequest>)
                 {
@@ -321,27 +314,23 @@ namespace javelin::protocol
                     enqueueReply(
                         SocketFrameKind::CancelMaterializationScopeReply,
                         encodeOptionalError(SocketFrameKind::CancelMaterializationScopeReply,
-                                            std::nullopt, m_options.limits));
+                                            std::nullopt));
                 }
                 else if constexpr (std::is_same_v<Request, GetSettingsRequest>)
                     enqueueReply(SocketFrameKind::SettingsReadReplyFrame,
-                                 encodeSettingsReadReply(m_handler.handleGetSettings(value),
-                                                         m_options.limits));
+                                 encodeSettingsReadReply(m_handler.handleGetSettings(value)));
                 else if constexpr (std::is_same_v<Request, UpdateSettingsRequest>)
-                    enqueueReply(
-                        SocketFrameKind::SettingsUpdateReplyFrame,
-                        encodeSettingsUpdateReply(m_handler.handleUpdateSettings(std::move(value)),
-                                                  m_options.limits));
+                    enqueueReply(SocketFrameKind::SettingsUpdateReplyFrame,
+                                 encodeSettingsUpdateReply(
+                                     m_handler.handleUpdateSettings(std::move(value))));
                 else if constexpr (std::is_same_v<Request, CacheAccessSuspendedAcknowledgement>)
                     enqueueReply(SocketFrameKind::CacheAccessSuspendedReply,
                                  encodeOptionalError(SocketFrameKind::CacheAccessSuspendedReply,
-                                                     m_handler.handleCacheAccessSuspended(value),
-                                                     m_options.limits));
+                                                     m_handler.handleCacheAccessSuspended(value)));
                 else if constexpr (std::is_same_v<Request, PingRequest>)
                     enqueueReply(SocketFrameKind::PingReply,
                                  encodeOptionalError(SocketFrameKind::PingReply,
-                                                     m_handler.handlePing(value),
-                                                     m_options.limits));
+                                                     m_handler.handlePing(value)));
             },
             std::move(request));
     }
@@ -349,7 +338,7 @@ namespace javelin::protocol
     void SocketDaemonEndpoint::sendProtocolError(const std::uint64_t correlation,
                                                  const SocketFrameError& error)
     {
-        const auto payload = encodeProtocolError(error, m_options.limits);
+        const auto payload = encodeProtocolError(error);
         if (std::holds_alternative<SocketFrameError>(payload))
             return;
         const auto frameData = encodeSocketFrame(SocketFrameKind::ProtocolError, correlation,
@@ -382,7 +371,7 @@ namespace javelin::protocol
 
     bool SocketDaemonEndpoint::enqueueEvent(const BoundaryEvent& event)
     {
-        const auto encoded = encodeBoundaryEvent(event, m_options.limits);
+        const auto encoded = encodeBoundaryEvent(event);
         if (std::holds_alternative<SocketFrameError>(encoded))
             return false;
         const auto frameData = encodeSocketFrame(SocketFrameKind::BoundaryEventFrame, 0,
@@ -415,7 +404,7 @@ namespace javelin::protocol
                         break;
                     auto candidate = *target;
                     mergeInvalidation(candidate, source, m_options.limits);
-                    const auto merged = encodeBoundaryEvent(candidate, m_options.limits);
+                    const auto merged = encodeBoundaryEvent(candidate);
                     if (std::holds_alternative<SocketFrameError>(merged))
                         break;
                     const auto mergedFrame =

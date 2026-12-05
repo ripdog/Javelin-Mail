@@ -25,7 +25,7 @@
 #include <variant>
 #include <vector>
 
-namespace javelin::app::remote
+namespace javelin::protocol::wire
 {
     constexpr qsizetype maximumPayloadBytes = 64 * 1024 * 1024;
     constexpr std::uint32_t maximumCollectionItems = 1'000'000;
@@ -325,8 +325,8 @@ namespace javelin::app::remote
         template <typename Value, std::size_t... Indices>
         bool writeAggregate(Writer& writer, const Value& value, std::index_sequence<Indices...>)
         {
-            constexpr auto names = glz::member_names<Value>;
-            auto fields = glz::to_tie(value);
+            [[maybe_unused]] constexpr auto names = glz::member_names<Value>;
+            [[maybe_unused]] auto fields = glz::to_tie(value);
             if (!writer.qtValue(static_cast<quint16>(1)) || !writer.count(sizeof...(Indices)))
                 return false;
             return ((write(writer, std::string{names[Indices]}) &&
@@ -774,7 +774,7 @@ namespace javelin::app::remote
             [[nodiscard]] static DecodeResult<std::tuple<Values...>>
             decode(const QByteArray& payload)
             {
-                return remote::decodeVersioned<SchemaVersion, Values...>(payload);
+                return javelin::protocol::wire::decodeVersioned<SchemaVersion, Values...>(payload);
             }
         };
     } // namespace detail
@@ -784,4 +784,4 @@ namespace javelin::app::remote
     {
         return detail::VersionedTupleDecoder<SchemaVersion, Tuple>::decode(payload);
     }
-} // namespace javelin::app::remote
+} // namespace javelin::protocol::wire

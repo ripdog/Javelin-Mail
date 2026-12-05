@@ -114,7 +114,7 @@ namespace javelin::protocol
             clearSocket();
             return;
         }
-        const auto request = decodeActivationRequest(frame->payload, m_options.limits);
+        const auto request = decodeActivationRequest(frame->payload);
         if (auto* error = std::get_if<SocketFrameError>(&request))
         {
             m_lastError = SocketTransportError{.reason = SocketDisconnectReason::ProtocolViolation,
@@ -144,9 +144,17 @@ namespace javelin::protocol
         }
         else
         {
-            activationError = m_handler.handleGuiActivation(requestValue.route);
+            auto route = decodeActivationRoute(requestValue.routePayload);
+            if (auto* error = std::get_if<SocketFrameError>(&route))
+            {
+                m_lastError = SocketTransportError{
+                    .reason = SocketDisconnectReason::ProtocolViolation, .detail = error->detail};
+                clearSocket();
+                return;
+            }
+            activationError = m_handler.handleGuiActivation(std::get<ActivationRoute>(route));
         }
-        const auto payload = encodeActivationReply(activationError, m_options.limits);
+        const auto payload = encodeActivationReply(activationError);
         if (auto* error = std::get_if<SocketFrameError>(&payload))
         {
             m_lastError = SocketTransportError{.reason = SocketDisconnectReason::ProtocolViolation,

@@ -28,54 +28,47 @@ namespace javelin::protocol::detail
     {
         ProtocolVersion protocol;
         BuildIdentity build;
-        ActivationRoute route;
+        /// The route follows the frozen header and is decoded only after the peer's protocol and
+        /// build are known to be compatible.
+        QByteArray routePayload;
     };
 
-    [[nodiscard]] EncodedPayloadResult encodeClientRequest(const ClientRequest& request,
-                                                           const BoundaryLimits& limits);
+    [[nodiscard]] EncodedPayloadResult encodeClientRequest(const ClientRequest& request);
     [[nodiscard]] std::variant<ClientRequest, SocketFrameError>
-    decodeClientRequest(SocketFrameKind kind, const QByteArray& payload,
-                        const BoundaryLimits& limits);
+    decodeClientRequest(SocketFrameKind kind, const QByteArray& payload);
 
-    [[nodiscard]] EncodedPayloadResult encodeHandshakeReply(const HandshakeReply& reply,
-                                                            const BoundaryLimits& limits);
-    [[nodiscard]] EncodedPayloadResult encodeCommandReply(const CommandReply& reply,
-                                                          const BoundaryLimits& limits);
-    [[nodiscard]] EncodedPayloadResult encodeMaterializationReply(const MaterializationReply& reply,
-                                                                  const BoundaryLimits& limits);
-    [[nodiscard]] EncodedPayloadResult encodeSettingsReadReply(const SettingsReadReply& reply,
-                                                               const BoundaryLimits& limits);
-    [[nodiscard]] EncodedPayloadResult encodeSettingsUpdateReply(const SettingsUpdateReply& reply,
-                                                                 const BoundaryLimits& limits);
+    [[nodiscard]] EncodedPayloadResult encodeHandshakeReply(const HandshakeReply& reply);
+    [[nodiscard]] EncodedPayloadResult encodeCommandReply(const CommandReply& reply);
     [[nodiscard]] EncodedPayloadResult
-    encodeOptionalError(SocketFrameKind kind, const std::optional<BoundaryError>& error,
-                        const BoundaryLimits& limits);
+    encodeMaterializationReply(const MaterializationReply& reply);
+    [[nodiscard]] EncodedPayloadResult encodeSettingsReadReply(const SettingsReadReply& reply);
+    [[nodiscard]] EncodedPayloadResult encodeSettingsUpdateReply(const SettingsUpdateReply& reply);
+    [[nodiscard]] EncodedPayloadResult
+    encodeOptionalError(SocketFrameKind kind, const std::optional<BoundaryError>& error);
 
     [[nodiscard]] std::variant<HandshakeReply, SocketFrameError>
-    decodeHandshakeReply(const QByteArray& payload, const BoundaryLimits& limits);
+    decodeHandshakeReply(const QByteArray& payload);
     [[nodiscard]] std::variant<CommandReply, SocketFrameError>
-    decodeCommandReply(const QByteArray& payload, const BoundaryLimits& limits);
+    decodeCommandReply(const QByteArray& payload);
     [[nodiscard]] std::variant<MaterializationReply, SocketFrameError>
-    decodeMaterializationReply(const QByteArray& payload, const BoundaryLimits& limits);
+    decodeMaterializationReply(const QByteArray& payload);
     [[nodiscard]] std::variant<SettingsReadReply, SocketFrameError>
-    decodeSettingsReadReply(const QByteArray& payload, const BoundaryLimits& limits);
+    decodeSettingsReadReply(const QByteArray& payload);
     [[nodiscard]] std::variant<SettingsUpdateReply, SocketFrameError>
-    decodeSettingsUpdateReply(const QByteArray& payload, const BoundaryLimits& limits);
+    decodeSettingsUpdateReply(const QByteArray& payload);
     [[nodiscard]] std::variant<std::optional<BoundaryError>, SocketFrameError>
-    decodeOptionalError(const QByteArray& payload, const BoundaryLimits& limits);
+    decodeOptionalError(const QByteArray& payload);
 
     [[nodiscard]] EncodedPayloadResult encodeActivationRequest(const SocketEndpointOptions& options,
                                                                const ActivationRoute& route);
     [[nodiscard]] std::variant<DecodedActivationRequest, SocketFrameError>
-    decodeActivationRequest(const QByteArray& payload, const BoundaryLimits& limits);
-    [[nodiscard]] EncodedPayloadResult encodeBoundaryEvent(const BoundaryEvent& event,
-                                                           const BoundaryLimits& limits);
+    decodeActivationRequest(const QByteArray& payload);
+    [[nodiscard]] EncodedPayloadResult encodeBoundaryEvent(const BoundaryEvent& event);
     [[nodiscard]] std::variant<BoundaryEvent, SocketFrameError>
-    decodeBoundaryEvent(const QByteArray& payload, const BoundaryLimits& limits);
+    decodeBoundaryEvent(const QByteArray& payload);
     [[nodiscard]] std::variant<SocketFrameError, std::optional<BoundaryError>>
-    decodeProtocolError(const QByteArray& payload, const BoundaryLimits& limits);
-    [[nodiscard]] EncodedPayloadResult encodeProtocolError(const SocketFrameError& error,
-                                                           const BoundaryLimits& limits);
+    decodeProtocolError(const QByteArray& payload);
+    [[nodiscard]] EncodedPayloadResult encodeProtocolError(const SocketFrameError& error);
 
     [[nodiscard]] std::optional<SocketTransportError>
     validateRuntimeDirectory(const SocketEndpointOptions& options);

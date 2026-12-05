@@ -1,4 +1,4 @@
-#include "app/RemoteCodec.h"
+#include "protocol/WireCodec.h"
 #include "app/DeveloperDiagnostics.h"
 #include "app/DeveloperMaintenance.h"
 #include "app/MailTransferCommandService.h"
@@ -59,11 +59,11 @@ TEST_CASE("remote codec round-trips nested typed values", "[app][remote-codec]")
         .delay = std::chrono::milliseconds{275},
     };
 
-    const auto encoded = javelin::app::remote::encode(fixture);
+    const auto encoded = javelin::protocol::wire::encode(fixture);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
 
-    const auto decoded = javelin::app::remote::decodeValue<CodecFixture>(*payload);
+    const auto decoded = javelin::protocol::wire::decodeValue<CodecFixture>(*payload);
     const auto* value = std::get_if<CodecFixture>(&decoded);
     REQUIRE(value != nullptr);
     CHECK(value->title == fixture.title);
@@ -77,12 +77,12 @@ TEST_CASE("remote codec round-trips nested typed values", "[app][remote-codec]")
 TEST_CASE("remote codec aggregate fields are keyed by name rather than source order",
           "[app][remote-codec][schema]")
 {
-    const auto encoded = javelin::app::remote::encode(
+    const auto encoded = javelin::protocol::wire::encode(
         OrderedFixture{.sequence = 7, .label = QStringLiteral("named")});
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
 
-    const auto decoded = javelin::app::remote::decodeValue<ReorderedFixture>(*payload);
+    const auto decoded = javelin::protocol::wire::decodeValue<ReorderedFixture>(*payload);
     const auto* value = std::get_if<ReorderedFixture>(&decoded);
     REQUIRE(value != nullptr);
     CHECK(value->sequence == 7);
@@ -103,10 +103,10 @@ TEST_CASE("remote codec round-trips cross-account mail transfer action payloads"
                       javelin::app::SelectedCollapsedThread{.threadId = "thread-2"}},
     };
     const auto encoded =
-        javelin::app::remote::encodeVersioned<Action::requestSchemaVersion>(intent);
+        javelin::protocol::wire::encodeVersioned<Action::requestSchemaVersion>(intent);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
-    const auto decoded = javelin::app::remote::decodeVersionedValue<
+    const auto decoded = javelin::protocol::wire::decodeVersionedValue<
         Action::requestSchemaVersion, javelin::app::CrossAccountMailTransferIntent>(*payload);
     const auto* value = std::get_if<javelin::app::CrossAccountMailTransferIntent>(&decoded);
     REQUIRE(value != nullptr);
@@ -133,10 +133,10 @@ TEST_CASE("remote codec round-trips cross-account mail transfer action payloads"
         .historyEntryId = std::optional<QString>{QStringLiteral("history-1")},
     };
     const auto resultEncoded =
-        javelin::app::remote::encodeVersioned<Action::resultSchemaVersion>(result);
+        javelin::protocol::wire::encodeVersioned<Action::resultSchemaVersion>(result);
     const auto* resultPayload = std::get_if<QByteArray>(&resultEncoded);
     REQUIRE(resultPayload != nullptr);
-    const auto resultDecoded = javelin::app::remote::decodeVersionedValue<
+    const auto resultDecoded = javelin::protocol::wire::decodeVersionedValue<
         Action::resultSchemaVersion, javelin::app::MailTransferExecutionResult>(*resultPayload);
     const auto* decodedResult =
         std::get_if<javelin::app::MailTransferExecutionResult>(&resultDecoded);
@@ -172,12 +172,11 @@ TEST_CASE("remote codec round-trips message save and bulk mail export payloads",
         .destinationPath = QStringLiteral("/tmp/Mail Save"),
     };
     const auto saveEncoded =
-        javelin::app::remote::encodeVersioned<SaveAction::requestSchemaVersion>(saveIntent);
+        javelin::protocol::wire::encodeVersioned<SaveAction::requestSchemaVersion>(saveIntent);
     const auto* savePayload = std::get_if<QByteArray>(&saveEncoded);
     REQUIRE(savePayload != nullptr);
-    const auto saveDecoded =
-        javelin::app::remote::decodeVersionedValue<SaveAction::requestSchemaVersion,
-                                                   javelin::app::SaveMessagesIntent>(*savePayload);
+    const auto saveDecoded = javelin::protocol::wire::decodeVersionedValue<
+        SaveAction::requestSchemaVersion, javelin::app::SaveMessagesIntent>(*savePayload);
     const auto* decodedSave = std::get_if<javelin::app::SaveMessagesIntent>(&saveDecoded);
     REQUIRE(decodedSave != nullptr);
     CHECK(decodedSave->accountId == saveIntent.accountId);
@@ -196,10 +195,10 @@ TEST_CASE("remote codec round-trips message save and bulk mail export payloads",
         .destinationPath = QStringLiteral("/tmp/Mail Save"),
     };
     const auto saveResultEncoded =
-        javelin::app::remote::encodeVersioned<SaveAction::resultSchemaVersion>(saveResult);
+        javelin::protocol::wire::encodeVersioned<SaveAction::resultSchemaVersion>(saveResult);
     const auto* saveResultPayload = std::get_if<QByteArray>(&saveResultEncoded);
     REQUIRE(saveResultPayload != nullptr);
-    const auto saveResultDecoded = javelin::app::remote::decodeVersionedValue<
+    const auto saveResultDecoded = javelin::protocol::wire::decodeVersionedValue<
         SaveAction::resultSchemaVersion, javelin::app::SaveMessagesResult>(*saveResultPayload);
     const auto* decodedSaveResult =
         std::get_if<javelin::app::SaveMessagesResult>(&saveResultDecoded);
@@ -216,12 +215,11 @@ TEST_CASE("remote codec round-trips message save and bulk mail export payloads",
         .destinationDirectory = QStringLiteral("/tmp/Account Export"),
     };
     const auto exportEncoded =
-        javelin::app::remote::encodeVersioned<ExportAction::requestSchemaVersion>(exportIntent);
+        javelin::protocol::wire::encodeVersioned<ExportAction::requestSchemaVersion>(exportIntent);
     const auto* exportPayload = std::get_if<QByteArray>(&exportEncoded);
     REQUIRE(exportPayload != nullptr);
-    const auto exportDecoded =
-        javelin::app::remote::decodeVersionedValue<ExportAction::requestSchemaVersion,
-                                                   javelin::app::MailExportIntent>(*exportPayload);
+    const auto exportDecoded = javelin::protocol::wire::decodeVersionedValue<
+        ExportAction::requestSchemaVersion, javelin::app::MailExportIntent>(*exportPayload);
     const auto* decodedExport = std::get_if<javelin::app::MailExportIntent>(&exportDecoded);
     REQUIRE(decodedExport != nullptr);
     CHECK(decodedExport->accountId == exportIntent.accountId);
@@ -235,12 +233,12 @@ TEST_CASE("remote codec round-trips message save and bulk mail export payloads",
         .jobId = "mail-export:export-operation",
     };
     const auto exportResultEncoded =
-        javelin::app::remote::encodeVersioned<ExportAction::resultSchemaVersion>(exportResult);
+        javelin::protocol::wire::encodeVersioned<ExportAction::resultSchemaVersion>(exportResult);
     const auto* exportResultPayload = std::get_if<QByteArray>(&exportResultEncoded);
     REQUIRE(exportResultPayload != nullptr);
     const auto exportResultDecoded =
-        javelin::app::remote::decodeVersionedValue<ExportAction::resultSchemaVersion,
-                                                   javelin::app::MailExportStartResult>(
+        javelin::protocol::wire::decodeVersionedValue<ExportAction::resultSchemaVersion,
+                                                      javelin::app::MailExportStartResult>(
             *exportResultPayload);
     const auto* decodedExportResult =
         std::get_if<javelin::app::MailExportStartResult>(&exportResultDecoded);
@@ -257,12 +255,11 @@ TEST_CASE("remote codec round-trips message save and bulk mail export payloads",
         .recreateHierarchy = false,
     };
     const auto importEncoded =
-        javelin::app::remote::encodeVersioned<ImportAction::requestSchemaVersion>(importIntent);
+        javelin::protocol::wire::encodeVersioned<ImportAction::requestSchemaVersion>(importIntent);
     const auto* importPayload = std::get_if<QByteArray>(&importEncoded);
     REQUIRE(importPayload != nullptr);
-    const auto importDecoded =
-        javelin::app::remote::decodeVersionedValue<ImportAction::requestSchemaVersion,
-                                                   javelin::app::MailImportIntent>(*importPayload);
+    const auto importDecoded = javelin::protocol::wire::decodeVersionedValue<
+        ImportAction::requestSchemaVersion, javelin::app::MailImportIntent>(*importPayload);
     const auto* decodedImport = std::get_if<javelin::app::MailImportIntent>(&importDecoded);
     REQUIRE(decodedImport != nullptr);
     CHECK(decodedImport->accountId == importIntent.accountId);
@@ -275,12 +272,12 @@ TEST_CASE("remote codec round-trips message save and bulk mail export payloads",
         .jobId = "mail-import:import-operation",
     };
     const auto importResultEncoded =
-        javelin::app::remote::encodeVersioned<ImportAction::resultSchemaVersion>(importResult);
+        javelin::protocol::wire::encodeVersioned<ImportAction::resultSchemaVersion>(importResult);
     const auto* importResultPayload = std::get_if<QByteArray>(&importResultEncoded);
     REQUIRE(importResultPayload != nullptr);
     const auto importResultDecoded =
-        javelin::app::remote::decodeVersionedValue<ImportAction::resultSchemaVersion,
-                                                   javelin::app::MailImportStartResult>(
+        javelin::protocol::wire::decodeVersionedValue<ImportAction::resultSchemaVersion,
+                                                      javelin::app::MailImportStartResult>(
             *importResultPayload);
     const auto* decodedImportResult =
         std::get_if<javelin::app::MailImportStartResult>(&importResultDecoded);
@@ -321,13 +318,12 @@ TEST_CASE("remote codec preserves calendar delete range materialization",
             },
     };
 
-    const auto encoded = javelin::app::remote::encodeVersioned<Action::requestSchemaVersion>(
+    const auto encoded = javelin::protocol::wire::encodeVersioned<Action::requestSchemaVersion>(
         std::string{"owner-account"}, command, javelin::app::undo::CommandOrigin::User);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
-    const auto decoded =
-        javelin::app::remote::decodeVersionedValue<Action::requestSchemaVersion, Action::Request>(
-            *payload);
+    const auto decoded = javelin::protocol::wire::decodeVersionedValue<Action::requestSchemaVersion,
+                                                                       Action::Request>(*payload);
     const auto* value = std::get_if<Action::Request>(&decoded);
     REQUIRE(value != nullptr);
     CHECK(std::get<0>(*value) == "owner-account");
@@ -346,25 +342,25 @@ TEST_CASE("remote codec preserves calendar delete range materialization",
 
 TEST_CASE("remote codec rejects unsupported action schema versions", "[app][remote-codec][schema]")
 {
-    const auto encoded = javelin::app::remote::encodeVersioned<2>(42);
+    const auto encoded = javelin::protocol::wire::encodeVersioned<2>(42);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
 
-    const auto decoded = javelin::app::remote::decodeVersionedValue<1, int>(*payload);
-    REQUIRE(std::holds_alternative<javelin::app::remote::CodecError>(decoded));
+    const auto decoded = javelin::protocol::wire::decodeVersionedValue<1, int>(*payload);
+    REQUIRE(std::holds_alternative<javelin::protocol::wire::CodecError>(decoded));
 }
 
 TEST_CASE("remote codec rejects truncated named aggregates", "[app][remote-codec][schema]")
 {
-    const auto encoded = javelin::app::remote::encode(
+    const auto encoded = javelin::protocol::wire::encode(
         OrderedFixture{.sequence = 7, .label = QStringLiteral("named")});
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
     auto truncated = *payload;
     truncated.chop(1);
 
-    const auto decoded = javelin::app::remote::decodeValue<OrderedFixture>(truncated);
-    REQUIRE(std::holds_alternative<javelin::app::remote::CodecError>(decoded));
+    const auto decoded = javelin::protocol::wire::decodeValue<OrderedFixture>(truncated);
+    REQUIRE(std::holds_alternative<javelin::protocol::wire::CodecError>(decoded));
 }
 
 TEST_CASE("remote codec named aggregates reject every truncated prefix",
@@ -376,11 +372,11 @@ TEST_CASE("remote codec named aggregates reject every truncated prefix",
             .sequence = iteration * 7919 - 17,
             .label = QStringLiteral("fixture-%1-%2").arg(iteration).arg(iteration * iteration),
         };
-        const auto encoded = javelin::app::remote::encode(fixture);
+        const auto encoded = javelin::protocol::wire::encode(fixture);
         const auto* payload = std::get_if<QByteArray>(&encoded);
         REQUIRE(payload != nullptr);
 
-        const auto roundTrip = javelin::app::remote::decodeValue<OrderedFixture>(*payload);
+        const auto roundTrip = javelin::protocol::wire::decodeValue<OrderedFixture>(*payload);
         const auto* decoded = std::get_if<OrderedFixture>(&roundTrip);
         REQUIRE(decoded != nullptr);
         CHECK(decoded->sequence == fixture.sequence);
@@ -389,8 +385,8 @@ TEST_CASE("remote codec named aggregates reject every truncated prefix",
         for (qsizetype length = 0; length < payload->size(); ++length)
         {
             const auto truncated =
-                javelin::app::remote::decodeValue<OrderedFixture>(payload->left(length));
-            CHECK(std::holds_alternative<javelin::app::remote::CodecError>(truncated));
+                javelin::protocol::wire::decodeValue<OrderedFixture>(payload->left(length));
+            CHECK(std::holds_alternative<javelin::protocol::wire::CodecError>(truncated));
         }
     }
 }
@@ -403,11 +399,11 @@ TEST_CASE("remote codec preserves mailbox visibility changes", "[app][remote-cod
         .subscribed = false,
     };
 
-    const auto encoded = javelin::app::remote::encode(change);
+    const auto encoded = javelin::protocol::wire::encode(change);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
     const auto decoded =
-        javelin::app::remote::decodeValue<javelin::jmap::MailboxSubscriptionChange>(*payload);
+        javelin::protocol::wire::decodeValue<javelin::jmap::MailboxSubscriptionChange>(*payload);
     const auto* value = std::get_if<javelin::jmap::MailboxSubscriptionChange>(&decoded);
     REQUIRE(value != nullptr);
     CHECK(value->accountId == "account-1");
@@ -441,11 +437,11 @@ TEST_CASE("remote codec preserves scheduled send instants", "[app][remote-codec]
         .sendAt = sendAt,
     };
 
-    const auto encoded = javelin::app::remote::encode(request);
+    const auto encoded = javelin::protocol::wire::encode(request);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
     const auto decoded =
-        javelin::app::remote::decodeValue<javelin::jmap::submission::ScheduledSendRequest>(
+        javelin::protocol::wire::decodeValue<javelin::jmap::submission::ScheduledSendRequest>(
             *payload);
     const auto* value = std::get_if<javelin::jmap::submission::ScheduledSendRequest>(&decoded);
     REQUIRE(value != nullptr);
@@ -457,14 +453,13 @@ TEST_CASE("remote codec preserves scheduled send instants", "[app][remote-codec]
 TEST_CASE("remote codec preserves server calendar color commands", "[app][remote-codec][calendar]")
 {
     using Action = javelin::protocol::actions::CalendarSetColor;
-    const auto encoded = javelin::app::remote::encodeVersioned<Action::requestSchemaVersion>(
+    const auto encoded = javelin::protocol::wire::encodeVersioned<Action::requestSchemaVersion>(
         std::string{"owner-account"}, std::string{"calendar-account"}, std::string{"work"},
         std::optional<std::string>{});
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
-    const auto decoded =
-        javelin::app::remote::decodeVersionedValue<Action::requestSchemaVersion, Action::Request>(
-            *payload);
+    const auto decoded = javelin::protocol::wire::decodeVersionedValue<Action::requestSchemaVersion,
+                                                                       Action::Request>(*payload);
     const auto* value = std::get_if<Action::Request>(&decoded);
     REQUIRE(value != nullptr);
     CHECK(std::get<0>(*value) == "owner-account");
@@ -493,12 +488,11 @@ TEST_CASE("remote codec preserves calendar color batches", "[app][remote-codec][
     };
 
     const auto encoded =
-        javelin::app::remote::encodeVersioned<Action::requestSchemaVersion>(changes);
+        javelin::protocol::wire::encodeVersioned<Action::requestSchemaVersion>(changes);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
-    const auto decoded =
-        javelin::app::remote::decodeVersionedValue<Action::requestSchemaVersion, Action::Request>(
-            *payload);
+    const auto decoded = javelin::protocol::wire::decodeVersionedValue<Action::requestSchemaVersion,
+                                                                       Action::Request>(*payload);
     const auto* value = std::get_if<Action::Request>(&decoded);
     REQUIRE(value != nullptr);
     const auto& decodedChanges = std::get<0>(*value);
@@ -523,11 +517,11 @@ TEST_CASE("remote codec preserves calendar color batches", "[app][remote-codec][
             },
     };
     const auto encodedResult =
-        javelin::app::remote::encodeVersioned<Action::resultSchemaVersion>(result);
+        javelin::protocol::wire::encodeVersioned<Action::resultSchemaVersion>(result);
     const auto* resultPayload = std::get_if<QByteArray>(&encodedResult);
     REQUIRE(resultPayload != nullptr);
     const auto decodedResult =
-        javelin::app::remote::decodeVersionedValue<Action::resultSchemaVersion, Action::Result>(
+        javelin::protocol::wire::decodeVersionedValue<Action::resultSchemaVersion, Action::Result>(
             *resultPayload);
     const auto* resultValue = std::get_if<Action::Result>(&decodedResult);
     REQUIRE(resultValue != nullptr);
@@ -570,12 +564,11 @@ TEST_CASE("remote codec preserves calendar default notification batches",
     };
 
     const auto encoded =
-        javelin::app::remote::encodeVersioned<Action::requestSchemaVersion>(changes);
+        javelin::protocol::wire::encodeVersioned<Action::requestSchemaVersion>(changes);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
-    const auto decoded =
-        javelin::app::remote::decodeVersionedValue<Action::requestSchemaVersion, Action::Request>(
-            *payload);
+    const auto decoded = javelin::protocol::wire::decodeVersionedValue<Action::requestSchemaVersion,
+                                                                       Action::Request>(*payload);
     const auto* value = std::get_if<Action::Request>(&decoded);
     REQUIRE(value != nullptr);
     const auto& decodedChanges = std::get<0>(*value);
@@ -599,11 +592,11 @@ TEST_CASE("remote codec preserves calendar default notification batches",
         .error = unknownOutcome,
     };
     const auto encodedResult =
-        javelin::app::remote::encodeVersioned<Action::resultSchemaVersion>(result);
+        javelin::protocol::wire::encodeVersioned<Action::resultSchemaVersion>(result);
     const auto* resultPayload = std::get_if<QByteArray>(&encodedResult);
     REQUIRE(resultPayload != nullptr);
     const auto decodedResult =
-        javelin::app::remote::decodeVersionedValue<Action::resultSchemaVersion, Action::Result>(
+        javelin::protocol::wire::decodeVersionedValue<Action::resultSchemaVersion, Action::Result>(
             *resultPayload);
     const auto* resultValue = std::get_if<Action::Result>(&decodedResult);
     REQUIRE(resultValue != nullptr);
@@ -637,12 +630,12 @@ TEST_CASE("remote codec preserves calendar participant roles", "[app][remote-cod
         .scheduleUpdated = std::nullopt,
     };
 
-    const auto encoded = javelin::app::remote::encode(attendee);
+    const auto encoded = javelin::protocol::wire::encode(attendee);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
 
     const auto decoded =
-        javelin::app::remote::decodeValue<javelin::jmap::calendar::Attendee>(*payload);
+        javelin::protocol::wire::decodeValue<javelin::jmap::calendar::Attendee>(*payload);
     const auto* value = std::get_if<javelin::jmap::calendar::Attendee>(&decoded);
     REQUIRE(value != nullptr);
     CHECK(*value == attendee);
@@ -666,12 +659,12 @@ TEST_CASE("remote codec preserves structured undo failures", "[app][remote-codec
             },
     };
 
-    const auto encoded = javelin::app::remote::encode(result);
+    const auto encoded = javelin::protocol::wire::encode(result);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
 
     const auto decoded =
-        javelin::app::remote::decodeValue<javelin::app::RemoteUndoExecutionResult>(*payload);
+        javelin::protocol::wire::decodeValue<javelin::app::RemoteUndoExecutionResult>(*payload);
     const auto* value = std::get_if<javelin::app::RemoteUndoExecutionResult>(&decoded);
     REQUIRE(value != nullptr);
     CHECK_FALSE(value->succeeded);
@@ -688,12 +681,12 @@ TEST_CASE("remote codec round-trips mailbox create results", "[app][remote-codec
     const javelin::jmap::MailboxCreateResult result{javelin::jmap::MailboxCreateChange{
         .accountId = "account-1", .mailboxId = "mailbox-1", .name = "Projects"}};
 
-    const auto encoded = javelin::app::remote::encode(result);
+    const auto encoded = javelin::protocol::wire::encode(result);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
 
     const auto decoded =
-        javelin::app::remote::decodeValue<javelin::jmap::MailboxCreateResult>(*payload);
+        javelin::protocol::wire::decodeValue<javelin::jmap::MailboxCreateResult>(*payload);
     const auto* value = std::get_if<javelin::jmap::MailboxCreateResult>(&decoded);
     REQUIRE(value != nullptr);
     const auto* change = std::get_if<javelin::jmap::MailboxCreateChange>(value);
@@ -708,12 +701,12 @@ TEST_CASE("remote codec round-trips mailbox destroy results", "[app][remote-code
     const javelin::jmap::MailboxDestroyResult result{
         javelin::jmap::MailboxDestroyChange{.accountId = "account-1", .mailboxId = "mailbox-1"}};
 
-    const auto encoded = javelin::app::remote::encode(result);
+    const auto encoded = javelin::protocol::wire::encode(result);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
 
     const auto decoded =
-        javelin::app::remote::decodeValue<javelin::jmap::MailboxDestroyResult>(*payload);
+        javelin::protocol::wire::decodeValue<javelin::jmap::MailboxDestroyResult>(*payload);
     const auto* value = std::get_if<javelin::jmap::MailboxDestroyResult>(&decoded);
     REQUIRE(value != nullptr);
     const auto* change = std::get_if<javelin::jmap::MailboxDestroyChange>(value);
@@ -756,12 +749,12 @@ TEST_CASE("remote codec round-trips developer mailbox diagnostics",
     snapshot.mailboxes.push_back(mailbox);
     const javelin::app::DeveloperDiagnosticsResult result{std::move(snapshot)};
 
-    const auto encoded = javelin::app::remote::encode(result);
+    const auto encoded = javelin::protocol::wire::encode(result);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
 
     const auto decoded =
-        javelin::app::remote::decodeValue<javelin::app::DeveloperDiagnosticsResult>(*payload);
+        javelin::protocol::wire::decodeValue<javelin::app::DeveloperDiagnosticsResult>(*payload);
     const auto* decodedResult = std::get_if<javelin::app::DeveloperDiagnosticsResult>(&decoded);
     REQUIRE(decodedResult != nullptr);
     const auto* decodedSnapshot =
@@ -785,12 +778,12 @@ TEST_CASE("remote codec round-trips developer mailbox clear results",
             .jobId = QStringLiteral("mailbox-cache-cleanup:job-1"),
         }};
 
-    const auto encoded = javelin::app::remote::encode(result);
+    const auto encoded = javelin::protocol::wire::encode(result);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
 
     const auto decoded =
-        javelin::app::remote::decodeValue<javelin::app::DeveloperMailboxClearResult>(*payload);
+        javelin::protocol::wire::decodeValue<javelin::app::DeveloperMailboxClearResult>(*payload);
     const auto* decodedResult = std::get_if<javelin::app::DeveloperMailboxClearResult>(&decoded);
     REQUIRE(decodedResult != nullptr);
     const auto* queued = std::get_if<javelin::app::DeveloperMailboxClearQueued>(decodedResult);
@@ -825,11 +818,11 @@ TEST_CASE("remote codec round-trips sender Identity signatures and pending creat
                                 .errorJson = std::nullopt}},
         }};
 
-    const auto encoded = javelin::app::remote::encode(result);
+    const auto encoded = javelin::protocol::wire::encode(result);
     const auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
     const auto decoded =
-        javelin::app::remote::decodeValue<javelin::jmap::identity::IdentityListResult>(*payload);
+        javelin::protocol::wire::decodeValue<javelin::jmap::identity::IdentityListResult>(*payload);
     const auto* decodedResult = std::get_if<javelin::jmap::identity::IdentityListResult>(&decoded);
     REQUIRE(decodedResult != nullptr);
     const auto* snapshot = std::get_if<javelin::jmap::identity::IdentitySnapshot>(decodedResult);
@@ -844,11 +837,11 @@ TEST_CASE("remote codec round-trips sender Identity signatures and pending creat
 
 TEST_CASE("remote codec rejects trailing data", "[app][remote-codec]")
 {
-    auto encoded = javelin::app::remote::encode(QStringLiteral("value"));
+    auto encoded = javelin::protocol::wire::encode(QStringLiteral("value"));
     auto* payload = std::get_if<QByteArray>(&encoded);
     REQUIRE(payload != nullptr);
     payload->append('x');
 
-    const auto decoded = javelin::app::remote::decodeValue<QString>(*payload);
-    CHECK(std::holds_alternative<javelin::app::remote::CodecError>(decoded));
+    const auto decoded = javelin::protocol::wire::decodeValue<QString>(*payload);
+    CHECK(std::holds_alternative<javelin::protocol::wire::CodecError>(decoded));
 }

@@ -308,7 +308,7 @@ TEST_CASE("cache invalidation publisher bounds frames containing long query iden
                                               .offset = window.offset,
                                               .limit = window.limit,
                                               .total = window.total});
-            const auto encoded = javelin::protocol::detail::encodeBoundaryEvent(wire, {});
+            const auto encoded = javelin::protocol::detail::encodeBoundaryEvent(wire);
             REQUIRE(std::holds_alternative<javelin::protocol::detail::EncodedPayload>(encoded));
             CHECK(std::get<javelin::protocol::detail::EncodedPayload>(encoded).payload.size() <=
                   1024 * 1024);

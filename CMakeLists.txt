@@ -287,13 +287,13 @@ set(JAVELIN_FORMAT_FILES
     src/gui/messages/MessageConfirmationPresentation.cpp
     src/gui/messages/MessageConfirmationPresentation.h
     tests/gui/MessageConfirmationPresentationTest.cpp
-    tests/app/RemoteCodecTest.cpp
+    tests/app/WireCodecTest.cpp
     src/daemon/actions/DaemonRemoteActionDispatcher.cpp
     src/daemon/actions/DaemonRemoteActionDispatcher.h
     src/daemon/actions/DaemonRemoteActionRoutes.cpp
     src/client/RemoteActionClient.cpp
     src/client/RemoteActionClient.h
-    src/app/RemoteCodec.h
+    src/protocol/WireCodec.h
     src/protocol/ActionContract.h
     src/protocol/ActionNames.h
     src/protocol/ActivationContract.h
@@ -2075,7 +2075,6 @@ add_library(javelin_daemon_core STATIC
     src/daemon/actions/DaemonRemoteActionRoutes.cpp
     src/app/RemoteActionTypes.h
     src/app/OnboardingTypes.h
-    src/app/RemoteCodec.h
     src/daemon/DaemonServices.cpp
     src/daemon/DaemonServices.h
     src/desktop/tray/DaemonTrayController.cpp
@@ -2209,7 +2208,6 @@ qt_add_executable(javelin
     src/client/RemoteOnboardingPort.h
     src/client/RemoteApplicationPorts.cpp
     src/client/RemoteApplicationPorts.h
-    src/app/RemoteCodec.h
     src/client/ScheduledSendRefreshAdapter.cpp
     src/client/ScheduledSendRefreshAdapter.h
     src/client/main.cpp

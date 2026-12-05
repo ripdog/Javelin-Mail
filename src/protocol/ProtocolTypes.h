@@ -34,8 +34,8 @@ namespace javelin::protocol
 
     struct ProtocolVersion
     {
-        std::uint16_t major = 5;
-        std::uint16_t minor = 15;
+        std::uint16_t major = 6;
+        std::uint16_t minor = 0;
         friend bool operator==(const ProtocolVersion&, const ProtocolVersion&) = default;
     };
 

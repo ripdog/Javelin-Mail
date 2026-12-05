@@ -62,7 +62,7 @@ namespace javelin::protocol
             response->correlation != 1)
             return SocketTransportError{.reason = SocketDisconnectReason::ProtocolViolation,
                                         .detail = QStringLiteral("invalid activation reply")};
-        const auto reply = decodeActivationReply(response->payload, options.limits);
+        const auto reply = decodeActivationReply(response->payload);
         if (auto* error = std::get_if<SocketFrameError>(&reply))
             return SocketTransportError{.reason = SocketDisconnectReason::ProtocolViolation,
                                         .detail = error->detail};

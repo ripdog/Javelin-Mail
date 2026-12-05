@@ -298,7 +298,7 @@ add_executable(javelin_daemon_app_tests
     app/OutboxSessionTest.cpp
     app/PerformanceMetricsTest.cpp
     app/ProcessInstanceLockTest.cpp
-    app/RemoteCodecTest.cpp
+    app/WireCodecTest.cpp
     app/SearchSessionTest.cpp
     app/SieveHistoryExecutorTest.cpp
     app/StateChangePolicyTest.cpp

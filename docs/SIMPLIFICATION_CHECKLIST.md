@@ -18,9 +18,11 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 - [x] Generic client proxy: checked, nothing to cut. `client/RemoteApplicationPorts.cpp` already
       forwards through one generic `call<Action>`; what remains is the virtual override for each
       port method, which C++ cannot generate.
-- [ ] Encode handshake, settings, invalidation, and activation frames with the generic codec
-      instead of the field-by-field reader/writer in `protocol/SocketWireCodec.cpp`; fold
-      `protocol/ProtocolValidation.cpp` checks into the decoded types.
+- [x] One serializer: the generic codec moved to `protocol/WireCodec.h` and now encodes every
+      message after the handshake; the handshake, protocol errors, and activation header/reply keep
+      a frozen byte layout (pinned by a test) so mismatched builds still get a typed
+      incompatibility. The field-by-field reader/writer and the unused `estimatedEncodedSize` are
+      gone; the protocol version is 6.0 in one place. Net ≈ −1,900 lines.
 - [ ] Decision needed: enforce the exact build identity on the command socket (the GUI restarts
       a daemon from another build), then remove the hand-bumped protocol version and the
       per-action schema versions.

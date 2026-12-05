@@ -16,6 +16,4 @@ namespace javelin::protocol
 
     [[nodiscard]] std::optional<BoundaryError> validate(const ClientRequest& request,
                                                         const BoundaryLimits& limits = {});
-    [[nodiscard]] std::size_t estimatedEncodedSize(const ClientRequest& request);
-    [[nodiscard]] std::size_t estimatedEncodedSize(const BoundaryEvent& event);
 } // namespace javelin::protocol

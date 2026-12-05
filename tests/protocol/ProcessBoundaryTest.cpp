@@ -4,8 +4,10 @@
 #include "protocol/LocalDaemonClient.h"
 #include "protocol/LocalDaemonServer.h"
 #include "protocol/SocketFrameCodec.h"
+#include "protocol/SocketWireCodecInternal.h"
 
 #include <QCoreApplication>
+#include <QDataStream>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -54,13 +56,6 @@ namespace
             receivedCommand = std::move(request);
             if (onCommand)
                 onCommand();
-            if (returnInvalidBoundaryError)
-            {
-                return CommandRejected{.id = receivedCommand->id,
-                                       .error = {.code = static_cast<BoundaryErrorCode>(255),
-                                                 .field = QStringLiteral("command"),
-                                                 .detail = QStringLiteral("invalid test enum")}};
-            }
             if (const auto* remote = std::get_if<RemoteActionCommand>(&receivedCommand->command))
             {
                 return CommandAccepted{.id = receivedCommand->id,
@@ -180,7 +175,6 @@ namespace
         mutable std::mutex activationMutex;
         bool pinged = false;
         bool guiReady = false;
-        bool returnInvalidBoundaryError = false;
         std::function<void()> onCommand;
         std::function<void()> onPing;
     };
@@ -601,7 +595,7 @@ TEST_CASE("materialization requests retain request and scope identity", "[protoc
     CHECK(*handler.cancelledScope == request.scope);
 }
 
-TEST_CASE("endpoint validates bounded values and estimates their frame size", "[protocol]")
+TEST_CASE("endpoint validates bounded values", "[protocol]")
 {
     RecordingHandler handler;
     InProcessEndpoint endpoint{handler, {.maximumStringBytes = 8}};
@@ -611,7 +605,6 @@ TEST_CASE("endpoint validates bounded values and estimates their frame size", "[
     const auto* rejected = std::get_if<CommandRejected>(&reply);
     REQUIRE(rejected != nullptr);
     CHECK(rejected->error.code == BoundaryErrorCode::ValueTooLarge);
-    CHECK(estimatedEncodedSize(ClientRequest{request}) < BoundaryLimits{}.maximumFrameBytes);
 }
 
 TEST_CASE("settings collections enforce protocol bounds", "[protocol][settings]")
@@ -976,13 +969,6 @@ TEST_CASE("socket endpoint runs the transport-neutral typed surface", "[protocol
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     exerciseCommonSurface(client, client, client, client, client, client, handler);
 
-    handler.returnInvalidBoundaryError = true;
-    const auto invalidReply = client.submitCommand(refreshRequest());
-    handler.returnInvalidBoundaryError = false;
-    const auto* invalidReplyRejected = std::get_if<CommandRejected>(&invalidReply);
-    REQUIRE(invalidReplyRejected != nullptr);
-    CHECK(invalidReplyRejected->error.code == BoundaryErrorCode::ProtocolViolation);
-
     endpoint.publishEvent(CacheInvalidation{
         .epoch = {.value = 13},
         .changedDomains = {ChangedDomain::MessageMetadata},
@@ -1290,24 +1276,43 @@ TEST_CASE("socket async command admission bounds outstanding replies", "[protoco
     CHECK(std::holds_alternative<CommandAccepted>(first.result()));
 }
 
-TEST_CASE("activation route wire discriminators remain stable", "[protocol][socket][compatibility]")
+TEST_CASE("handshake messages keep their frozen byte layout", "[protocol][socket][compatibility]")
 {
-    const std::vector<std::pair<ActivationRoute, quint8>> routes{
-        {RestoreDraftRoute{}, 5},        {OpenTaskCenterRoute{}, 6},
-        {OpenMailtoRoute{}, 7},          {ShowUndoSendDialogRoute{}, 8},
-        {CloseUndoSendDialogRoute{}, 9}, {OpenCalendarEventRoute{}, 10},
-        {OpenWorkspaceRoute{}, 11},      {NewMessageRoute{}, 12},
-        {ReplyMessageRoute{}, 13},
+    // Peers from different builds must still read HELLO and its reply, so an incompatible build
+    // is reported as such rather than as a decoding failure.
+    const auto frozen = [](auto&&... values)
+    {
+        QByteArray bytes;
+        QDataStream stream{&bytes, QIODeviceBase::WriteOnly};
+        stream.setVersion(QDataStream::Qt_6_6);
+        stream.setByteOrder(QDataStream::BigEndian);
+        (stream << ... << values);
+        return bytes;
     };
 
-    for (const auto& [route, expectedKind] : routes)
-    {
-        const auto encoded = encodeActivationRoute(route);
-        REQUIRE(std::holds_alternative<QByteArray>(encoded));
-        const auto& payload = std::get<QByteArray>(encoded);
-        REQUIRE_FALSE(payload.isEmpty());
-        CHECK(static_cast<quint8>(payload.front()) == expectedKind);
-    }
+    const auto hello = javelin::protocol::detail::encodeClientRequest(HelloRequest{
+        .protocol = {.major = 6, .minor = 2},
+        .build = {.application = QStringLiteral("app"), .revision = QStringLiteral("rev")}});
+    REQUIRE(std::holds_alternative<javelin::protocol::detail::EncodedPayload>(hello));
+    CHECK(std::get<javelin::protocol::detail::EncodedPayload>(hello).payload ==
+          frozen(quint16{6}, quint16{2}, QStringLiteral("app"), QStringLiteral("rev")));
+
+    const auto rejected = javelin::protocol::detail::encodeHandshakeReply(
+        HandshakeRejected{.error = {.code = BoundaryErrorCode::IncompatibleBuild,
+                                    .field = QStringLiteral("hello.build"),
+                                    .detail = QStringLiteral("detail")}});
+    REQUIRE(std::holds_alternative<javelin::protocol::detail::EncodedPayload>(rejected));
+    CHECK(std::get<javelin::protocol::detail::EncodedPayload>(rejected).payload ==
+          frozen(quint8{1}, static_cast<quint8>(BoundaryErrorCode::IncompatibleBuild),
+                 QStringLiteral("hello.build"), QStringLiteral("detail")));
+
+    const auto decoded = javelin::protocol::detail::decodeHandshakeReply(
+        std::get<javelin::protocol::detail::EncodedPayload>(rejected).payload);
+    REQUIRE(std::holds_alternative<HandshakeReply>(decoded));
+    const auto* decodedRejection =
+        std::get_if<HandshakeRejected>(&std::get<HandshakeReply>(decoded));
+    REQUIRE(decodedRejection != nullptr);
+    CHECK(decodedRejection->error.code == BoundaryErrorCode::IncompatibleBuild);
 }
 
 TEST_CASE("workspace and compose activation routes round trip", "[protocol][socket]")

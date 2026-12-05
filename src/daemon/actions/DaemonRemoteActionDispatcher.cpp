@@ -130,10 +130,9 @@ namespace javelin::app
         if (remoteCommand->action == javelin::protocol::actions::AcknowledgeRemoteActionResult::id)
         {
             using Action = javelin::protocol::actions::AcknowledgeRemoteActionResult;
-            auto decoded =
-                remote::decodeVersionedTuple<Action::requestSchemaVersion,
-                                             typename Action::Request>(remoteCommand->payload);
-            if (const auto* error = std::get_if<remote::CodecError>(&decoded))
+            auto decoded = javelin::protocol::wire::decodeVersionedTuple<
+                Action::requestSchemaVersion, typename Action::Request>(remoteCommand->payload);
+            if (const auto* error = std::get_if<javelin::protocol::wire::CodecError>(&decoded))
                 return reject(id, error->message);
             const auto targetKey =
                 std::get<0>(std::get<typename Action::Request>(std::move(decoded)));

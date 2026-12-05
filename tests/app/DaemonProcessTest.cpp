@@ -6,7 +6,6 @@
 #include "app/MailQueryApplicationService.h"
 #include "app/MailboxTreeCacheRead.h"
 #include "app/MessageListMaterializationPort.h"
-#include "app/RemoteCodec.h"
 #include "app/StateChangePolicy.h"
 #include "app/undo/UndoManager.h"
 #include "daemon/DaemonAccountConfiguration.h"
@@ -23,6 +22,7 @@
 #include "jmap/cache/ThreadRepository.h"
 #include "jmap/sync/MailboxQueryDescriptor.h"
 #include "jmap/sync/MailboxRefreshExecutor.h"
+#include "protocol/WireCodec.h"
 #include "protocol/actions/ActionCatalog.h"
 #include "storage/sqlite/DatabaseConnection.h"
 
@@ -66,7 +66,7 @@ namespace
     [[nodiscard]] QByteArray actionPayload(const Arguments&... arguments)
     {
         auto encoded =
-            javelin::app::remote::encodeVersioned<Action::requestSchemaVersion>(arguments...);
+            javelin::protocol::wire::encodeVersioned<Action::requestSchemaVersion>(arguments...);
         REQUIRE(std::holds_alternative<QByteArray>(encoded));
         return std::get<QByteArray>(std::move(encoded));
     }
@@ -101,13 +101,13 @@ namespace
             .socket = {.runtimeDirectory = runtimeDirectory,
                        .socketPath = runtimeDirectory + QStringLiteral("/javelind.sock"),
                        .limits = {},
-                       .protocol = {.major = 5, .minor = 0},
+                       .protocol = {.major = 6, .minor = 0},
                        .expectedBuild = std::nullopt,
                        .maximumQueuedFrames = 16,
                        .maximumQueuedBytes = 4096,
                        .responseTimeoutMilliseconds = 1000,
                        .enforcePeerCredentials = false},
-            .protocol = {.major = 5, .minor = 0},
+            .protocol = {.major = 6, .minor = 0},
             .build = {.application = QStringLiteral("Javelin-Mail"),
                       .revision = QStringLiteral("daemon-test")},
             .guiExecutable = {},
@@ -624,12 +624,12 @@ TEST_CASE("daemon process migrates settings before exposing readiness", "[app][d
     CHECK(duplicateError->code == javelin::app::DaemonStartupErrorCode::InstanceAlreadyRunning);
     CHECK(process.isReady());
 
-    const auto hello = process.handleHello({.protocol = {.major = 5, .minor = 0},
+    const auto hello = process.handleHello({.protocol = {.major = 6, .minor = 0},
                                             .build = {.application = QStringLiteral("Javelin-Mail"),
                                                       .revision = QStringLiteral("daemon-test")}});
     const auto* ready = std::get_if<javelin::protocol::ReadyReply>(&hello);
     REQUIRE(ready != nullptr);
-    CHECK(ready->protocol.major == 5);
+    CHECK(ready->protocol.major == 6);
     CHECK(ready->cache.instance.value != QUuid{});
     CHECK(ready->cache.schema.value > 0);
 
@@ -1664,7 +1664,7 @@ TEST_CASE("daemon dispatches typed cross-account mail transfer action asynchrono
     }
     REQUIRE(eventSink.completions.size() == 1);
     CHECK(eventSink.completions.front().operation == *accepted->operation);
-    const auto decoded = javelin::app::remote::decodeVersionedValue<
+    const auto decoded = javelin::protocol::wire::decodeVersionedValue<
         javelin::protocol::actions::MailTransferAcrossAccounts::resultSchemaVersion,
         javelin::app::MailTransferExecutionResult>(eventSink.completions.front().result);
     const auto* value = std::get_if<javelin::app::MailTransferExecutionResult>(&decoded);
