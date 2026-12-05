@@ -1,0 +1,75 @@
+# Simplification Checklist
+
+Working checklist for the `simplify/radical-cuts` branch. The goal is to cut complexity and total
+line count by removing hand-written repetition, not by removing functionality. Delete this file
+when the work is finished.
+
+Baseline (2026-12-06): ~202k lines of production C++, ~89k lines of tests, a 2,644-line top-level
+`CMakeLists.txt`, and ~8.5k lines of docs. Savings are estimates until an item is done.
+
+Out of scope: the daemon/GUI process split, the optimistic-consistency core, and translation.
+
+## 1. IPC: one serializer, each command defined once (~8.1k → ~2k lines)
+
+- [ ] Generic action dispatch: each `Descriptor<>` names its port member function, so request and
+      result types follow from that member. One table-driven dispatcher replaces the
+      `daemon/actions/*Handler.cpp` switch cases.
+- [ ] Generic client proxy: replace the hand-written forwarding methods in
+      `client/RemoteApplicationPorts.cpp` with a generic call per descriptor.
+- [ ] Encode handshake, settings, invalidation, and activation frames with the generic codec
+      instead of the field-by-field reader/writer in `protocol/SocketWireCodec.cpp`; fold
+      `protocol/ProtocolValidation.cpp` checks into the decoded types.
+- [ ] Decision needed: enforce the exact build identity on the command socket (the GUI restarts
+      a daemon from another build), then remove the hand-bumped protocol version and the
+      per-action schema versions.
+
+## 2. JMAP method layer: generic request/response templates (~3–5k lines)
+
+- [ ] Generic `GetResponse<T>`, `ChangesResponse`, `SetResponse<Created, Error>`, and
+      `QueryResponse`, parsed directly with Glaze.
+- [ ] Remove the 106 `Raw*` mirror structs and their copy functions, keeping raw JSON only where
+      complete JSContact/JSCalendar documents must be preserved.
+- [ ] Replace per-type `MethodResponseTraits` specializations with the generic templates.
+
+## 3. One mutation journal and generic object undo (~4.6k → ~1.5k, plus ~1.5–2k in undo)
+
+- [ ] `TypedMutationJournal<Traits>` over `MutationJournalRepository`: Glaze-serialized
+      before/after snapshots; each domain supplies only cache projection and removal.
+- [ ] Port the Identity, Sieve, Contact, AddressBook, Calendar, Draft, and Mailbox journals.
+- [ ] Generic object history executor (reverse change, guarded by the "after" state of the changed
+      properties) for Identity, Sieve, Contact, AddressBook, and Calendar. Mail patch and
+      cross-account transfer undo stay specific.
+
+## 4. One durable mail-job pipeline for transfer, import, and export (~4–6k lines)
+
+- [ ] Shared job/item tables and runner: source (account selection or files) → raw RFC 5322 in
+      the vault → sink (account mailbox or files).
+- [ ] Express cross-account transfer as export-to-vault, import-to-account, and optional source
+      removal, keeping deduplication and partial-failure undo semantics.
+
+## 5. `WorkScheduler` owns network and authentication waits (~0.5–1k lines)
+
+- [ ] `WorkScheduler` requeues `WaitingForNetwork` / `WaitingForAuth` jobs itself; services only
+      declare what a job waits for, instead of each listening for reachability and auth signals.
+
+## 6. Collapse the database migrations into one baseline (~2.4k lines)
+
+- [ ] One current schema at the shipped version; anything older is rebuilt as a cache.
+- [ ] Trim migration-chain tests accordingly.
+
+## 7. CMake (~1.5–2k lines)
+
+- [ ] Each library takes its sources from its own directories.
+- [ ] Derive the format-file list instead of maintaining it by hand.
+- [ ] Replace the multiple-owner guard with directory-level boundary checks.
+
+## 8. Fewer pass-through service layers (judgement call)
+
+- [ ] Evaluate merging the thin per-domain Client/Engine headers into one service object per
+      domain, and splitting `MailApplicationService.cpp` by class.
+
+## 9. Docs and developer tooling
+
+- [ ] Remove implementation plans for shipped features (git history keeps them).
+- [ ] Remove invariants that ARCHITECTURE.md duplicates from subsystem documents.
+- [ ] Decide whether `UndoRedoAutonomousSuite` and `app/developer` still earn their keep.
