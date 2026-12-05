@@ -3,275 +3,72 @@
 #include "jmap/cache/MailboxRepository.h"
 #include "jmap/cache/SyncStateRepository.h"
 
-#include <QJsonDocument>
-#include <QJsonObject>
+#include "jmap/sync/TypedMutationRecord.h"
 
 #include <array>
 #include <utility>
+
+template <> struct glz::meta<javelin::jmap::sync::MailboxSubscriptionMutationRecord>
+{
+    using T = javelin::jmap::sync::MailboxSubscriptionMutationRecord;
+    static constexpr auto value = glz::object("beforeSubscribed", &T::beforeSubscribed,
+                                              "afterSubscribed", &T::afterSubscribed);
+};
+
+template <> struct glz::meta<javelin::jmap::sync::MailboxCreateMutationRecord>
+{
+    using T = javelin::jmap::sync::MailboxCreateMutationRecord;
+    static constexpr auto value =
+        glz::object("name", &T::name, "parentId", &T::parentId, "sortOrder", &T::sortOrder,
+                    "isSubscribed", &T::isSubscribed);
+};
+
+template <> struct glz::meta<javelin::jmap::sync::MailboxDestroyMutationRecord>
+{
+    using T = javelin::jmap::sync::MailboxDestroyMutationRecord;
+    static constexpr auto value = glz::object("beforeMailbox", &T::beforeMailbox);
+};
+
+template <>
+struct javelin::jmap::sync::MutationRecordTraits<
+    javelin::jmap::sync::MailboxSubscriptionMutationRecord>
+{
+    static constexpr std::string_view dataType = "Mailbox";
+    static constexpr std::string_view mutationKind = "mailbox_subscription";
+    static constexpr auto objectId = &MailboxSubscriptionMutationRecord::mailboxId;
+};
+
+template <>
+struct javelin::jmap::sync::MutationRecordTraits<javelin::jmap::sync::MailboxCreateMutationRecord>
+{
+    static constexpr std::string_view dataType = "Mailbox";
+    static constexpr std::string_view mutationKind = "mailbox_create";
+    static constexpr auto objectId = &MailboxCreateMutationRecord::creationId;
+
+    [[nodiscard]] static bool complete(const MailboxCreateMutationRecord& record)
+    {
+        return !record.name.empty();
+    }
+};
+
+template <>
+struct javelin::jmap::sync::MutationRecordTraits<javelin::jmap::sync::MailboxDestroyMutationRecord>
+{
+    static constexpr std::string_view dataType = "Mailbox";
+    static constexpr std::string_view mutationKind = "mailbox_destroy";
+    static constexpr auto objectId = &MailboxDestroyMutationRecord::mailboxId;
+
+    [[nodiscard]] static bool complete(const MailboxDestroyMutationRecord& record)
+    {
+        return !record.beforeMailbox.id.empty() && !record.beforeMailbox.name.empty();
+    }
+};
 
 namespace javelin::jmap::sync
 {
     namespace
     {
-        constexpr std::string_view subscriptionMutationKind{"mailbox_subscription"};
-        constexpr std::string_view createMutationKind{"mailbox_create"};
-        constexpr std::string_view destroyMutationKind{"mailbox_destroy"};
         constexpr std::string_view dataType{"Mailbox"};
-
-        [[nodiscard]] std::variant<MutationRecord, javelin::jmap::cache::DatabaseError>
-        genericRecord(const MailboxSubscriptionMutationRecord& record)
-        {
-            const QJsonObject payload{
-                {QStringLiteral("beforeSubscribed"), record.beforeSubscribed},
-                {QStringLiteral("afterSubscribed"), record.afterSubscribed},
-            };
-            return MutationRecord{
-                .mutationId = record.mutationId,
-                .operationGroupId = record.operationGroupId,
-                .domain = {.accountId = record.accountId, .dataType = std::string{dataType}},
-                .objectId = record.mailboxId,
-                .mutationKind = std::string{subscriptionMutationKind},
-                .status = record.status,
-                .payloadJson = QJsonDocument{payload}.toJson(QJsonDocument::Compact).toStdString(),
-                .baseState = record.baseState,
-                .acceptedState = record.acceptedState,
-                .errorJson = record.errorJson,
-            };
-        }
-
-        [[nodiscard]] std::variant<MailboxSubscriptionMutationRecord,
-                                   javelin::jmap::cache::DatabaseError>
-        typedRecord(MutationRecord record)
-        {
-            const auto document =
-                QJsonDocument::fromJson(QByteArray::fromStdString(record.payloadJson));
-            if (record.mutationKind != subscriptionMutationKind || !document.isObject())
-            {
-                return javelin::jmap::cache::DatabaseError{
-                    .code = javelin::jmap::cache::DatabaseErrorCode::QueryFailed,
-                    .message = QStringLiteral("Invalid Mailbox mutation journal payload."),
-                };
-            }
-            const auto object = document.object();
-            if (!object.contains(QStringLiteral("beforeSubscribed")) ||
-                !object.contains(QStringLiteral("afterSubscribed")))
-            {
-                return javelin::jmap::cache::DatabaseError{
-                    .code = javelin::jmap::cache::DatabaseErrorCode::QueryFailed,
-                    .message = QStringLiteral("Incomplete Mailbox subscription mutation payload."),
-                };
-            }
-            return MailboxSubscriptionMutationRecord{
-                .mutationId = std::move(record.mutationId),
-                .operationGroupId = std::move(record.operationGroupId),
-                .accountId = std::move(record.domain.accountId),
-                .mailboxId = std::move(record.objectId),
-                .status = record.status,
-                .beforeSubscribed = object.value(QStringLiteral("beforeSubscribed")).toBool(),
-                .afterSubscribed = object.value(QStringLiteral("afterSubscribed")).toBool(),
-                .baseState = std::move(record.baseState),
-                .acceptedState = std::move(record.acceptedState),
-                .errorJson = std::move(record.errorJson),
-            };
-        }
-
-        [[nodiscard]] MutationRecord genericRecord(const MailboxCreateMutationRecord& record)
-        {
-            const QJsonObject payload{
-                {QStringLiteral("name"), QString::fromStdString(record.name)},
-                {QStringLiteral("parentId"),
-                 record.parentId.has_value() ? QJsonValue{QString::fromStdString(*record.parentId)}
-                                             : QJsonValue{QJsonValue::Null}},
-                {QStringLiteral("sortOrder"), QString::number(record.sortOrder)},
-                {QStringLiteral("isSubscribed"), record.isSubscribed},
-            };
-            return MutationRecord{
-                .mutationId = record.mutationId,
-                .operationGroupId = record.operationGroupId,
-                .domain = {.accountId = record.accountId, .dataType = std::string{dataType}},
-                .objectId = record.creationId,
-                .mutationKind = std::string{createMutationKind},
-                .status = record.status,
-                .payloadJson = QJsonDocument{payload}.toJson(QJsonDocument::Compact).toStdString(),
-                .baseState = record.baseState,
-                .acceptedState = record.acceptedState,
-                .errorJson = record.errorJson,
-            };
-        }
-
-        [[nodiscard]] std::variant<MailboxCreateMutationRecord, javelin::jmap::cache::DatabaseError>
-        typedCreateRecord(MutationRecord record)
-        {
-            const auto document =
-                QJsonDocument::fromJson(QByteArray::fromStdString(record.payloadJson));
-            if (record.mutationKind != createMutationKind || !document.isObject())
-            {
-                return javelin::jmap::cache::DatabaseError{
-                    .code = javelin::jmap::cache::DatabaseErrorCode::QueryFailed,
-                    .message = QStringLiteral("Invalid Mailbox create journal payload."),
-                };
-            }
-            const auto object = document.object();
-            const auto name = object.value(QStringLiteral("name"));
-            if (!name.isString() || name.toString().isEmpty())
-            {
-                return javelin::jmap::cache::DatabaseError{
-                    .code = javelin::jmap::cache::DatabaseErrorCode::QueryFailed,
-                    .message = QStringLiteral("Incomplete Mailbox create journal payload."),
-                };
-            }
-            return MailboxCreateMutationRecord{
-                .mutationId = std::move(record.mutationId),
-                .operationGroupId = std::move(record.operationGroupId),
-                .accountId = std::move(record.domain.accountId),
-                .creationId = std::move(record.objectId),
-                .name = name.toString().toStdString(),
-                .parentId =
-                    object.value(QStringLiteral("parentId")).isString()
-                        ? std::optional<std::string>{object.value(QStringLiteral("parentId"))
-                                                         .toString()
-                                                         .toStdString()}
-                        : std::nullopt,
-                .sortOrder = object.value(QStringLiteral("sortOrder")).toString().toULongLong(),
-                .isSubscribed = object.value(QStringLiteral("isSubscribed")).toBool(true),
-                .status = record.status,
-                .baseState = std::move(record.baseState),
-                .acceptedState = std::move(record.acceptedState),
-                .errorJson = std::move(record.errorJson),
-            };
-        }
-
-        [[nodiscard]] QJsonObject mailboxJson(const javelin::jmap::domain::Mailbox& mailbox)
-        {
-            const auto& rights = mailbox.myRights;
-            return {
-                {QStringLiteral("id"), QString::fromStdString(mailbox.id)},
-                {QStringLiteral("name"), QString::fromStdString(mailbox.name)},
-                {QStringLiteral("parentId"),
-                 mailbox.parentId.has_value()
-                     ? QJsonValue{QString::fromStdString(*mailbox.parentId)}
-                     : QJsonValue{QJsonValue::Null}},
-                {QStringLiteral("role"), mailbox.role.has_value()
-                                             ? QJsonValue{QString::fromStdString(*mailbox.role)}
-                                             : QJsonValue{QJsonValue::Null}},
-                {QStringLiteral("sortOrder"), QString::number(mailbox.sortOrder)},
-                {QStringLiteral("totalEmails"), QString::number(mailbox.totalEmails)},
-                {QStringLiteral("unreadEmails"), QString::number(mailbox.unreadEmails)},
-                {QStringLiteral("totalThreads"), QString::number(mailbox.totalThreads)},
-                {QStringLiteral("unreadThreads"), QString::number(mailbox.unreadThreads)},
-                {QStringLiteral("isSubscribed"), mailbox.isSubscribed},
-                {QStringLiteral("myRights"),
-                 QJsonObject{{QStringLiteral("mayReadItems"), rights.mayReadItems},
-                             {QStringLiteral("mayAddItems"), rights.mayAddItems},
-                             {QStringLiteral("mayRemoveItems"), rights.mayRemoveItems},
-                             {QStringLiteral("maySetSeen"), rights.maySetSeen},
-                             {QStringLiteral("maySetKeywords"), rights.maySetKeywords},
-                             {QStringLiteral("mayCreateChild"), rights.mayCreateChild},
-                             {QStringLiteral("mayRename"), rights.mayRename},
-                             {QStringLiteral("mayDelete"), rights.mayDelete},
-                             {QStringLiteral("maySubmit"), rights.maySubmit}}},
-            };
-        }
-
-        [[nodiscard]] std::optional<javelin::jmap::domain::Mailbox>
-        mailboxFromJson(const QJsonObject& object)
-        {
-            const auto id = object.value(QStringLiteral("id"));
-            const auto name = object.value(QStringLiteral("name"));
-            const auto rightsValue = object.value(QStringLiteral("myRights"));
-            if (!id.isString() || !name.isString() || !rightsValue.isObject())
-                return std::nullopt;
-            const auto rights = rightsValue.toObject();
-            return javelin::jmap::domain::Mailbox{
-                .id = id.toString().toStdString(),
-                .name = name.toString().toStdString(),
-                .parentId =
-                    object.value(QStringLiteral("parentId")).isString()
-                        ? std::optional<std::string>{object.value(QStringLiteral("parentId"))
-                                                         .toString()
-                                                         .toStdString()}
-                        : std::nullopt,
-                .role = object.value(QStringLiteral("role")).isString()
-                            ? std::optional<std::string>{object.value(QStringLiteral("role"))
-                                                             .toString()
-                                                             .toStdString()}
-                            : std::nullopt,
-                .sortOrder = object.value(QStringLiteral("sortOrder")).toString().toULongLong(),
-                .totalEmails = object.value(QStringLiteral("totalEmails")).toString().toULongLong(),
-                .unreadEmails =
-                    object.value(QStringLiteral("unreadEmails")).toString().toULongLong(),
-                .totalThreads =
-                    object.value(QStringLiteral("totalThreads")).toString().toULongLong(),
-                .unreadThreads =
-                    object.value(QStringLiteral("unreadThreads")).toString().toULongLong(),
-                .isSubscribed = object.value(QStringLiteral("isSubscribed")).toBool(),
-                .myRights =
-                    {
-                        .mayReadItems = rights.value(QStringLiteral("mayReadItems")).toBool(),
-                        .mayAddItems = rights.value(QStringLiteral("mayAddItems")).toBool(),
-                        .mayRemoveItems = rights.value(QStringLiteral("mayRemoveItems")).toBool(),
-                        .maySetSeen = rights.value(QStringLiteral("maySetSeen")).toBool(),
-                        .maySetKeywords = rights.value(QStringLiteral("maySetKeywords")).toBool(),
-                        .mayCreateChild = rights.value(QStringLiteral("mayCreateChild")).toBool(),
-                        .mayRename = rights.value(QStringLiteral("mayRename")).toBool(),
-                        .mayDelete = rights.value(QStringLiteral("mayDelete")).toBool(),
-                        .maySubmit = rights.value(QStringLiteral("maySubmit")).toBool(),
-                    },
-            };
-        }
-
-        [[nodiscard]] MutationRecord genericRecord(const MailboxDestroyMutationRecord& record)
-        {
-            const QJsonObject payload{
-                {QStringLiteral("beforeMailbox"), mailboxJson(record.beforeMailbox)}};
-            return MutationRecord{
-                .mutationId = record.mutationId,
-                .operationGroupId = record.operationGroupId,
-                .domain = {.accountId = record.accountId, .dataType = std::string{dataType}},
-                .objectId = record.mailboxId,
-                .mutationKind = std::string{destroyMutationKind},
-                .status = record.status,
-                .payloadJson = QJsonDocument{payload}.toJson(QJsonDocument::Compact).toStdString(),
-                .baseState = record.baseState,
-                .acceptedState = record.acceptedState,
-                .errorJson = record.errorJson,
-            };
-        }
-
-        [[nodiscard]] std::variant<MailboxDestroyMutationRecord,
-                                   javelin::jmap::cache::DatabaseError>
-        typedDestroyRecord(MutationRecord record)
-        {
-            const auto document =
-                QJsonDocument::fromJson(QByteArray::fromStdString(record.payloadJson));
-            if (record.mutationKind != destroyMutationKind || !document.isObject())
-            {
-                return javelin::jmap::cache::DatabaseError{
-                    .code = javelin::jmap::cache::DatabaseErrorCode::QueryFailed,
-                    .message = QStringLiteral("Invalid Mailbox destroy journal payload."),
-                };
-            }
-            const auto before = mailboxFromJson(
-                document.object().value(QStringLiteral("beforeMailbox")).toObject());
-            if (!before.has_value())
-            {
-                return javelin::jmap::cache::DatabaseError{
-                    .code = javelin::jmap::cache::DatabaseErrorCode::QueryFailed,
-                    .message = QStringLiteral("Incomplete Mailbox destroy journal payload."),
-                };
-            }
-            return MailboxDestroyMutationRecord{
-                .mutationId = std::move(record.mutationId),
-                .operationGroupId = std::move(record.operationGroupId),
-                .accountId = std::move(record.domain.accountId),
-                .mailboxId = std::move(record.objectId),
-                .status = record.status,
-                .beforeMailbox = *before,
-                .baseState = std::move(record.baseState),
-                .acceptedState = std::move(record.acceptedState),
-                .errorJson = std::move(record.errorJson),
-            };
-        }
 
         [[nodiscard]] ConsistencyDomain domain(const std::string_view accountId)
         {
@@ -302,10 +99,7 @@ namespace javelin::jmap::sync
                 std::get_if<javelin::jmap::cache::DatabaseError>(&transactionResult))
             return *error;
         auto transaction = std::get<MutationProjectionTransaction>(std::move(transactionResult));
-        const auto generic = genericRecord(record);
-        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&generic))
-            return *error;
-        if (const auto error = transaction.append(std::get<MutationRecord>(generic)))
+        if (const auto error = appendRecords(transaction, std::span{&record, 1}))
             return error;
         if (const auto error =
                 m_repository.setSubscribed(transaction.cacheTransaction(), record.accountId,
@@ -326,7 +120,7 @@ namespace javelin::jmap::sync
                 std::get_if<javelin::jmap::cache::DatabaseError>(&transactionResult))
             return *error;
         auto transaction = std::get<MutationProjectionTransaction>(std::move(transactionResult));
-        if (const auto error = transaction.append(genericRecord(record)))
+        if (const auto error = appendRecords(transaction, std::span{&record, 1}))
             return error;
         const auto parentId = record.parentId.has_value()
                                   ? std::optional<std::string_view>{*record.parentId}
@@ -350,7 +144,7 @@ namespace javelin::jmap::sync
                 std::get_if<javelin::jmap::cache::DatabaseError>(&transactionResult))
             return *error;
         auto transaction = std::get<MutationProjectionTransaction>(std::move(transactionResult));
-        if (const auto error = transaction.append(genericRecord(record)))
+        if (const auto error = appendRecords(transaction, std::span{&record, 1}))
             return error;
         const std::array mailboxIds{record.mailboxId};
         if (const auto error = m_repository.removeMany(transaction.cacheTransaction(),
@@ -736,61 +530,22 @@ namespace javelin::jmap::sync
                  javelin::jmap::cache::DatabaseError>
     MailboxMutationJournal::listActive(const std::string_view accountId) const
     {
-        MutationJournalRepository journal{m_connection};
-        auto result = journal.listActive(domain(accountId));
-        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&result))
-            return *error;
-        std::vector<MailboxSubscriptionMutationRecord> records;
-        for (auto& generic : std::get<std::vector<MutationRecord>>(result))
-        {
-            if (generic.mutationKind != subscriptionMutationKind)
-                continue;
-            auto typed = typedRecord(std::move(generic));
-            if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&typed))
-                return *error;
-            records.push_back(std::get<MailboxSubscriptionMutationRecord>(std::move(typed)));
-        }
-        return records;
+        return fromJournalRecords<MailboxSubscriptionMutationRecord, OtherKinds::Skip>(
+            MutationJournalRepository{m_connection}.listActive(domain(accountId)));
     }
 
     std::variant<std::vector<MailboxCreateMutationRecord>, javelin::jmap::cache::DatabaseError>
     MailboxMutationJournal::listActiveCreates(const std::string_view accountId) const
     {
-        MutationJournalRepository journal{m_connection};
-        auto result = journal.listActive(domain(accountId));
-        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&result))
-            return *error;
-        std::vector<MailboxCreateMutationRecord> records;
-        for (auto& generic : std::get<std::vector<MutationRecord>>(result))
-        {
-            if (generic.mutationKind != createMutationKind)
-                continue;
-            auto typed = typedCreateRecord(std::move(generic));
-            if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&typed))
-                return *error;
-            records.push_back(std::get<MailboxCreateMutationRecord>(std::move(typed)));
-        }
-        return records;
+        return fromJournalRecords<MailboxCreateMutationRecord, OtherKinds::Skip>(
+            MutationJournalRepository{m_connection}.listActive(domain(accountId)));
     }
 
     std::variant<std::vector<MailboxDestroyMutationRecord>, javelin::jmap::cache::DatabaseError>
     MailboxMutationJournal::listActiveDestroys(const std::string_view accountId) const
     {
-        MutationJournalRepository journal{m_connection};
-        auto result = journal.listActive(domain(accountId));
-        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&result))
-            return *error;
-        std::vector<MailboxDestroyMutationRecord> records;
-        for (auto& generic : std::get<std::vector<MutationRecord>>(result))
-        {
-            if (generic.mutationKind != destroyMutationKind)
-                continue;
-            auto typed = typedDestroyRecord(std::move(generic));
-            if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&typed))
-                return *error;
-            records.push_back(std::get<MailboxDestroyMutationRecord>(std::move(typed)));
-        }
-        return records;
+        return fromJournalRecords<MailboxDestroyMutationRecord, OtherKinds::Skip>(
+            MutationJournalRepository{m_connection}.listActive(domain(accountId)));
     }
 
     std::variant<bool, javelin::jmap::cache::DatabaseError>
@@ -815,9 +570,11 @@ namespace javelin::jmap::sync
         {
             if (!projectsOptimistically(generic.status))
                 continue;
-            if (generic.mutationKind == subscriptionMutationKind)
+            if (generic.mutationKind ==
+                MutationRecordTraits<MailboxSubscriptionMutationRecord>::mutationKind)
             {
-                auto typed = typedRecord(std::move(generic));
+                auto typed =
+                    fromJournalRecord<MailboxSubscriptionMutationRecord>(std::move(generic));
                 if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&typed))
                     return *error;
                 const auto& record = std::get<MailboxSubscriptionMutationRecord>(typed);
@@ -830,9 +587,10 @@ namespace javelin::jmap::sync
                         transaction, record.accountId, record.mailboxId, record.afterSubscribed))
                     return error;
             }
-            else if (generic.mutationKind == destroyMutationKind)
+            else if (generic.mutationKind ==
+                     MutationRecordTraits<MailboxDestroyMutationRecord>::mutationKind)
             {
-                auto typed = typedDestroyRecord(std::move(generic));
+                auto typed = fromJournalRecord<MailboxDestroyMutationRecord>(std::move(generic));
                 if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&typed))
                     return *error;
                 const auto& record = std::get<MailboxDestroyMutationRecord>(typed);

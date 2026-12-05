@@ -20,9 +20,21 @@ namespace javelin::jmap::sync
     ///
     /// A specialization provides `static constexpr std::string_view dataType` and `mutationKind`,
     /// and may provide `static bool complete(const Record&)` to reject a payload that lacks data
-    /// its kind needs. The record's `glz::meta` lists only its domain payload; the shared journal
-    /// columns come from the record's common members.
+    /// its kind needs, and `static constexpr auto objectId` naming the member that holds the
+    /// journal object id when it is not `objectId`. The record's `glz::meta` lists only its domain
+    /// payload; the shared journal columns come from the record's common members.
     template <typename Record> struct MutationRecordTraits;
+
+    namespace detail
+    {
+        template <typename Record> [[nodiscard]] constexpr auto objectIdMember()
+        {
+            if constexpr (requires { MutationRecordTraits<Record>::objectId; })
+                return MutationRecordTraits<Record>::objectId;
+            else
+                return &Record::objectId;
+        }
+    } // namespace detail
 
     template <typename Record>
     concept TypedMutationRecord = requires(Record record) {
@@ -31,7 +43,7 @@ namespace javelin::jmap::sync
         record.mutationId;
         record.operationGroupId;
         record.accountId;
-        record.objectId;
+        { record.*detail::objectIdMember<Record>() } -> std::convertible_to<std::string>;
         record.status;
         record.baseState;
         record.acceptedState;
@@ -73,7 +85,7 @@ namespace javelin::jmap::sync
             .mutationId = record.mutationId,
             .operationGroupId = record.operationGroupId,
             .domain = journalDomain<Record>(record.accountId),
-            .objectId = record.objectId,
+            .objectId = record.*detail::objectIdMember<Record>(),
             .mutationKind = std::string{Traits::mutationKind},
             .status = record.status,
             .payloadJson = std::move(payload),
@@ -102,7 +114,7 @@ namespace javelin::jmap::sync
         record.mutationId = std::move(generic.mutationId);
         record.operationGroupId = std::move(generic.operationGroupId);
         record.accountId = std::move(generic.domain.accountId);
-        record.objectId = std::move(generic.objectId);
+        record.*detail::objectIdMember<Record>() = std::move(generic.objectId);
         record.status = generic.status;
         record.baseState = std::move(generic.baseState);
         record.acceptedState = std::move(generic.acceptedState);
@@ -111,7 +123,15 @@ namespace javelin::jmap::sync
     }
 
     /// Converts a journal listing into typed records; any unreadable record fails the listing.
-    template <TypedMutationRecord Record>
+    /// With `OtherKinds::Skip`, records of another mutation kind sharing the data type are left
+    /// out rather than treated as unreadable.
+    enum class OtherKinds
+    {
+        Reject,
+        Skip,
+    };
+
+    template <TypedMutationRecord Record, OtherKinds Others = OtherKinds::Reject>
     [[nodiscard]] std::variant<std::vector<Record>, cache::DatabaseError>
     fromJournalRecords(std::variant<std::vector<MutationRecord>, cache::DatabaseError> listing)
     {
@@ -120,6 +140,9 @@ namespace javelin::jmap::sync
         std::vector<Record> records;
         for (auto& generic : std::get<std::vector<MutationRecord>>(listing))
         {
+            if (Others == OtherKinds::Skip &&
+                generic.mutationKind != MutationRecordTraits<Record>::mutationKind)
+                continue;
             auto typed = fromJournalRecord<Record>(std::move(generic));
             if (auto* error = std::get_if<cache::DatabaseError>(&typed))
                 return std::move(*error);

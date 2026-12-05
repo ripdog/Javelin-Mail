@@ -8,8 +8,10 @@
 #include "jmap/cache/MailboxRepository.h"
 #include "jmap/cache/SyncStateRepository.h"
 #include "jmap/domain/MailEntityParsers.h"
+#include "storage/migrations/DefaultMigrationSteps.h"
 
 #include <QCoreApplication>
+#include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 
@@ -554,6 +556,81 @@ TEST_CASE("mailbox create projection survives stale refresh and crash recovery",
     REQUIRE(retriedRecords.size() == 1);
     CHECK(retriedRecords.front().status == javelin::jmap::sync::MutationStatus::Pending);
     CHECK(retriedRecords.front().baseState == std::optional<std::string>{"mailbox-state-2"});
+}
+
+TEST_CASE("mailbox journal payloads stored with quoted numbers read back after migration",
+          "[jmap][sync][mailbox][migration]")
+{
+    ApplicationGuard application;
+    Q_UNUSED(application);
+    QTemporaryDir temporaryDir;
+    REQUIRE(temporaryDir.isValid());
+    const auto databasePath = temporaryDir.filePath(QStringLiteral("cache.sqlite3"));
+    const auto fixtureConnection = makeConnectionName();
+    {
+        auto database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), fixtureConnection);
+        database.setDatabaseName(databasePath);
+        REQUIRE(database.open());
+        const javelin::jmap::cache::MigrationRunner baseline{
+            {javelin::jmap::cache::migrations::baselineStep()}};
+        REQUIRE_FALSE(baseline.migrate(database).has_value());
+        QSqlQuery query{database};
+        REQUIRE(query.exec(QStringLiteral(
+            "INSERT INTO accounts(account_id,email_address,session_url) VALUES"
+            "('account-1','alice@example.com','https://mail.example.com/.well-known/jmap')")));
+        REQUIRE(query.exec(QStringLiteral(
+            "INSERT INTO mutation_journal(mutation_id,account_id,data_type,object_id,"
+            "mutation_kind,status,payload_json,sequence) VALUES"
+            "('create-1','account-1','Mailbox','new-1','mailbox_create','pending',"
+            "'{\"name\":\"Projects\",\"parentId\":null,\"sortOrder\":\"7\",\"isSubscribed\":true}',"
+            "1),"
+            "('destroy-1','account-1','Mailbox','mailbox-1','mailbox_destroy','pending',"
+            "'{\"beforeMailbox\":{\"id\":\"mailbox-1\",\"name\":\"Archive\",\"parentId\":null,"
+            "\"role\":\"archive\",\"sortOrder\":\"3\",\"totalEmails\":\"12\","
+            "\"unreadEmails\":\"2\",\"totalThreads\":\"9\",\"unreadThreads\":\"1\","
+            "\"isSubscribed\":true,\"myRights\":{\"mayReadItems\":true,\"mayAddItems\":true,"
+            "\"mayRemoveItems\":true,\"maySetSeen\":true,\"maySetKeywords\":true,"
+            "\"mayCreateChild\":true,\"mayRename\":true,\"mayDelete\":true,"
+            "\"maySubmit\":false}}}',2)")));
+        query.finish();
+        database.close();
+    }
+    QSqlDatabase::removeDatabase(fixtureConnection);
+
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = makeConnectionName(),
+        .databasePath = databasePath,
+    });
+    if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&opened))
+        FAIL(error->message.toStdString());
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    javelin::jmap::cache::MailboxRepository mailboxes{connection};
+    const javelin::jmap::sync::MailboxMutationJournal journal{connection, mailboxes};
+
+    const auto creates = journal.listActiveCreates("account-1");
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MailboxCreateMutationRecord>>(
+        creates));
+    const auto& create =
+        std::get<std::vector<javelin::jmap::sync::MailboxCreateMutationRecord>>(creates);
+    REQUIRE(create.size() == 1);
+    CHECK(create.front().creationId == "new-1");
+    CHECK(create.front().name == "Projects");
+    CHECK_FALSE(create.front().parentId.has_value());
+    CHECK(create.front().sortOrder == 7);
+
+    const auto destroys = journal.listActiveDestroys("account-1");
+    REQUIRE(std::holds_alternative<std::vector<javelin::jmap::sync::MailboxDestroyMutationRecord>>(
+        destroys));
+    const auto& destroy =
+        std::get<std::vector<javelin::jmap::sync::MailboxDestroyMutationRecord>>(destroys);
+    REQUIRE(destroy.size() == 1);
+    CHECK(destroy.front().mailboxId == "mailbox-1");
+    CHECK(destroy.front().beforeMailbox.role == std::optional<std::string>{"archive"});
+    CHECK(destroy.front().beforeMailbox.sortOrder == 3);
+    CHECK(destroy.front().beforeMailbox.totalEmails == 12);
+    CHECK(destroy.front().beforeMailbox.unreadThreads == 1);
+    CHECK_FALSE(destroy.front().beforeMailbox.myRights.maySubmit);
+    CHECK(destroy.front().beforeMailbox.myRights.mayDelete);
 }
 
 TEST_CASE("mailbox destroy mutations project and reject atomically",
