@@ -51,10 +51,8 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
       mutation kind, and a Glaze field list. Stored payload keys are unchanged (pinned by a test).
       Net ≈ −780 lines.
 - [x] Ported Identity, Sieve, ContactCard, AddressBook, and CalendarEvent.
-- [ ] Mailbox journal: its hand-written QJson payload stores numbers as quoted strings and
-      `domain::Mailbox` already has a JMAP-shaped Glaze meta, so porting it changes the stored
-      format of pending mutations. Do it together with item 6 (migration baseline). Draft and
-      Email already use Glaze with mixed-kind payloads and gain little.
+- [x] Mailbox journal ported to the typed codec; migration 83 rewrites stored quoted numbers.
+      Net ≈ −110 lines. Draft and Email already use Glaze with mixed-kind payloads.
 - [x] Shared history result helpers (`historyConflict`, `historyFailure`, `historySuccess`).
       Net ≈ −160 lines.
 - [x] Generic object history executor: evaluated and rejected. The five executors share a loop
@@ -71,13 +69,16 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 
 ## 5. `WorkScheduler` owns network and authentication waits (~0.5–1k lines)
 
+Do together with item 4: each job service keeps its own wait statuses, requeue, and pump loop.
+
 - [ ] `WorkScheduler` requeues `WaitingForNetwork` / `WaitingForAuth` jobs itself; services only
       declare what a job waits for, instead of each listening for reachability and auth signals.
 
 ## 6. Collapse the database migrations into one baseline (~2.4k lines)
 
-- [ ] One current schema at the shipped version; anything older is rebuilt as a cache.
-- [ ] Trim migration-chain tests accordingly.
+- [x] One baseline schema at version 82 (verified identical to the full chain and to a live
+      cache); an older cache is discarded and rebuilt under a new instance identity.
+- [x] Migration-chain tests removed. Net ≈ −2.1k lines.
 
 ## 7. CMake (~1.5–2k lines)
 
@@ -97,6 +98,6 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 
 - [x] Removed the implementation plans for shipped features (transfer, export, import, thread
       materialization, signatures). Their acceptance invariants now live in `MAIL_JOBS.md` and a
-      short signatures section of `ARCHITECTURE.md`. Net ≈ −3.2k lines.
+      short signatures section of `ARCHITECTURE.md`. Net ≈ −3.8k lines.
 - [ ] Remove invariants that ARCHITECTURE.md duplicates from subsystem documents.
 - [ ] Decide whether `UndoRedoAutonomousSuite` and `app/developer` still earn their keep.
