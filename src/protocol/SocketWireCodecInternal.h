@@ -76,6 +76,8 @@ namespace javelin::protocol::detail
     listenOnLocalServer(QLocalServer& server, const SocketEndpointOptions& options,
                         QString addressInUseDetail);
     void closeLocalServer(QLocalServer* server, const QString& socketPath);
+    /// The process id of the connected peer, where the platform reports it.
+    [[nodiscard]] std::optional<qint64> peerProcessId(QLocalSocket& socket);
     [[nodiscard]] std::optional<SocketTransportError> validatePeerCredentials(QLocalSocket& socket,
                                                                               bool enforce);
     [[nodiscard]] BoundaryError makeBoundaryError(const SocketTransportError& error);

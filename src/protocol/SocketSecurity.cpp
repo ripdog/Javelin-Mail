@@ -142,4 +142,19 @@ namespace javelin::protocol::detail
 #endif
         return std::nullopt;
     }
+
+    std::optional<qint64> peerProcessId(QLocalSocket& socket)
+    {
+#ifdef Q_OS_LINUX
+        struct ucred peer;
+        socklen_t length = sizeof(peer);
+        const int descriptor = static_cast<int>(socket.socketDescriptor());
+        if (descriptor >= 0 &&
+            getsockopt(descriptor, SOL_SOCKET, SO_PEERCRED, &peer, &length) == 0 && peer.pid > 0)
+            return static_cast<qint64>(peer.pid);
+#else
+        Q_UNUSED(socket);
+#endif
+        return std::nullopt;
+    }
 } // namespace javelin::protocol::detail

@@ -84,6 +84,13 @@ namespace javelin::protocol
         return m_socket != nullptr && m_socket->state() == QLocalSocket::ConnectedState;
     }
 
+    std::optional<qint64> SocketDaemonClient::daemonProcessId() const
+    {
+        if (!isConnected())
+            return std::nullopt;
+        return peerProcessId(*m_socket);
+    }
+
     std::optional<SocketTransportError> SocketDaemonClient::lastError() const
     {
         return m_lastError;

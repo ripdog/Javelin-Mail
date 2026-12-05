@@ -3,6 +3,7 @@
 #include "app/PerformanceMetrics.h"
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -14,8 +15,12 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <cerrno>
 #include <type_traits>
 #include <utility>
+
+#include <signal.h>
+#include <sys/types.h>
 
 #ifndef JAVELIN_INSTALL_BINDIR
 #define JAVELIN_INSTALL_BINDIR ""
@@ -313,6 +318,47 @@ namespace javelin::app
         return std::nullopt;
     }
 
+    std::optional<GuiBootstrapError> GuiDaemonSession::replaceIncompatibleDaemon()
+    {
+        PerformanceSpan metrics{QStringLiteral("gui"), QStringLiteral("daemon_replace")};
+        const auto processId = m_client->daemonProcessId();
+        m_client->disconnectFromDaemon();
+        if (!processId.has_value())
+        {
+            metrics.finish(QStringLiteral("error"), QStringLiteral("stage=peer_process"));
+            return detailError(GuiBootstrapErrorCode::IncompatibleDaemon,
+                               QStringLiteral("javelind is from another build and its process "
+                                              "cannot be identified to replace it"));
+        }
+        const auto pid = static_cast<pid_t>(*processId);
+        if (::kill(pid, SIGTERM) != 0 && errno != ESRCH)
+        {
+            metrics.finish(QStringLiteral("error"), QStringLiteral("stage=terminate"));
+            return detailError(
+                GuiBootstrapErrorCode::IncompatibleDaemon,
+                QStringLiteral("could not stop javelind %1 from another build").arg(*processId));
+        }
+        QElapsedTimer timer;
+        timer.start();
+        while (::kill(pid, 0) == 0 && timer.elapsed() < m_options.startTimeoutMilliseconds)
+        {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(20);
+        }
+        if (::kill(pid, 0) == 0)
+        {
+            metrics.finish(QStringLiteral("timeout"));
+            return detailError(
+                GuiBootstrapErrorCode::IncompatibleDaemon,
+                QStringLiteral("javelind %1 from another build did not exit").arg(*processId));
+        }
+        qInfo().noquote()
+            << QStringLiteral("Replaced javelind %1 from another build").arg(*processId);
+        const auto error = launchDaemon(false);
+        metrics.finish(error.has_value() ? QStringLiteral("error") : QStringLiteral("ready"));
+        return error;
+    }
+
     bool GuiDaemonSession::canUseSystemdUserService() const
     {
         if (!runningFromConfiguredInstallDirectory())
@@ -556,8 +602,21 @@ namespace javelin::app
             }
         }
 
-        const auto handshake =
+        auto handshake =
             m_client->hello({.protocol = m_options.protocol, .build = m_options.build});
+        // Only a starting GUI replaces a daemon from another build. A GUI that merely reconnects
+        // may itself be the stale build, and replacing from there would stop the current daemon.
+        if (const auto* rejected = std::get_if<protocol::HandshakeRejected>(&handshake);
+            rejected != nullptr && allowStart && m_options.startDaemonIfMissing &&
+            rejected->error.code == protocol::BoundaryErrorCode::IncompatibleBuild)
+        {
+            if (const auto error = replaceIncompatibleDaemon())
+            {
+                metrics.finish(QStringLiteral("replace_failed"));
+                return error;
+            }
+            handshake = m_client->hello({.protocol = m_options.protocol, .build = m_options.build});
+        }
         if (const auto* rejected = std::get_if<protocol::HandshakeRejected>(&handshake))
         {
             const auto bootstrapError =

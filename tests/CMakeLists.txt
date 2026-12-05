@@ -377,6 +377,18 @@ javelin_set_project_warnings(javelin_incompatible_gui_helper)
 javelin_enable_static_analysis(javelin_incompatible_gui_helper)
 javelin_enable_sanitizers(javelin_incompatible_gui_helper)
 
+add_executable(javelin_build_daemon_helper
+    app/BuildDaemonHelper.cpp
+)
+target_link_libraries(javelin_build_daemon_helper
+    PRIVATE
+        Qt::Core
+        javelin_protocol
+)
+javelin_set_project_warnings(javelin_build_daemon_helper)
+javelin_enable_static_analysis(javelin_build_daemon_helper)
+javelin_enable_sanitizers(javelin_build_daemon_helper)
+
 # Full daemon lifecycle and desktop-notification tests retain a separate target because they
 # exercise process composition and externally visible recovery behavior.
 add_executable(javelin_daemon_integration_tests
@@ -418,6 +430,11 @@ target_link_libraries(javelin_integration_tests
         Qt::Sql
         Qt::Widgets
 )
+target_compile_definitions(javelin_integration_tests
+    PRIVATE
+        JAVELIN_BUILD_DAEMON_HELPER_PATH="$<TARGET_FILE:javelin_build_daemon_helper>"
+)
+add_dependencies(javelin_integration_tests javelin_build_daemon_helper)
 javelin_configure_catch_test(javelin_integration_tests)
 javelin_enable_test_localization(javelin_integration_tests)
 

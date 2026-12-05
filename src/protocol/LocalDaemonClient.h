@@ -45,6 +45,8 @@ namespace javelin::protocol
         [[nodiscard]] std::optional<SocketTransportError> connectToDaemon();
         void disconnectFromDaemon();
         [[nodiscard]] bool isConnected() const;
+        /// The connected daemon's process id, where the platform reports peer credentials.
+        [[nodiscard]] std::optional<qint64> daemonProcessId() const;
         [[nodiscard]] std::optional<SocketTransportError> lastError() const;
 
         [[nodiscard]] std::optional<BoundaryError> attachEventSink(BoundaryEventSink& sink);

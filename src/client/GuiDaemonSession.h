@@ -130,6 +130,8 @@ namespace javelin::app
         continueBootstrap(PendingBootstrap bootstrap);
         void resumePendingBootstrap(javelin::protocol::SocketFrameKind requestKind);
         [[nodiscard]] std::optional<GuiBootstrapError> launchDaemon(bool enableService);
+        /// Stops a running daemon from another build and starts this build's daemon in its place.
+        [[nodiscard]] std::optional<GuiBootstrapError> replaceIncompatibleDaemon();
         [[nodiscard]] std::optional<GuiBootstrapError> refreshSettings();
         [[nodiscard]] std::optional<GuiBootstrapError> loadSettingsAndCache();
         [[nodiscard]] std::optional<GuiBootstrapError> openReadConnection();

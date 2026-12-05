@@ -9,6 +9,7 @@
 #include <QEventLoop>
 #include <QMetaObject>
 #include <QPointer>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -22,6 +23,9 @@
 #include <mutex>
 #include <variant>
 #include <vector>
+
+#include <signal.h>
+#include <sys/types.h>
 
 namespace
 {
@@ -247,6 +251,88 @@ namespace
         }
     }
 } // namespace
+
+TEST_CASE("GUI start replaces a running daemon from another build", "[app][gui][recovery]")
+{
+    ApplicationGuard application;
+    QTemporaryDir runtimeDirectory;
+    REQUIRE(runtimeDirectory.isValid());
+    const auto runtimePath = runtimeDirectory.path();
+    {
+        auto opened = javelin::jmap::cache::DatabaseConnection::open({
+            .connectionName = QStringLiteral("gui-replace-writer-%1")
+                                  .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)),
+            .databasePath = QDir{runtimePath}.filePath(QStringLiteral("javelin-cache.sqlite3")),
+        });
+        if (const auto* error = std::get_if<javelin::jmap::cache::DatabaseError>(&opened))
+            FAIL(error->message.toStdString());
+    }
+    const auto socketPath = QDir{runtimePath}.filePath(QStringLiteral("javelind.sock"));
+    const auto helper = QStringLiteral(JAVELIN_BUILD_DAEMON_HELPER_PATH);
+    const SocketClientOptions probeOptions{.runtimeDirectory = runtimePath,
+                                           .socketPath = socketPath,
+                                           .limits = {},
+                                           .protocol = {},
+                                           .expectedBuild = std::nullopt,
+                                           .maximumQueuedFrames = 8,
+                                           .maximumQueuedBytes = 4096,
+                                           .responseTimeoutMilliseconds = 1000,
+                                           .enforcePeerCredentials = true};
+    const auto runningDaemon = [&]() -> std::optional<qint64>
+    {
+        SocketDaemonClient probe{probeOptions};
+        if (probe.connectToDaemon().has_value())
+            return std::nullopt;
+        return probe.daemonProcessId();
+    };
+
+    qint64 oldDaemon = 0;
+    REQUIRE(QProcess::startDetached(helper,
+                                    {QStringLiteral("--runtime-directory"), runtimePath,
+                                     QStringLiteral("--socket"), socketPath,
+                                     QStringLiteral("--revision"), QStringLiteral("old-build")},
+                                    {}, &oldDaemon));
+    processUntil([&] { return runningDaemon().has_value(); });
+    REQUIRE(runningDaemon() == std::optional<qint64>{oldDaemon});
+
+    {
+        javelin::app::GuiDaemonSession observer{
+            {.runtimeDirectory = runtimePath,
+             .socketPath = socketPath,
+             .daemonExecutable = helper,
+             .protocol = {},
+             .build = {.application = QStringLiteral("Javelin-Mail"),
+                       .revision = QStringLiteral("test")},
+             .startTimeoutMilliseconds = 5000,
+             .responseTimeoutMilliseconds = 2000,
+             .startDaemonIfMissing = false}};
+        const auto refused = observer.start();
+        REQUIRE(refused.has_value());
+        CHECK(refused->code == javelin::app::GuiBootstrapErrorCode::IncompatibleDaemon);
+        CHECK(runningDaemon() == std::optional<qint64>{oldDaemon});
+    }
+
+    javelin::app::GuiDaemonSession session{{.runtimeDirectory = runtimePath,
+                                            .socketPath = socketPath,
+                                            .daemonExecutable = helper,
+                                            .protocol = {},
+                                            .build = {.application = QStringLiteral("Javelin-Mail"),
+                                                      .revision = QStringLiteral("test")},
+                                            .startTimeoutMilliseconds = 5000,
+                                            .responseTimeoutMilliseconds = 2000,
+                                            .startDaemonIfMissing = true}};
+    const auto error = session.start();
+    CHECK_FALSE(error.has_value());
+    CHECK(session.isReady());
+    CHECK(::kill(static_cast<pid_t>(oldDaemon), 0) != 0);
+
+    const auto newDaemon = runningDaemon();
+    REQUIRE(newDaemon.has_value());
+    CHECK(*newDaemon != oldDaemon);
+    session.stop();
+    ::kill(static_cast<pid_t>(*newDaemon), SIGTERM);
+    processUntil([&] { return ::kill(static_cast<pid_t>(*newDaemon), 0) != 0; });
+}
 
 TEST_CASE("GUI bootstrap reports an absent daemon as unavailable immediately",
           "[app][gui][recovery]")

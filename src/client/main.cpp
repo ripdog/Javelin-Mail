@@ -86,6 +86,12 @@ namespace
         }
     }
 
+    [[nodiscard]] bool offersDaemonStart(const javelin::app::GuiBootstrapError& error)
+    {
+        return error.code == javelin::app::GuiBootstrapErrorCode::DaemonUnavailable ||
+               error.code == javelin::app::GuiBootstrapErrorCode::DaemonStartFailed;
+    }
+
     class ActivationTokenScope final
     {
       public:
@@ -491,10 +497,17 @@ int main(int argc, char* argv[])
     std::optional<javelin::protocol::ActivationRoute> pendingInitialActivation;
 
     const auto showRecovery = [&recoveryWindow, recoveryStatus, startDaemon, retry,
-                               &session](const QString&, const bool offerDaemonStart)
+                               &session](const javelin::app::GuiBootstrapError& error)
     {
+        const bool offerDaemonStart = offersDaemonStart(error);
         const bool canUseSystemdService = offerDaemonStart && session.canUseSystemdUserService();
-        if (canUseSystemdService)
+        if (error.code == javelin::app::GuiBootstrapErrorCode::IncompatibleDaemon)
+        {
+            recoveryStatus->setText(
+                i18n("Javelin’s background sync service is from a different version of Javelin. "
+                     "Quit and reopen Javelin to continue."));
+        }
+        else if (canUseSystemdService)
         {
             recoveryStatus->setText(
                 i18n("Javelin’s background sync service isn’t running. Start the Javelin service "
@@ -849,12 +862,6 @@ int main(int argc, char* argv[])
         guiActivationHandler.setHandler(handleActivation);
     };
 
-    const auto canOfferDaemonStart = [](const javelin::app::GuiBootstrapError& error)
-    {
-        return error.code == javelin::app::GuiBootstrapErrorCode::DaemonUnavailable ||
-               error.code == javelin::app::GuiBootstrapErrorCode::DaemonStartFailed;
-    };
-
     QObject::connect(&session, &javelin::app::GuiDaemonSession::recoveryStarted, &recoveryWindow,
                      [&](const QString&)
                      {
@@ -872,8 +879,7 @@ int main(int argc, char* argv[])
                                             {
                                                 if (const auto error = session.reconnect())
                                                 {
-                                                    showRecovery(error->detail,
-                                                                 canOfferDaemonStart(*error));
+                                                    showRecovery(*error);
                                                 }
                                             });
                      });
@@ -892,10 +898,9 @@ int main(int argc, char* argv[])
                              restoreMainWindow({});
                          }
                      });
-    QObject::connect(
-        &session, &javelin::app::GuiDaemonSession::recoveryFailed, &recoveryWindow,
-        [&](const javelin::app::GuiBootstrapErrorCode code, const QString& detail)
-        { showRecovery(detail, canOfferDaemonStart({.code = code, .detail = detail})); });
+    QObject::connect(&session, &javelin::app::GuiDaemonSession::recoveryFailed, &recoveryWindow,
+                     [&](const javelin::app::GuiBootstrapErrorCode code, const QString& detail)
+                     { showRecovery({.code = code, .detail = detail}); });
     QObject::connect(&session, &javelin::app::GuiDaemonSession::daemonShutdownRequested,
                      &application, &QCoreApplication::quit);
     QObject::connect(&session, &javelin::app::GuiDaemonSession::activationRequested,
@@ -909,7 +914,7 @@ int main(int argc, char* argv[])
         recoveryWindow.show();
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
         if (const auto error = session.startDaemon())
-            showRecovery(error->detail, canOfferDaemonStart(*error));
+            showRecovery(*error);
         else
         {
             enableGuiActivationHandling();
@@ -950,7 +955,7 @@ int main(int argc, char* argv[])
                      {
                          retry->setEnabled(false);
                          if (const auto error = session.reconnect())
-                             showRecovery(error->detail, canOfferDaemonStart(*error));
+                             showRecovery(*error);
                          else
                          {
                              enableGuiActivationHandling();
@@ -969,7 +974,7 @@ int main(int argc, char* argv[])
 
     if (const auto error = session.start())
     {
-        if (!mailtoUri.isEmpty() && canOfferDaemonStart(*error))
+        if (!mailtoUri.isEmpty() && offersDaemonStart(*error))
         {
             pendingMailtos.push_back(
                 std::get<javelin::protocol::OpenMailtoRoute>(requestedActivation));
@@ -979,7 +984,7 @@ int main(int argc, char* argv[])
         {
             if (hasExplicitActivation)
                 pendingInitialActivation = requestedActivation;
-            showRecovery(error->detail, canOfferDaemonStart(*error));
+            showRecovery(*error);
         }
     }
     else if (hasExplicitActivation)
