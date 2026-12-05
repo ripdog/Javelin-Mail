@@ -26,10 +26,9 @@ namespace javelin::protocol::detail
 
     struct DecodedActivationRequest
     {
-        ProtocolVersion protocol;
         BuildIdentity build;
-        /// The route follows the frozen header and is decoded only after the peer's protocol and
-        /// build are known to be compatible.
+        /// The route follows the frozen header and is decoded only after the peer is known to be
+        /// the same build.
         QByteArray routePayload;
     };
 

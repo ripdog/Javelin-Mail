@@ -39,7 +39,6 @@ namespace javelin::app
         QString runtimeDirectory;
         QString socketPath;
         QString daemonExecutable;
-        javelin::protocol::ProtocolVersion protocol;
         javelin::protocol::BuildIdentity build;
         int startTimeoutMilliseconds = 5000;
         int responseTimeoutMilliseconds = 5000;

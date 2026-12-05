@@ -34,7 +34,6 @@ int main(int argc, char* argv[])
         .runtimeDirectory = runtimeDirectory,
         .socketPath = socketPath,
         .limits = {},
-        .protocol = {.major = 6, .minor = 0},
         .expectedBuild = std::nullopt,
         .maximumQueuedFrames = 8,
         .maximumQueuedBytes = 4096,
@@ -45,7 +44,6 @@ int main(int argc, char* argv[])
         return 4;
 
     const auto hello = client.hello({
-        .protocol = {.major = 6, .minor = 0},
         .build = {.application = QStringLiteral("Javelin-Mail"),
                   .revision = QStringLiteral("incompatible-gui-test")},
     });

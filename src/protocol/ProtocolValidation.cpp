@@ -16,11 +16,6 @@ namespace javelin::protocol
             return static_cast<std::size_t>(value.toUtf8().size()) > limits.maximumStringBytes;
         }
 
-        [[nodiscard]] bool isInvalid(const ProtocolVersion& version)
-        {
-            return version.major == 0;
-        }
-
         [[nodiscard]] std::optional<BoundaryError> requiredStringError(const QString& value,
                                                                        const QString& field,
                                                                        const BoundaryLimits& limits)
@@ -390,13 +385,6 @@ namespace javelin::protocol
         [[nodiscard]] std::optional<BoundaryError> validateRequest(const HelloRequest& request,
                                                                    const BoundaryLimits& limits)
         {
-            if (isInvalid(request.protocol))
-            {
-                return BoundaryError{.code = BoundaryErrorCode::InvalidProtocol,
-                                     .field = QStringLiteral("protocol.major"),
-                                     .detail =
-                                         QStringLiteral("protocol major version must be non-zero")};
-            }
             if (auto error = requiredStringError(request.build.application,
                                                  QStringLiteral("build.application"), limits))
                 return error;

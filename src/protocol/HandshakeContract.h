@@ -12,15 +12,15 @@
 
 namespace javelin::protocol
 {
+    /// Peers are compatible only when they are the same build: everything after the handshake
+    /// assumes both sides share the same contract types.
     struct HelloRequest
     {
-        ProtocolVersion protocol;
         BuildIdentity build;
     };
 
     struct ReadyReply
     {
-        ProtocolVersion protocol;
         DaemonInstanceId daemon;
         CacheIdentity cache;
         QString cacheDatabasePath;

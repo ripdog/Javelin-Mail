@@ -124,17 +124,7 @@ namespace javelin::protocol
         }
         const auto& requestValue = std::get<DecodedActivationRequest>(request);
         std::optional<BoundaryError> activationError;
-        if (requestValue.protocol.major != m_options.protocol.major ||
-            requestValue.protocol.minor > m_options.protocol.minor)
-        {
-            activationError = BoundaryError{
-                .code = BoundaryErrorCode::InvalidProtocol,
-                .field = QStringLiteral("activation.protocol"),
-                .detail = QStringLiteral("daemon protocol is incompatible"),
-            };
-        }
-        else if (m_options.expectedBuild.has_value() &&
-                 requestValue.build != *m_options.expectedBuild)
+        if (m_options.expectedBuild.has_value() && requestValue.build != *m_options.expectedBuild)
         {
             activationError = BoundaryError{
                 .code = BoundaryErrorCode::IncompatibleBuild,

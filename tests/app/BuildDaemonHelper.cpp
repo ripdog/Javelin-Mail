@@ -33,8 +33,7 @@ namespace
 
         HandshakeReply handleHello(const HelloRequest&) override
         {
-            return ReadyReply{.protocol = {},
-                              .daemon = {.value = QUuid::createUuid()},
+            return ReadyReply{.daemon = {.value = QUuid::createUuid()},
                               .cache = {.instance = {.value = QUuid::createUuid()},
                                         .schema = {.value = 3},
                                         .dataVersion = {.value = 1}},
@@ -121,7 +120,6 @@ int main(int argc, char* argv[])
         {.runtimeDirectory = runtimeDirectory,
          .socketPath = socketPath,
          .limits = {},
-         .protocol = {},
          .expectedBuild = BuildIdentity{.application = QStringLiteral("Javelin-Mail"),
                                         .revision = parser.value(revisionOption)},
          .maximumQueuedFrames = 8,

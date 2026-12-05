@@ -101,13 +101,11 @@ namespace
             .socket = {.runtimeDirectory = runtimeDirectory,
                        .socketPath = runtimeDirectory + QStringLiteral("/javelind.sock"),
                        .limits = {},
-                       .protocol = {.major = 6, .minor = 0},
                        .expectedBuild = std::nullopt,
                        .maximumQueuedFrames = 16,
                        .maximumQueuedBytes = 4096,
                        .responseTimeoutMilliseconds = 1000,
                        .enforcePeerCredentials = false},
-            .protocol = {.major = 6, .minor = 0},
             .build = {.application = QStringLiteral("Javelin-Mail"),
                       .revision = QStringLiteral("daemon-test")},
             .guiExecutable = {},
@@ -624,12 +622,10 @@ TEST_CASE("daemon process migrates settings before exposing readiness", "[app][d
     CHECK(duplicateError->code == javelin::app::DaemonStartupErrorCode::InstanceAlreadyRunning);
     CHECK(process.isReady());
 
-    const auto hello = process.handleHello({.protocol = {.major = 6, .minor = 0},
-                                            .build = {.application = QStringLiteral("Javelin-Mail"),
+    const auto hello = process.handleHello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                                       .revision = QStringLiteral("daemon-test")}});
     const auto* ready = std::get_if<javelin::protocol::ReadyReply>(&hello);
     REQUIRE(ready != nullptr);
-    CHECK(ready->protocol.major == 6);
     CHECK(ready->cache.instance.value != QUuid{});
     CHECK(ready->cache.schema.value > 0);
 

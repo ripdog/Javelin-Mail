@@ -256,14 +256,10 @@ namespace javelin::protocol
                                   malformed(QStringLiteral("HELLO was sent twice")));
                 return;
             }
-            if (hello->protocol.major != m_options.protocol.major ||
-                hello->protocol.minor > m_options.protocol.minor ||
-                (m_options.expectedBuild.has_value() && hello->build != *m_options.expectedBuild))
+            if (m_options.expectedBuild.has_value() && hello->build != *m_options.expectedBuild)
             {
                 HandshakeRejected rejected{
-                    .error = {.code = hello->protocol.major != m_options.protocol.major
-                                          ? BoundaryErrorCode::InvalidProtocol
-                                          : BoundaryErrorCode::IncompatibleBuild,
+                    .error = {.code = BoundaryErrorCode::IncompatibleBuild,
                               .field = QStringLiteral("hello"),
                               .detail = QStringLiteral(
                                   "socket peer is not compatible with this daemon")}};

@@ -21,11 +21,21 @@ namespace javelin::protocol
             return {.code = SocketFrameErrorCode::MalformedPayload, .detail = std::move(detail)};
         }
 
-        // Messages exchanged before build compatibility is known use a frozen byte layout, so an
-        // older or newer peer can still read the handshake and receive a typed incompatibility
-        // instead of a decoding failure. Never change these layouts: change the protocol version
-        // or build identity instead. Every message after a successful handshake uses the generic
-        // wire codec, because both peers are then known to share the same contract types.
+        // Messages exchanged before build compatibility is known use a frozen byte layout, so a
+        // peer from another build can still read the handshake and receive a typed
+        // incompatibility instead of a decoding failure. Never change these layouts. Every message
+        // after a successful handshake uses the generic wire codec, because both peers are then
+        // known to be the same build.
+
+        // Builds before exact build identity sent a two-part protocol version in this slot and
+        // rejected a HELLO whose first part differed. The slot keeps one fixed value so those
+        // builds still decode the handshake and answer with a typed rejection; nothing compares
+        // it any more.
+        struct LayoutMarker
+        {
+            static constexpr quint16 major = 6;
+            static constexpr quint16 minor = 0;
+        };
         class FrozenWriter final
         {
           public:
@@ -35,9 +45,9 @@ namespace javelin::protocol
                 m_stream.setByteOrder(QDataStream::BigEndian);
             }
 
-            FrozenWriter& operator<<(const ProtocolVersion& protocol)
+            FrozenWriter& operator<<(LayoutMarker)
             {
-                m_stream << protocol.major << protocol.minor;
+                m_stream << LayoutMarker::major << LayoutMarker::minor;
                 return *this;
             }
 
@@ -83,9 +93,11 @@ namespace javelin::protocol
                 m_stream.setByteOrder(QDataStream::BigEndian);
             }
 
-            FrozenReader& operator>>(ProtocolVersion& protocol)
+            FrozenReader& operator>>(LayoutMarker)
             {
-                m_stream >> protocol.major >> protocol.minor;
+                quint16 ignoredMajor = 0;
+                quint16 ignoredMinor = 0;
+                m_stream >> ignoredMajor >> ignoredMinor;
                 return *this;
             }
 
@@ -209,7 +221,7 @@ namespace javelin::protocol
             const auto kind =
                 static_cast<SocketFrameKind>(firstClientRequestKind + request.index());
             if (const auto* hello = std::get_if<HelloRequest>(&request))
-                return (FrozenWriter{} << hello->protocol << hello->build).finish(kind);
+                return (FrozenWriter{} << LayoutMarker{} << hello->build).finish(kind);
             return std::visit([kind](const auto& value) { return encodePayload(kind, value); },
                               request);
         }
@@ -225,7 +237,7 @@ namespace javelin::protocol
             {
                 HelloRequest request;
                 FrozenReader reader{payload};
-                reader >> request.protocol >> request.build;
+                reader >> LayoutMarker{} >> request.build;
                 if (!reader.atEnd())
                     return malformed(QStringLiteral("invalid HELLO payload"));
                 return ClientRequest{std::move(request)};
@@ -237,7 +249,7 @@ namespace javelin::protocol
         {
             FrozenWriter writer;
             if (const auto* ready = std::get_if<ReadyReply>(&reply))
-                writer << quint8{0} << ready->protocol << ready->daemon.value
+                writer << quint8{0} << LayoutMarker{} << ready->daemon.value
                        << ready->cache.instance.value << ready->cache.schema.value
                        << quint64{ready->cache.dataVersion.value} << ready->cacheDatabasePath
                        << quint64{ready->epoch.value} << quint64{ready->settingsRevision.value};
@@ -258,7 +270,7 @@ namespace javelin::protocol
                 quint64 dataVersion = 0;
                 quint64 epoch = 0;
                 quint64 settingsRevision = 0;
-                reader >> ready.protocol >> ready.daemon.value >> ready.cache.instance.value >>
+                reader >> LayoutMarker{} >> ready.daemon.value >> ready.cache.instance.value >>
                     ready.cache.schema.value >> dataVersion >> ready.cacheDatabasePath >> epoch >>
                     settingsRevision;
                 if (!reader.atEnd())
@@ -336,7 +348,7 @@ namespace javelin::protocol
             auto encodedRoute = encodeActivationRoute(route);
             if (const auto* error = std::get_if<SocketFrameError>(&encodedRoute))
                 return *error;
-            auto header = (FrozenWriter{} << options.protocol
+            auto header = (FrozenWriter{} << LayoutMarker{}
                                           << options.expectedBuild.value_or(BuildIdentity{}))
                               .finish(SocketFrameKind::ActivationRequest);
             if (auto* payload = std::get_if<EncodedPayload>(&header))
@@ -349,7 +361,7 @@ namespace javelin::protocol
         {
             DecodedActivationRequest request;
             FrozenReader reader{payload};
-            reader >> request.protocol >> request.build;
+            reader >> LayoutMarker{} >> request.build;
             if (!reader.ok())
                 return malformed(QStringLiteral("invalid activation request"));
             request.routePayload = reader.remainder();

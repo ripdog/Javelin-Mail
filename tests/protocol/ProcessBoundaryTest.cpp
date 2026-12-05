@@ -41,8 +41,7 @@ namespace
       public:
         HandshakeReply handleHello(const HelloRequest&) override
         {
-            return ReadyReply{.protocol = {.major = 1, .minor = 0},
-                              .daemon = {.value = QUuid::createUuid()},
+            return ReadyReply{.daemon = {.value = QUuid::createUuid()},
                               .cache = {.instance = {.value = QUuid::createUuid()},
                                         .schema = {.value = 3},
                                         .dataVersion = {.value = 7}},
@@ -225,8 +224,7 @@ namespace
                                CacheAccessClient& cacheAccessClient, RecordingHandler& handler)
     {
         const auto handshake =
-            daemonStatusClient.hello({.protocol = {.major = 1, .minor = 0},
-                                      .build = {.application = QStringLiteral("Javelin-Mail"),
+            daemonStatusClient.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                                 .revision = QStringLiteral("test")}});
         REQUIRE(std::get_if<ReadyReply>(&handshake) != nullptr);
 
@@ -375,7 +373,6 @@ namespace
         return {.runtimeDirectory = directory.path(),
                 .socketPath = QDir{directory.path()}.filePath(QStringLiteral("javelind.sock")),
                 .limits = {},
-                .protocol = {.major = 1, .minor = 0},
                 .expectedBuild = BuildIdentity{.application = QStringLiteral("Javelin-Mail"),
                                                .revision = QStringLiteral("test")},
                 .maximumQueuedFrames = 8,
@@ -760,8 +757,7 @@ TEST_CASE("endpoint exposes settings, handshake, lifecycle and events through ty
     InProcessEndpoint endpoint{handler};
     REQUIRE_FALSE(endpoint.attachEventSink(sink).has_value());
 
-    const auto handshake = endpoint.hello({.protocol = {.major = 1, .minor = 0},
-                                           .build = {.application = QStringLiteral("Javelin-Mail"),
+    const auto handshake = endpoint.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                                      .revision = QStringLiteral("test")}});
     REQUIRE(std::get_if<ReadyReply>(&handshake) != nullptr);
     const auto settings = endpoint.getSettings();
@@ -1057,8 +1053,7 @@ TEST_CASE("socket endpoint runs the transport-neutral typed surface", "[protocol
     REQUIRE_FALSE(endpoint.listen().has_value());
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     CHECK(std::holds_alternative<ReadyReply>(
-        client.hello({.protocol = {.major = 1, .minor = 0},
-                      .build = {.application = QStringLiteral("Javelin-Mail"),
+        client.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                 .revision = QStringLiteral("test")}})));
     CHECK_FALSE(client.ping().has_value());
 }
@@ -1076,8 +1071,7 @@ TEST_CASE("socket endpoint admits every onboarding remote action", "[protocol][s
     SocketDaemonClient client{options};
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     REQUIRE(std::holds_alternative<ReadyReply>(
-        client.hello({.protocol = {.major = 1, .minor = 0},
-                      .build = {.application = QStringLiteral("Javelin-Mail"),
+        client.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                 .revision = QStringLiteral("test")}})));
 
     const std::array actionIds{
@@ -1114,8 +1108,7 @@ TEST_CASE("socket boundary events permit synchronous follow-up requests", "[prot
     REQUIRE_FALSE(client.attachEventSink(sink).has_value());
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     REQUIRE(std::holds_alternative<ReadyReply>(
-        client.hello({.protocol = {.major = 1, .minor = 0},
-                      .build = {.application = QStringLiteral("Javelin-Mail"),
+        client.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                 .revision = QStringLiteral("test")}})));
 
     endpoint.publishEvent(CacheInvalidation{
@@ -1143,8 +1136,7 @@ TEST_CASE("socket command admission remains pending while a connected daemon is 
     SocketDaemonClient client{options};
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     REQUIRE(std::holds_alternative<ReadyReply>(
-        client.hello({.protocol = {.major = 1, .minor = 0},
-                      .build = {.application = QStringLiteral("Javelin-Mail"),
+        client.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                 .revision = QStringLiteral("test")}})));
 
     handler.onCommand = [] { QThread::msleep(150); };
@@ -1180,8 +1172,7 @@ TEST_CASE("socket synchronous reply timeout does not disconnect a live daemon",
     SocketDaemonClient client{options};
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     REQUIRE(std::holds_alternative<ReadyReply>(
-        client.hello({.protocol = {.major = 1, .minor = 0},
-                      .build = {.application = QStringLiteral("Javelin-Mail"),
+        client.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                 .revision = QStringLiteral("test")}})));
 
     std::atomic_int pingCount = 0;
@@ -1219,8 +1210,7 @@ TEST_CASE("socket timed-out non-resumable reply does not consume pending reply c
     SocketDaemonClient client{clientOptions};
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     REQUIRE(std::holds_alternative<ReadyReply>(
-        client.hello({.protocol = {.major = 1, .minor = 0},
-                      .build = {.application = QStringLiteral("Javelin-Mail"),
+        client.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                 .revision = QStringLiteral("test")}})));
 
     std::atomic_bool delayedPing = true;
@@ -1257,8 +1247,7 @@ TEST_CASE("socket async command admission bounds outstanding replies", "[protoco
     SocketDaemonClient client{options};
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     REQUIRE(std::holds_alternative<ReadyReply>(
-        client.hello({.protocol = {.major = 1, .minor = 0},
-                      .build = {.application = QStringLiteral("Javelin-Mail"),
+        client.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                 .revision = QStringLiteral("test")}})));
 
     handler.onCommand = [] { QThread::msleep(150); };
@@ -1291,11 +1280,10 @@ TEST_CASE("handshake messages keep their frozen byte layout", "[protocol][socket
     };
 
     const auto hello = javelin::protocol::detail::encodeClientRequest(HelloRequest{
-        .protocol = {.major = 6, .minor = 2},
         .build = {.application = QStringLiteral("app"), .revision = QStringLiteral("rev")}});
     REQUIRE(std::holds_alternative<javelin::protocol::detail::EncodedPayload>(hello));
     CHECK(std::get<javelin::protocol::detail::EncodedPayload>(hello).payload ==
-          frozen(quint16{6}, quint16{2}, QStringLiteral("app"), QStringLiteral("rev")));
+          frozen(quint16{6}, quint16{0}, QStringLiteral("app"), QStringLiteral("rev")));
 
     const auto rejected = javelin::protocol::detail::encodeHandshakeReply(
         HandshakeRejected{.error = {.code = BoundaryErrorCode::IncompatibleBuild,
@@ -1558,8 +1546,7 @@ TEST_CASE("socket endpoint rejects malformed peers and classifies lost replies",
     SocketDaemonClient client{options};
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     REQUIRE(std::holds_alternative<ReadyReply>(
-        client.hello({.protocol = {.major = 1, .minor = 0},
-                      .build = {.application = QStringLiteral("Javelin-Mail"),
+        client.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                 .revision = QStringLiteral("test")}})));
     SocketDaemonEndpoint* endpointPointer = endpoint.endpointForThreadCallback();
     handler.onCommand = [endpointPointer] { endpointPointer->close(); };
@@ -1595,8 +1582,7 @@ TEST_CASE("socket invalidation batches preserve windows while writes are pending
     REQUIRE_FALSE(client.attachEventSink(sink).has_value());
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     REQUIRE(std::holds_alternative<ReadyReply>(
-        client.hello({.protocol = {.major = 1, .minor = 0},
-                      .build = {.application = QStringLiteral("Javelin-Mail"),
+        client.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                 .revision = QStringLiteral("test")}})));
     auto* server = endpoint.endpointForThreadCallback();
     QMetaObject::invokeMethod(
@@ -1654,8 +1640,7 @@ TEST_CASE("socket invalidation coalescing does not cross a saturated newer frame
     REQUIRE_FALSE(client.attachEventSink(sink).has_value());
     REQUIRE_FALSE(client.connectToDaemon().has_value());
     REQUIRE(std::holds_alternative<ReadyReply>(
-        client.hello({.protocol = {.major = 1, .minor = 0},
-                      .build = {.application = QStringLiteral("Javelin-Mail"),
+        client.hello({.build = {.application = QStringLiteral("Javelin-Mail"),
                                 .revision = QStringLiteral("test")}})));
     auto* server = endpoint.endpointForThreadCallback();
     QMetaObject::invokeMethod(

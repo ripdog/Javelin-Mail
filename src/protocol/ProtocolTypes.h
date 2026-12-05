@@ -32,13 +32,6 @@ namespace javelin::protocol
         friend bool operator==(const OperationId&, const OperationId&) = default;
     };
 
-    struct ProtocolVersion
-    {
-        std::uint16_t major = 6;
-        std::uint16_t minor = 0;
-        friend bool operator==(const ProtocolVersion&, const ProtocolVersion&) = default;
-    };
-
     struct BuildIdentity
     {
         QString application;

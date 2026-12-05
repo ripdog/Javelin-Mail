@@ -32,7 +32,6 @@ namespace javelin::app
     struct DaemonProcessOptions
     {
         javelin::protocol::SocketEndpointOptions socket;
-        javelin::protocol::ProtocolVersion protocol;
         javelin::protocol::BuildIdentity build;
         QString guiExecutable;
         QString cacheRootPath;

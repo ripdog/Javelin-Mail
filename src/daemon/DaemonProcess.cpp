@@ -106,7 +106,6 @@ namespace javelin::app
     {
         if (!m_options.socket.expectedBuild.has_value())
             m_options.socket.expectedBuild = m_options.build;
-        m_options.socket.protocol = m_options.protocol;
         m_performanceTimer.setInterval(30'000);
         connect(&m_performanceTimer, &QTimer::timeout, this, &DaemonProcess::samplePerformance);
         m_oauthRefreshTimer.setInterval(60'000);
@@ -464,15 +463,6 @@ namespace javelin::app
             metrics.finish(QStringLiteral("unavailable"));
             return HandshakeRejected{.error = notReadyError()};
         }
-        if (request.protocol.major != m_options.protocol.major ||
-            request.protocol.minor > m_options.protocol.minor)
-        {
-            metrics.finish(QStringLiteral("rejected"), QStringLiteral("reason=protocol"));
-            return HandshakeRejected{
-                .error = {.code = BoundaryErrorCode::InvalidProtocol,
-                          .field = QStringLiteral("hello.protocol"),
-                          .detail = QStringLiteral("daemon protocol is incompatible")}};
-        }
         if (request.build != m_options.build)
         {
             metrics.finish(QStringLiteral("rejected"), QStringLiteral("reason=build"));
@@ -482,8 +472,7 @@ namespace javelin::app
                           .detail = QStringLiteral("daemon build identity is incompatible")}};
         }
         metrics.finish(QStringLiteral("ready"));
-        return ReadyReply{.protocol = m_options.protocol,
-                          .daemon = m_instanceId,
+        return ReadyReply{.daemon = m_instanceId,
                           .cache = cacheIdentity(),
                           .cacheDatabasePath = databasePath(),
                           .epoch = currentEpoch(),

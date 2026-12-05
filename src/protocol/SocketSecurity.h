@@ -34,7 +34,6 @@ namespace javelin::protocol
         QString runtimeDirectory;
         QString socketPath;
         BoundaryLimits limits;
-        ProtocolVersion protocol;
         std::optional<BuildIdentity> expectedBuild;
         std::size_t maximumQueuedFrames = 128;
         std::size_t maximumQueuedBytes = 4 * 1024 * 1024;

@@ -54,6 +54,14 @@ namespace javelin::app
             return detailError(GuiBootstrapErrorCode::DaemonUnavailable, error.detail);
         }
 
+        /// Whether a handshake rejection means the daemon is another build. Daemons from before
+        /// exact build identity rejected another build's HELLO as an invalid protocol version.
+        [[nodiscard]] bool rejectsAnotherBuild(const protocol::HandshakeRejected& rejected)
+        {
+            return rejected.error.code == protocol::BoundaryErrorCode::IncompatibleBuild ||
+                   rejected.error.code == protocol::BoundaryErrorCode::InvalidProtocol;
+        }
+
         [[nodiscard]] QString systemdUnitName()
         {
             return QStringLiteral("javelind.service");
@@ -141,7 +149,6 @@ namespace javelin::app
                        .maximumAffectedKeys = 64,
                        .maximumMaterializationItems = 500,
                        .maximumFrameBytes = 64 * 1024 * 1024},
-            .protocol = m_options.protocol,
             .expectedBuild = m_options.build,
             .maximumQueuedFrames = 128,
             .maximumQueuedBytes = 128 * 1024 * 1024,
@@ -602,25 +609,26 @@ namespace javelin::app
             }
         }
 
-        auto handshake =
-            m_client->hello({.protocol = m_options.protocol, .build = m_options.build});
+        auto handshake = m_client->hello({.build = m_options.build});
         // Only a starting GUI replaces a daemon from another build. A GUI that merely reconnects
         // may itself be the stale build, and replacing from there would stop the current daemon.
         if (const auto* rejected = std::get_if<protocol::HandshakeRejected>(&handshake);
             rejected != nullptr && allowStart && m_options.startDaemonIfMissing &&
-            rejected->error.code == protocol::BoundaryErrorCode::IncompatibleBuild)
+            rejectsAnotherBuild(*rejected))
         {
             if (const auto error = replaceIncompatibleDaemon())
             {
                 metrics.finish(QStringLiteral("replace_failed"));
                 return error;
             }
-            handshake = m_client->hello({.protocol = m_options.protocol, .build = m_options.build});
+            handshake = m_client->hello({.build = m_options.build});
         }
         if (const auto* rejected = std::get_if<protocol::HandshakeRejected>(&handshake))
         {
             const auto bootstrapError =
-                daemonBoundaryError(rejected->error, m_client->isConnected());
+                rejectsAnotherBuild(*rejected)
+                    ? detailError(GuiBootstrapErrorCode::IncompatibleDaemon, rejected->error.detail)
+                    : daemonBoundaryError(rejected->error, m_client->isConnected());
             if (bootstrapError.code != GuiBootstrapErrorCode::DaemonBusy)
                 m_client->disconnectFromDaemon();
             metrics.finish(QStringLiteral("rejected"));

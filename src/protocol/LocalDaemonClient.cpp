@@ -807,14 +807,7 @@ namespace javelin::protocol
             return HandshakeRejected{
                 .error = boundaryError(SocketTransportError{
                     .reason = SocketDisconnectReason::ProtocolViolation, .detail = error->detail})};
-        const auto& handshake = std::get<HandshakeReply>(reply);
-        if (const auto* ready = std::get_if<ReadyReply>(&handshake);
-            ready != nullptr && ready->protocol.major != request.protocol.major)
-            return HandshakeRejected{
-                .error = {.code = BoundaryErrorCode::IncompatibleBuild,
-                          .field = QStringLiteral("hello.protocol"),
-                          .detail = QStringLiteral("daemon returned an incompatible protocol")}};
-        return handshake;
+        return std::get<HandshakeReply>(reply);
     }
 
     std::optional<BoundaryError> SocketDaemonClient::ping()
