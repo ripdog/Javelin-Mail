@@ -6,8 +6,6 @@
 #include "app/UndoApplicationPorts.h"
 #include "daemon/DaemonServices.h"
 
-#include "jmap/auth/AccountOnboardingService.h"
-
 #include <QCryptographicHash>
 
 #include <algorithm>
@@ -21,6 +19,7 @@ namespace javelin::app
         constexpr std::size_t maximumReplayResultBytes = 32 * 1024 * 1024;
         constexpr auto replayResultLifetime = std::chrono::minutes{10};
         constexpr auto repeatableReplayLifetime = std::chrono::hours{1};
+        constexpr qsizetype daemonLogBatchSize = 50;
 
         [[nodiscard]] QString boundedLogText(const QString& value, const qsizetype maximumBytes)
         {
@@ -234,43 +233,6 @@ namespace javelin::app
         return reply;
     }
 
-    javelin::protocol::CommandReply DaemonRemoteActionDispatcher::dispatchRemote(
-        const javelin::protocol::CommandId& id,
-        const javelin::protocol::RemoteActionCommand& command)
-    {
-        const auto metadata = javelin::protocol::actions::findActionMetadata(command.action);
-        if (!metadata.has_value())
-            return reject(id, QStringLiteral("The remote action is unsupported."),
-                          javelin::protocol::BoundaryErrorCode::UnsupportedOperation);
-
-        using Domain = javelin::protocol::actions::ActionDomain;
-        switch (metadata->domain)
-        {
-        case Domain::Account:
-            return dispatchAccountAction(id, command);
-        case Domain::Calendar:
-            return dispatchCalendarAction(id, command);
-        case Domain::Compose:
-            return dispatchComposeAction(id, command);
-        case Domain::Contact:
-            return dispatchContactAction(id, command);
-        case Domain::Mail:
-            return dispatchMailAction(id, command);
-        case Domain::Sieve:
-            return dispatchSieveAction(id, command);
-        case Domain::Identity:
-            return dispatchIdentityAction(id, command);
-        case Domain::History:
-            return dispatchHistoryAction(id, command);
-        case Domain::Work:
-            return dispatchWorkAction(id, command);
-        case Domain::Developer:
-            return dispatchDeveloperAction(id, command);
-        }
-        return reject(id, QStringLiteral("The remote action domain is unsupported."),
-                      javelin::protocol::BoundaryErrorCode::UnsupportedOperation);
-    }
-
     javelin::protocol::CommandReply
     DaemonRemoteActionDispatcher::reject(const javelin::protocol::CommandId& id, QString detail,
                                          const javelin::protocol::BoundaryErrorCode code) const
@@ -313,21 +275,6 @@ namespace javelin::app
         };
     }
 
-    QCoro::Task<AccountAuthenticationResult>
-    DaemonRemoteActionDispatcher::finishOAuthAndFilter(OAuthFinishRequest request)
-    {
-        auto result = co_await m_services.onboardingService().finishOAuth(std::move(request));
-        co_return m_authenticationResultFilter(std::move(result));
-    }
-
-    QCoro::Task<AccountAuthenticationResult>
-    DaemonRemoteActionDispatcher::authenticateManuallyAndFilter(ManualAuthenticationRequest request)
-    {
-        auto result =
-            co_await m_services.onboardingService().authenticateManually(std::move(request));
-        co_return m_authenticationResultFilter(std::move(result));
-    }
-
     QCoro::Task<RemoteUndoExecutionResult>
     DaemonRemoteActionDispatcher::performUndo(const bool redo)
     {
@@ -346,6 +293,23 @@ namespace javelin::app
         disconnect(completed);
         disconnect(failed);
         co_return result;
+    }
+
+    void DaemonRemoteActionDispatcher::setDaemonLogSubscribed(const bool subscribed)
+    {
+        m_daemonLogSubscribed = subscribed;
+        if (!subscribed)
+            return;
+        const auto entries = LogStore::instance().entries();
+        for (qsizetype offset = 0; offset < entries.size(); offset += daemonLogBatchSize)
+        {
+            javelin::protocol::DaemonLogEntries event;
+            const qsizetype count = std::min(daemonLogBatchSize, entries.size() - offset);
+            event.entries.reserve(static_cast<std::size_t>(count));
+            for (qsizetype index = 0; index < count; ++index)
+                event.entries.push_back(diagnosticLogEntry(entries.at(offset + index)));
+            m_eventSink.onBoundaryEvent(event);
+        }
     }
 
     void DaemonRemoteActionDispatcher::complete(const javelin::protocol::OperationId& operation,

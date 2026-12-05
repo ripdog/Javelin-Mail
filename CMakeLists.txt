@@ -288,18 +288,9 @@ set(JAVELIN_FORMAT_FILES
     src/gui/messages/MessageConfirmationPresentation.h
     tests/gui/MessageConfirmationPresentationTest.cpp
     tests/app/RemoteCodecTest.cpp
-    src/daemon/actions/DaemonRemoteActionAccountHandler.cpp
-    src/daemon/actions/DaemonRemoteActionCalendarHandler.cpp
-    src/daemon/actions/DaemonRemoteActionComposeHandler.cpp
-    src/daemon/actions/DaemonRemoteActionContactHandler.cpp
-    src/daemon/actions/DaemonRemoteActionDeveloperHandler.cpp
     src/daemon/actions/DaemonRemoteActionDispatcher.cpp
     src/daemon/actions/DaemonRemoteActionDispatcher.h
-    src/daemon/actions/DaemonRemoteActionHistoryHandler.cpp
-    src/daemon/actions/DaemonRemoteActionIdentityHandler.cpp
-    src/daemon/actions/DaemonRemoteActionMailHandler.cpp
-    src/daemon/actions/DaemonRemoteActionSieveHandler.cpp
-    src/daemon/actions/DaemonRemoteActionWorkHandler.cpp
+    src/daemon/actions/DaemonRemoteActionRoutes.cpp
     src/client/RemoteActionClient.cpp
     src/client/RemoteActionClient.h
     src/app/RemoteCodec.h
@@ -2081,16 +2072,7 @@ add_library(javelin_daemon_core STATIC
     src/daemon/DaemonProcess.h
     src/daemon/actions/DaemonRemoteActionDispatcher.cpp
     src/daemon/actions/DaemonRemoteActionDispatcher.h
-    src/daemon/actions/DaemonRemoteActionAccountHandler.cpp
-    src/daemon/actions/DaemonRemoteActionCalendarHandler.cpp
-    src/daemon/actions/DaemonRemoteActionComposeHandler.cpp
-    src/daemon/actions/DaemonRemoteActionContactHandler.cpp
-    src/daemon/actions/DaemonRemoteActionDeveloperHandler.cpp
-    src/daemon/actions/DaemonRemoteActionHistoryHandler.cpp
-    src/daemon/actions/DaemonRemoteActionIdentityHandler.cpp
-    src/daemon/actions/DaemonRemoteActionMailHandler.cpp
-    src/daemon/actions/DaemonRemoteActionSieveHandler.cpp
-    src/daemon/actions/DaemonRemoteActionWorkHandler.cpp
+    src/daemon/actions/DaemonRemoteActionRoutes.cpp
     src/app/RemoteActionTypes.h
     src/app/OnboardingTypes.h
     src/app/RemoteCodec.h

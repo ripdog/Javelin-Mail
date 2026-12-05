@@ -19,106 +19,92 @@ namespace javelin::protocol::actions
     } // namespace detail
 
     using CalendarReadCached =
-        Descriptor<1, ActionDomain::Calendar, AdmissionSemantics::Immediate,
-                   ReplayPolicy::Reexecute, 0,
+        Descriptor<1, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute, 0,
                    std::tuple<std::string, javelin::jmap::calendar::VisibleInterval,
                               javelin::jmap::calendar::TimeZoneId>,
                    javelin::jmap::calendar::CalendarLoadResult>;
     using CalendarReadAccounts =
-        Descriptor<2, ActionDomain::Calendar, AdmissionSemantics::Immediate,
-                   ReplayPolicy::Reexecute, 0, std::tuple<>,
+        Descriptor<2, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute, 0, std::tuple<>,
                    javelin::jmap::calendar::CalendarAccountsResult>;
     using CalendarReadCalendars =
-        Descriptor<3, ActionDomain::Calendar, AdmissionSemantics::Immediate,
-                   ReplayPolicy::Reexecute, 0, std::tuple<std::string>,
-                   javelin::jmap::calendar::CalendarListResult>;
+        Descriptor<3, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute, 0,
+                   std::tuple<std::string>, javelin::jmap::calendar::CalendarListResult>;
     using CalendarRequestRange =
-        Descriptor<4, ActionDomain::Calendar, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Reexecute, detail::calendarOnly,
+        Descriptor<4, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute,
+                   detail::calendarOnly,
                    std::tuple<std::string, javelin::jmap::calendar::VisibleInterval,
                               javelin::jmap::calendar::TimeZoneId, bool>,
                    javelin::jmap::calendar::CalendarRefreshResult>;
     using CalendarCreateEvent =
-        Descriptor<5, ActionDomain::Calendar, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+        Descriptor<5, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
                    detail::calendarHistory,
                    std::tuple<std::string, javelin::jmap::calendar::CreateEventCommand,
                               javelin::app::undo::CommandOrigin>,
                    javelin::jmap::calendar::CalendarMutationResult>;
     using CalendarUpdateEvent =
-        Descriptor<6, ActionDomain::Calendar, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+        Descriptor<6, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
                    detail::calendarHistory,
                    std::tuple<std::string, javelin::jmap::calendar::UpdateEventCommand,
                               javelin::app::undo::CommandOrigin>,
                    javelin::jmap::calendar::CalendarMutationResult>;
     using CalendarDeleteEvent =
-        Descriptor<7, ActionDomain::Calendar, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+        Descriptor<7, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
                    detail::calendarHistory,
                    std::tuple<std::string, javelin::jmap::calendar::DeleteEventCommand,
                               javelin::app::undo::CommandOrigin>,
                    javelin::jmap::calendar::CalendarMutationResult>;
     using CalendarSetDefault = Descriptor<
-        8, ActionDomain::Calendar, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-        detail::calendarHistory,
+        8, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarHistory,
         std::tuple<std::string, std::string, std::string, javelin::app::undo::CommandOrigin>,
         javelin::jmap::calendar::CalendarMutationResult>;
     using CalendarCreate =
-        Descriptor<9, ActionDomain::Calendar, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+        Descriptor<9, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
                    detail::calendarHistory,
                    std::tuple<std::string, javelin::jmap::calendar::CreateCalendarCommand>,
                    javelin::jmap::calendar::CalendarMutationResult>;
     using CalendarDelete =
-        Descriptor<10, ActionDomain::Calendar, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Never, detail::calendarHistory,
+        Descriptor<10, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                   detail::calendarHistory,
                    std::tuple<std::string, javelin::jmap::calendar::DeleteCalendarCommand>,
                    javelin::jmap::calendar::CalendarMutationResult>;
     using CalendarSetVisible =
-        Descriptor<11, ActionDomain::Calendar, AdmissionSemantics::Immediate, ReplayPolicy::Never,
-                   detail::calendarHistory,
+        Descriptor<11, AdmissionSemantics::Immediate, ReplayPolicy::Never, detail::calendarHistory,
                    std::tuple<std::string, std::string, bool, javelin::app::undo::CommandOrigin>,
                    javelin::jmap::calendar::CalendarPreferenceResult>;
     using CalendarSetSubscribed =
-        Descriptor<73, ActionDomain::Calendar, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Never, detail::calendarHistory,
-                   std::tuple<std::string, std::string, std::string, bool>,
+        Descriptor<73, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                   detail::calendarHistory, std::tuple<std::string, std::string, std::string, bool>,
                    javelin::jmap::calendar::CalendarMutationResult>;
     using CalendarRespondEvent =
-        Descriptor<79, ActionDomain::Calendar, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Never, detail::calendarOnly,
+        Descriptor<79, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarOnly,
                    std::tuple<std::string, javelin::jmap::calendar::RespondToEventCommand>,
                    javelin::jmap::calendar::CalendarMutationResult>;
     using CalendarReadPendingInvitations =
-        Descriptor<90, ActionDomain::Calendar, AdmissionSemantics::Immediate,
-                   ReplayPolicy::Reexecute, 0, std::tuple<>,
+        Descriptor<90, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute, 0, std::tuple<>,
                    javelin::jmap::calendar::PendingCalendarInvitationsResult>;
-    using CalendarReadEvent =
-        Descriptor<91, ActionDomain::Calendar, AdmissionSemantics::Immediate,
-                   ReplayPolicy::Reexecute, 0, std::tuple<std::string, std::string>,
-                   javelin::jmap::calendar::CalendarEventReadResult>;
+    using CalendarReadEvent = Descriptor<91, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute,
+                                         0, std::tuple<std::string, std::string>,
+                                         javelin::jmap::calendar::CalendarEventReadResult>;
     using CalendarReadParticipantIdentities =
-        Descriptor<92, ActionDomain::Calendar, AdmissionSemantics::Immediate,
-                   ReplayPolicy::Reexecute, 0, std::tuple<std::string>,
-                   javelin::jmap::calendar::ParticipantIdentityListResult>;
+        Descriptor<92, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute, 0,
+                   std::tuple<std::string>, javelin::jmap::calendar::ParticipantIdentityListResult>;
     // Wire action ids are stable and contiguous. Slot 93 is reserved for the removed
     // CalendarReadRangeSnapshot action so later actions do not need to be renumbered.
     using CalendarReservedRangeSnapshot =
-        Descriptor<93, ActionDomain::Calendar, AdmissionSemantics::Immediate,
-                   ReplayPolicy::Reexecute, 0,
+        Descriptor<93, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute, 0,
                    std::tuple<std::string, javelin::jmap::calendar::VisibleInterval,
                               javelin::jmap::calendar::TimeZoneId>,
                    javelin::jmap::calendar::CalendarLoadResult>;
     using CalendarSetColor =
-        Descriptor<97, ActionDomain::Calendar, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Never, detail::calendarOnly,
+        Descriptor<97, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarOnly,
                    std::tuple<std::string, std::string, std::string, std::optional<std::string>>,
                    javelin::jmap::calendar::CalendarMutationResult>;
     using CalendarSetColors =
-        Descriptor<98, ActionDomain::Calendar, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Never, detail::calendarOnly,
+        Descriptor<98, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarOnly,
                    std::tuple<std::vector<javelin::app::CalendarColorChange>>,
                    javelin::app::CalendarColorBatchResult>;
     using CalendarSetDefaultAlerts =
-        Descriptor<99, ActionDomain::Calendar, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Never, detail::calendarOnly,
+        Descriptor<99, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::calendarOnly,
                    std::tuple<std::vector<javelin::app::CalendarDefaultAlertsChange>>,
                    javelin::app::CalendarDefaultAlertsBatchResult>;
     using CalendarActionTypes = std::tuple<

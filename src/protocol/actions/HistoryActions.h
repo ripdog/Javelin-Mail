@@ -24,22 +24,21 @@ namespace javelin::protocol::actions
     } // namespace detail
 
     using Undo =
-        Descriptor<56, ActionDomain::History, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::historyAll, std::tuple<>, javelin::app::RemoteUndoExecutionResult>;
+        Descriptor<56, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::historyAll,
+                   std::tuple<>, javelin::app::RemoteUndoExecutionResult>;
     using Redo =
-        Descriptor<57, ActionDomain::History, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::historyAll, std::tuple<>, javelin::app::RemoteUndoExecutionResult>;
+        Descriptor<57, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::historyAll,
+                   std::tuple<>, javelin::app::RemoteUndoExecutionResult>;
     using UndoAcknowledgeRemove =
-        Descriptor<58, ActionDomain::History, AdmissionSemantics::Immediate, ReplayPolicy::Never,
-                   detail::historyOnly, std::tuple<QString>,
-                   std::optional<javelin::jmap::cache::DatabaseError>>;
-    using UndoForget = Descriptor<59, ActionDomain::History, AdmissionSemantics::Immediate,
-                                  ReplayPolicy::Never, detail::historyOnly, std::tuple<QString>,
-                                  std::optional<javelin::jmap::cache::DatabaseError>>;
-    using UndoSnapshot = Descriptor<60, ActionDomain::History, AdmissionSemantics::Immediate,
-                                    ReplayPolicy::Reexecute, 0, std::tuple<>,
-                                    std::tuple<javelin::app::undo::HistoryState,
-                                               std::vector<javelin::app::undo::HistoryEntry>>>;
+        Descriptor<58, AdmissionSemantics::Immediate, ReplayPolicy::Never, detail::historyOnly,
+                   std::tuple<QString>, std::optional<javelin::jmap::cache::DatabaseError>>;
+    using UndoForget =
+        Descriptor<59, AdmissionSemantics::Immediate, ReplayPolicy::Never, detail::historyOnly,
+                   std::tuple<QString>, std::optional<javelin::jmap::cache::DatabaseError>>;
+    using UndoSnapshot =
+        Descriptor<60, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute, 0, std::tuple<>,
+                   std::tuple<javelin::app::undo::HistoryState,
+                              std::vector<javelin::app::undo::HistoryEntry>>>;
 
     using HistoryActionTypes =
         std::tuple<RegisteredAction<Undo, "Undo">, RegisteredAction<Redo, "Redo">,

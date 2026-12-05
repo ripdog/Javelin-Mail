@@ -29,6 +29,7 @@ namespace javelin::app
 {
     class DaemonServices;
     class MailboxObservation;
+    struct DaemonRemoteActionRoutes;
 
     class DaemonRemoteActionDispatcher final : public QObject
     {
@@ -57,6 +58,8 @@ namespace javelin::app
         void releaseGuiResources();
 
       private:
+        friend struct DaemonRemoteActionRoutes;
+
         struct ReplayEntry
         {
             javelin::protocol::CommandId id;
@@ -74,37 +77,6 @@ namespace javelin::app
         [[nodiscard]] javelin::protocol::CommandReply
         dispatchRemote(const javelin::protocol::CommandId& id,
                        const javelin::protocol::RemoteActionCommand& command);
-        [[nodiscard]] javelin::protocol::CommandReply
-        dispatchAccountAction(const javelin::protocol::CommandId& id,
-                              const javelin::protocol::RemoteActionCommand& command);
-        [[nodiscard]] javelin::protocol::CommandReply
-        dispatchCalendarAction(const javelin::protocol::CommandId& id,
-                               const javelin::protocol::RemoteActionCommand& command);
-        [[nodiscard]] javelin::protocol::CommandReply
-        dispatchComposeAction(const javelin::protocol::CommandId& id,
-                              const javelin::protocol::RemoteActionCommand& command);
-        [[nodiscard]] javelin::protocol::CommandReply
-        dispatchContactAction(const javelin::protocol::CommandId& id,
-                              const javelin::protocol::RemoteActionCommand& command);
-        [[nodiscard]] javelin::protocol::CommandReply
-        dispatchMailAction(const javelin::protocol::CommandId& id,
-                           const javelin::protocol::RemoteActionCommand& command);
-        [[nodiscard]] javelin::protocol::CommandReply
-        dispatchSieveAction(const javelin::protocol::CommandId& id,
-                            const javelin::protocol::RemoteActionCommand& command);
-        [[nodiscard]] javelin::protocol::CommandReply
-        dispatchIdentityAction(const javelin::protocol::CommandId& id,
-                               const javelin::protocol::RemoteActionCommand& command);
-        [[nodiscard]] javelin::protocol::CommandReply
-        dispatchHistoryAction(const javelin::protocol::CommandId& id,
-                              const javelin::protocol::RemoteActionCommand& command);
-        [[nodiscard]] javelin::protocol::CommandReply
-        dispatchWorkAction(const javelin::protocol::CommandId& id,
-                           const javelin::protocol::RemoteActionCommand& command);
-        [[nodiscard]] javelin::protocol::CommandReply
-        dispatchDeveloperAction(const javelin::protocol::CommandId& id,
-                                const javelin::protocol::RemoteActionCommand& command);
-
         template <typename Action, typename Apply>
         [[nodiscard]] javelin::protocol::CommandReply
         dispatchDecoded(const javelin::protocol::CommandId& id,
@@ -174,11 +146,8 @@ namespace javelin::app
         [[nodiscard]] javelin::protocol::CommandReply
         acceptAsync(const javelin::protocol::CommandId& id, javelin::protocol::ActionId action,
                     const javelin::protocol::OperationId& operation) const;
-        [[nodiscard]] QCoro::Task<AccountAuthenticationResult>
-        finishOAuthAndFilter(OAuthFinishRequest request);
-        [[nodiscard]] QCoro::Task<AccountAuthenticationResult>
-        authenticateManuallyAndFilter(ManualAuthenticationRequest request);
         [[nodiscard]] QCoro::Task<RemoteUndoExecutionResult> performUndo(bool redo);
+        void setDaemonLogSubscribed(bool subscribed);
         void complete(const javelin::protocol::OperationId& operation, QByteArray result);
         void fail(const javelin::protocol::OperationId& operation, QString detail);
         void setReplayReply(ReplayEntry& entry,

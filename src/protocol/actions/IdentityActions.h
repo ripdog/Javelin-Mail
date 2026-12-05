@@ -13,17 +13,17 @@ namespace javelin::protocol::actions
         constexpr auto senderIdentities = changedDomains(ChangedDomain::SenderIdentities);
     }
 
-    using IdentityList = Descriptor<44, ActionDomain::Identity, AdmissionSemantics::Asynchronous,
-                                    ReplayPolicy::Reexecute, 0, std::tuple<std::string>,
-                                    javelin::jmap::identity::IdentityListResult>;
-    using IdentitySave = Descriptor<45, ActionDomain::Identity, AdmissionSemantics::Asynchronous,
-                                    ReplayPolicy::Never, detail::senderIdentities,
+    using IdentityList =
+        Descriptor<44, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute, 0,
+                   std::tuple<std::string>, javelin::jmap::identity::IdentityListResult>;
+    using IdentitySave = Descriptor<45, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                                    detail::senderIdentities,
                                     std::tuple<std::string, javelin::jmap::domain::Identity>,
                                     javelin::jmap::identity::IdentitySaveResult>;
-    using IdentityDelete = Descriptor<46, ActionDomain::Identity, AdmissionSemantics::Asynchronous,
-                                      ReplayPolicy::Never, detail::senderIdentities,
-                                      std::tuple<std::string, std::string>,
-                                      javelin::jmap::identity::IdentityDeleteResult>;
+    using IdentityDelete =
+        Descriptor<46, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                   detail::senderIdentities, std::tuple<std::string, std::string>,
+                   javelin::jmap::identity::IdentityDeleteResult>;
 
     using IdentityActionTypes = std::tuple<RegisteredAction<IdentityList, "IdentityList">,
                                            RegisteredAction<IdentitySave, "IdentitySave">,

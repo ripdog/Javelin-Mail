@@ -11,11 +11,13 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 
 ## 1. IPC: one serializer, each command defined once (~8.1k → ~2k lines)
 
-- [ ] Generic action dispatch: each `Descriptor<>` names its port member function, so request and
-      result types follow from that member. One table-driven dispatcher replaces the
-      `daemon/actions/*Handler.cpp` switch cases.
-- [ ] Generic client proxy: replace the hand-written forwarding methods in
-      `client/RemoteApplicationPorts.cpp` with a generic call per descriptor.
+- [x] Generic action dispatch: one compile-time-checked route table
+      (`daemon/actions/DaemonRemoteActionRoutes.cpp`) forwards each action to its service member
+      and replaces the ten `daemon/actions/*Handler.cpp` switch files; the routing-only
+      `ActionDomain` is gone. Net ≈ −900 lines.
+- [x] Generic client proxy: checked, nothing to cut. `client/RemoteApplicationPorts.cpp` already
+      forwards through one generic `call<Action>`; what remains is the virtual override for each
+      port method, which C++ cannot generate.
 - [ ] Encode handshake, settings, invalidation, and activation frames with the generic codec
       instead of the field-by-field reader/writer in `protocol/SocketWireCodec.cpp`; fold
       `protocol/ProtocolValidation.cpp` checks into the decoded types.

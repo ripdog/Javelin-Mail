@@ -19,22 +19,20 @@ namespace javelin::protocol::actions
     }
 
     using DeveloperDiagnosticsSnapshot =
-        Descriptor<74, ActionDomain::Developer, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Reexecute, 0, std::tuple<>,
+        Descriptor<74, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute, 0, std::tuple<>,
                    javelin::app::DeveloperDiagnosticsResult>;
     using DeveloperMailboxClear =
-        Descriptor<75, ActionDomain::Developer, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Never, detail::developerMailbox,
-                   std::tuple<javelin::app::DeveloperMailboxClearCommand>,
+        Descriptor<75, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                   detail::developerMailbox, std::tuple<javelin::app::DeveloperMailboxClearCommand>,
                    javelin::app::DeveloperMailboxClearResult>;
     using AcknowledgeRemoteActionResult =
-        Descriptor<76, ActionDomain::Developer, AdmissionSemantics::Immediate, ReplayPolicy::Never,
-                   0, std::tuple<QString>, std::monostate>;
+        Descriptor<76, AdmissionSemantics::Immediate, ReplayPolicy::Never, 0, std::tuple<QString>,
+                   std::monostate>;
     using DeveloperLogSetSubscribed =
-        Descriptor<77, ActionDomain::Developer, AdmissionSemantics::Immediate, ReplayPolicy::Never,
-                   0, std::tuple<bool>, std::monostate>;
-    using DeveloperLogClear = Descriptor<78, ActionDomain::Developer, AdmissionSemantics::Immediate,
-                                         ReplayPolicy::Never, 0, std::tuple<>, std::monostate>;
+        Descriptor<77, AdmissionSemantics::Immediate, ReplayPolicy::Never, 0, std::tuple<bool>,
+                   std::monostate>;
+    using DeveloperLogClear = Descriptor<78, AdmissionSemantics::Immediate, ReplayPolicy::Never, 0,
+                                         std::tuple<>, std::monostate>;
 
     using DeveloperActionTypes =
         std::tuple<RegisteredAction<DeveloperDiagnosticsSnapshot, "DeveloperDiagnosticsSnapshot">,

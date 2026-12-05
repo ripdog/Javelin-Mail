@@ -29,42 +29,40 @@ namespace javelin::protocol::actions
     } // namespace detail
 
     using RemoveConfiguredAccount =
-        Descriptor<0, ActionDomain::Account, AdmissionSemantics::Immediate, ReplayPolicy::Never,
+        Descriptor<0, AdmissionSemantics::Immediate, ReplayPolicy::Never,
                    detail::removeAccountDomains, std::tuple<QString, QString, QStringList>,
                    std::optional<javelin::jmap::cache::DatabaseError>>;
 
-    using AccountBootstrap = Descriptor<47, ActionDomain::Account, AdmissionSemantics::Asynchronous,
+    using AccountBootstrap = Descriptor<47, AdmissionSemantics::Asynchronous,
                                         ReplayPolicy::Reexecute, detail::accountBootstrapDomains,
                                         std::tuple<javelin::app::AccountBootstrapIntent>,
                                         javelin::jmap::LiveRefreshResult>;
 
-    using ReloadSettings =
-        Descriptor<61, ActionDomain::Account, AdmissionSemantics::Immediate, ReplayPolicy::Never,
-                   detail::reloadSettingsDomains, std::tuple<>, std::monostate>;
+    using ReloadSettings = Descriptor<61, AdmissionSemantics::Immediate, ReplayPolicy::Never,
+                                      detail::reloadSettingsDomains, std::tuple<>, std::monostate>;
 
     using OnboardingDiscover =
-        Descriptor<67, ActionDomain::Account, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Reexecute, 0, std::tuple<javelin::app::AccountDiscoveryRequest>,
+        Descriptor<67, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute, 0,
+                   std::tuple<javelin::app::AccountDiscoveryRequest>,
                    javelin::app::AccountDiscoveryResult>;
     using OnboardingStartOAuth =
-        Descriptor<68, ActionDomain::Account, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   0, std::tuple<javelin::app::OAuthStartRequest>, javelin::app::OAuthStartResult>;
+        Descriptor<68, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
+                   std::tuple<javelin::app::OAuthStartRequest>, javelin::app::OAuthStartResult>;
     using OnboardingFinishOAuth =
-        Descriptor<69, ActionDomain::Account, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   0, std::tuple<javelin::app::OAuthFinishRequest>,
+        Descriptor<69, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
+                   std::tuple<javelin::app::OAuthFinishRequest>,
                    javelin::app::AccountAuthenticationResult>;
     using OnboardingAuthenticateManually =
-        Descriptor<70, ActionDomain::Account, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   0, std::tuple<javelin::app::ManualAuthenticationRequest>,
+        Descriptor<70, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
+                   std::tuple<javelin::app::ManualAuthenticationRequest>,
                    javelin::app::AccountAuthenticationResult>;
     using OnboardingRevokeOAuth =
-        Descriptor<71, ActionDomain::Account, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   0, std::tuple<javelin::app::OAuthRevocationRequest>,
+        Descriptor<71, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
+                   std::tuple<javelin::app::OAuthRevocationRequest>,
                    javelin::app::OAuthRevocationResult>;
     using OnboardingCancelOAuth =
-        Descriptor<72, ActionDomain::Account, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   0, std::tuple<javelin::app::OAuthCancelRequest>,
-                   javelin::app::OAuthCancelResult>;
+        Descriptor<72, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
+                   std::tuple<javelin::app::OAuthCancelRequest>, javelin::app::OAuthCancelResult>;
 
     using AccountActionTypes = std::tuple<
         RegisteredAction<RemoveConfiguredAccount, "RemoveConfiguredAccount">,

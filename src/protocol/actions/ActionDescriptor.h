@@ -15,20 +15,6 @@
 
 namespace javelin::protocol::actions
 {
-    enum class ActionDomain : std::uint8_t
-    {
-        Account,
-        Calendar,
-        Compose,
-        Contact,
-        Mail,
-        Sieve,
-        Identity,
-        History,
-        Work,
-        Developer,
-    };
-
     enum class AdmissionSemantics : std::uint8_t
     {
         Immediate,
@@ -68,13 +54,12 @@ namespace javelin::protocol::actions
         return result;
     }
 
-    template <std::uint16_t Id, ActionDomain Domain, AdmissionSemantics Admission,
-              ReplayPolicy Replay, ChangedDomainMask ChangedDomains, typename RequestType,
-              typename ResultType, std::size_t MaximumPayloadBytes = 1024 * 1024>
+    template <std::uint16_t Id, AdmissionSemantics Admission, ReplayPolicy Replay,
+              ChangedDomainMask ChangedDomains, typename RequestType, typename ResultType,
+              std::size_t MaximumPayloadBytes = 1024 * 1024>
     struct Descriptor
     {
         static constexpr ActionId id{Id};
-        static constexpr ActionDomain domain = Domain;
         static constexpr AdmissionSemantics admission = Admission;
         static constexpr ReplayPolicy replay = Replay;
         static constexpr ChangedDomainMask changedDomains = ChangedDomains;
@@ -111,7 +96,6 @@ namespace javelin::protocol::actions
     struct ActionMetadata
     {
         ActionId id;
-        ActionDomain domain;
         AdmissionSemantics admission;
         ReplayPolicy replay;
         ChangedDomainMask changedDomains;
@@ -124,7 +108,6 @@ namespace javelin::protocol::actions
     template <typename Action> [[nodiscard]] constexpr ActionMetadata metadata()
     {
         return {.id = Action::id,
-                .domain = Action::domain,
                 .admission = Action::admission,
                 .replay = Action::replay,
                 .changedDomains = Action::changedDomains,

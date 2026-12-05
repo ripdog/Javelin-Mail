@@ -16,61 +16,60 @@ namespace javelin::protocol::actions
     } // namespace detail
 
     using ContactRequestRefresh =
-        Descriptor<19, ActionDomain::Contact, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Reexecute, detail::contactsOnly, std::tuple<std::string>,
+        Descriptor<19, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute,
+                   detail::contactsOnly, std::tuple<std::string>,
                    javelin::jmap::contacts::ContactRefreshResult>;
     using ContactMutateAddressBook =
-        Descriptor<20, ActionDomain::Contact, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+        Descriptor<20, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
                    detail::contactsHistory,
                    std::tuple<std::string, javelin::app::AddressBookCommand>,
                    javelin::jmap::contacts::ContactMutationResult>;
-    using ContactSave = Descriptor<21, ActionDomain::Contact, AdmissionSemantics::Asynchronous,
-                                   ReplayPolicy::Never, detail::contactsHistory,
+    using ContactSave = Descriptor<21, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                                   detail::contactsHistory,
                                    std::tuple<std::string, javelin::app::SaveContactCommand>,
                                    javelin::jmap::contacts::ContactMutationResult>;
     using ContactSetStarred =
-        Descriptor<22, ActionDomain::Contact, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+        Descriptor<22, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
                    detail::contactsHistory,
                    std::tuple<std::string, javelin::app::SetContactsStarredCommand>,
                    javelin::jmap::contacts::ContactMutationResult>;
-    using ContactDelete = Descriptor<23, ActionDomain::Contact, AdmissionSemantics::Asynchronous,
-                                     ReplayPolicy::Never, detail::contactsHistory,
+    using ContactDelete = Descriptor<23, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                                     detail::contactsHistory,
                                      std::tuple<std::string, javelin::app::DeleteContactsCommand>,
                                      javelin::jmap::contacts::ContactMutationResult>;
     using ContactCreateGroup =
-        Descriptor<24, ActionDomain::Contact, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+        Descriptor<24, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
                    detail::contactsHistory,
                    std::tuple<std::string, javelin::app::CreateContactGroupCommand>,
                    javelin::jmap::contacts::ContactMutationResult>;
     using ContactDeleteGroup =
-        Descriptor<25, ActionDomain::Contact, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+        Descriptor<25, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
                    detail::contactsHistory,
                    std::tuple<std::string, javelin::app::DeleteContactGroupCommand>,
                    javelin::jmap::contacts::ContactMutationResult>;
     using ContactSetGroupMembership =
-        Descriptor<26, ActionDomain::Contact, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+        Descriptor<26, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
                    detail::contactsHistory,
                    std::tuple<std::string, javelin::app::SetContactGroupMembershipCommand>,
                    javelin::jmap::contacts::ContactMutationResult>;
-    using ContactCopy = Descriptor<27, ActionDomain::Contact, AdmissionSemantics::Asynchronous,
-                                   ReplayPolicy::Never, detail::contactsHistory,
+    using ContactCopy = Descriptor<27, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                                   detail::contactsHistory,
                                    std::tuple<std::string, javelin::app::CopyContactCommand>,
                                    javelin::jmap::contacts::ContactMutationResult>;
-    using ContactImport = Descriptor<28, ActionDomain::Contact, AdmissionSemantics::Asynchronous,
-                                     ReplayPolicy::Never, detail::contactsHistory,
+    using ContactImport = Descriptor<28, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                                     detail::contactsHistory,
                                      std::tuple<std::string, javelin::app::ImportContactsCommand>,
                                      javelin::jmap::contacts::ContactMutationResult>;
-    using ContactMerge = Descriptor<29, ActionDomain::Contact, AdmissionSemantics::Asynchronous,
-                                    ReplayPolicy::Never, detail::contactsHistory,
+    using ContactMerge = Descriptor<29, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                                    detail::contactsHistory,
                                     std::tuple<std::string, javelin::app::MergeContactsCommand>,
                                     javelin::jmap::contacts::ContactMutationResult>;
     using ContactUploadMedia =
-        Descriptor<30, ActionDomain::Contact, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   0, std::tuple<std::string, std::string, QByteArray, std::string>,
+        Descriptor<30, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
+                   std::tuple<std::string, std::string, QByteArray, std::string>,
                    javelin::jmap::contacts::ContactUploadResult>;
     using ContactDownloadMedia =
-        Descriptor<31, ActionDomain::Contact, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Reexecute, 0,
+        Descriptor<31, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute, 0,
                    std::tuple<std::string, std::string, std::string, std::string>,
                    javelin::jmap::contacts::ContactDownloadResult>;
 

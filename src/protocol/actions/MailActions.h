@@ -32,109 +32,97 @@ namespace javelin::protocol::actions
     } // namespace detail
 
     using MailQueueMailboxMutation =
-        Descriptor<32, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailMutation, std::tuple<javelin::app::MailboxSelectionMutationIntent>,
+        Descriptor<32, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
+                   std::tuple<javelin::app::MailboxSelectionMutationIntent>,
                    javelin::app::QueuedMailboxSelectionMutationResult>;
     using MailQueueDestroy = Descriptor<
-        33, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-        detail::mailMutation,
+        33, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
         std::tuple<std::string, std::optional<std::string>, javelin::app::MessageSelection>,
         javelin::app::QueuedMessageSelectionMutationResult>;
     using MailQueueMarkUnread = Descriptor<
-        34, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-        detail::mailMutation,
+        34, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
         std::tuple<std::string, std::optional<std::string>, javelin::app::MessageSelection>,
         javelin::app::QueuedMessageSelectionMutationResult>;
-    using MailQueueMarkRead =
-        Descriptor<35, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailMutation, std::tuple<std::string, std::string>,
-                   javelin::app::QueuedMessageSelectionMutationResult>;
+    using MailQueueMarkRead = Descriptor<35, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                                         detail::mailMutation, std::tuple<std::string, std::string>,
+                                         javelin::app::QueuedMessageSelectionMutationResult>;
     using MailQueueSetFlagged =
-        Descriptor<36, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailMutation, std::tuple<std::string, std::string, bool>,
+        Descriptor<36, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
+                   std::tuple<std::string, std::string, bool>,
                    javelin::app::QueuedMessageSelectionMutationResult>;
     using MailSubmitPending =
-        Descriptor<37, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailMutation, std::tuple<std::string, std::optional<std::string>>,
+        Descriptor<37, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
+                   std::tuple<std::string, std::optional<std::string>>,
                    javelin::jmap::SubmittedEmailMutationsResult>;
-    using MessageContent = Descriptor<48, ActionDomain::Mail, AdmissionSemantics::Asynchronous,
-                                      ReplayPolicy::Reexecute, detail::messageContent,
-                                      std::tuple<std::string, std::string>,
+    using MessageContent = Descriptor<48, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute,
+                                      detail::messageContent, std::tuple<std::string, std::string>,
                                       javelin::jmap::MessageContentRefreshResult>;
-    using AttachmentDownload = Descriptor<49, ActionDomain::Mail, AdmissionSemantics::Asynchronous,
-                                          ReplayPolicy::Reexecute, detail::messageContent,
-                                          std::tuple<std::string, std::string, std::string>,
-                                          javelin::jmap::AttachmentDownloadResult>;
-    using MessageSource = Descriptor<50, ActionDomain::Mail, AdmissionSemantics::Asynchronous,
-                                     ReplayPolicy::Reexecute, detail::messageContent,
-                                     std::tuple<std::string, std::string>,
+    using AttachmentDownload =
+        Descriptor<49, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute,
+                   detail::messageContent, std::tuple<std::string, std::string, std::string>,
+                   javelin::jmap::AttachmentDownloadResult>;
+    using MessageSource = Descriptor<50, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute,
+                                     detail::messageContent, std::tuple<std::string, std::string>,
                                      javelin::jmap::MessageSourceDownloadResult>;
     using MailboxObserve =
-        Descriptor<51, ActionDomain::Mail, AdmissionSemantics::Immediate, ReplayPolicy::Never, 0,
+        Descriptor<51, AdmissionSemantics::Immediate, ReplayPolicy::Never, 0,
                    std::tuple<QString, std::string, std::string>, std::monostate>;
-    using MailboxUnobserve =
-        Descriptor<52, ActionDomain::Mail, AdmissionSemantics::Immediate, ReplayPolicy::Never, 0,
-                   std::tuple<QString>, std::monostate>;
-    using MailboxWindow = Descriptor<53, ActionDomain::Mail, AdmissionSemantics::Asynchronous,
-                                     ReplayPolicy::Reexecute, detail::messageWindow,
-                                     std::tuple<javelin::app::MailboxWindowIntent>,
-                                     javelin::app::MailboxWindowResult>;
+    using MailboxUnobserve = Descriptor<52, AdmissionSemantics::Immediate, ReplayPolicy::Never, 0,
+                                        std::tuple<QString>, std::monostate>;
+    using MailboxWindow =
+        Descriptor<53, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute,
+                   detail::messageWindow, std::tuple<javelin::app::MailboxWindowIntent>,
+                   javelin::app::MailboxWindowResult>;
     using SearchWindow =
-        Descriptor<54, ActionDomain::Mail, AdmissionSemantics::Asynchronous,
-                   ReplayPolicy::Reexecute, detail::messageWindow,
-                   std::tuple<javelin::app::SearchWindowIntent>, javelin::app::SearchWindowResult>;
+        Descriptor<54, AdmissionSemantics::Asynchronous, ReplayPolicy::Reexecute,
+                   detail::messageWindow, std::tuple<javelin::app::SearchWindowIntent>,
+                   javelin::app::SearchWindowResult>;
     using SearchRetire =
-        Descriptor<55, ActionDomain::Mail, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute,
+        Descriptor<55, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute,
                    detail::messageWindow, std::tuple<std::string, std::string>, std::monostate>;
     using MailQueueSetTag =
-        Descriptor<80, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailMutation,
+        Descriptor<80, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
                    std::tuple<std::string, std::optional<std::string>,
                               javelin::app::MessageSelection, std::string, bool>,
                    javelin::app::QueuedMessageSelectionMutationResult>;
     using MailSaveTagDefinition =
-        Descriptor<81, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailMetadata, std::tuple<javelin::app::SaveMailTagDefinition>,
+        Descriptor<81, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMetadata,
+                   std::tuple<javelin::app::SaveMailTagDefinition>,
                    javelin::app::SaveMailTagDefinitionResult>;
-    using MailDeleteTag =
-        Descriptor<82, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailTagRemoval, std::tuple<std::string, std::string>,
-                   javelin::app::QueuedMailTagDeletionResult>;
+    using MailDeleteTag = Descriptor<82, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
+                                     detail::mailTagRemoval, std::tuple<std::string, std::string>,
+                                     javelin::app::QueuedMailTagDeletionResult>;
     using MailSetMailboxSubscribed =
-        Descriptor<83, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailboxTree, std::tuple<std::string, std::string, bool>,
+        Descriptor<83, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailboxTree,
+                   std::tuple<std::string, std::string, bool>,
                    javelin::jmap::MailboxSubscriptionChangeResult>;
     using MailCreateMailbox =
-        Descriptor<84, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailboxTree, std::tuple<std::string, std::string>,
-                   javelin::jmap::MailboxCreateResult>;
+        Descriptor<84, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailboxTree,
+                   std::tuple<std::string, std::string>, javelin::jmap::MailboxCreateResult>;
     using MailDestroyMailbox =
-        Descriptor<85, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailboxTree, std::tuple<std::string, std::string>,
-                   javelin::jmap::MailboxDestroyResult>;
+        Descriptor<85, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailboxTree,
+                   std::tuple<std::string, std::string>, javelin::jmap::MailboxDestroyResult>;
     using MailQueueSetSelectionFlagged = Descriptor<
-        87, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-        detail::mailMutation,
+        87, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
         std::tuple<std::string, std::optional<std::string>, javelin::app::MessageSelection, bool>,
         javelin::app::QueuedMessageSelectionMutationResult>;
     using ThreadEnsure =
-        Descriptor<88, ActionDomain::Mail, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute,
+        Descriptor<88, AdmissionSemantics::Immediate, ReplayPolicy::Reexecute,
                    detail::messageWindow, std::tuple<javelin::app::ThreadMaterializationIntent>,
                    std::monostate>;
     using MailTransferAcrossAccounts =
-        Descriptor<94, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailMutation, std::tuple<javelin::app::CrossAccountMailTransferIntent>,
+        Descriptor<94, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
+                   std::tuple<javelin::app::CrossAccountMailTransferIntent>,
                    javelin::app::MailTransferExecutionResult>;
     using SaveMessages =
-        Descriptor<95, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
+        Descriptor<95, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
                    std::tuple<javelin::app::SaveMessagesIntent>, javelin::app::SaveMessagesResult>;
     using StartMailExport =
-        Descriptor<96, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
+        Descriptor<96, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, 0,
                    std::tuple<javelin::app::MailExportIntent>, javelin::app::MailExportStartResult>;
     using StartMailImport =
-        Descriptor<100, ActionDomain::Mail, AdmissionSemantics::Asynchronous, ReplayPolicy::Never,
-                   detail::mailMutation, std::tuple<javelin::app::MailImportIntent>,
-                   javelin::app::MailImportStartResult>;
+        Descriptor<100, AdmissionSemantics::Asynchronous, ReplayPolicy::Never, detail::mailMutation,
+                   std::tuple<javelin::app::MailImportIntent>, javelin::app::MailImportStartResult>;
 
     using MailActionTypes =
         std::tuple<RegisteredAction<MailQueueMailboxMutation, "MailQueueMailboxMutation">,
