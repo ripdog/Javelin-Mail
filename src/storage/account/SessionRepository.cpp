@@ -16,44 +16,6 @@
 namespace javelin::jmap::cache
 {
 
-    namespace detail
-    {
-
-        struct RawCoreCapability
-        {
-            std::optional<std::uint64_t> maxSizeUpload;
-            std::optional<std::uint64_t> maxConcurrentUpload;
-            std::optional<std::uint64_t> maxSizeRequest;
-            std::optional<std::uint64_t> maxConcurrentRequests;
-            std::optional<std::uint64_t> maxCallsInRequest;
-            std::optional<std::uint64_t> maxObjectsInGet;
-            std::optional<std::uint64_t> maxObjectsInSet;
-            std::vector<std::string> collationAlgorithms;
-        };
-
-        struct RawContactsCapability
-        {
-            std::optional<std::uint64_t> maxAddressBooksPerCard;
-            bool mayCreateAddressBook = false;
-        };
-
-        struct RawCalendarsCapability
-        {
-            std::optional<std::uint64_t> maxCalendarsPerEvent;
-            std::string minDateTime;
-            std::string maxDateTime;
-            std::string maxExpandedQueryDuration;
-            std::optional<std::uint64_t> maxParticipantsPerEvent;
-            bool mayCreateCalendar = false;
-        };
-
-    } // namespace detail
-
-} // namespace javelin::jmap::cache
-
-namespace javelin::jmap::cache
-{
-
     namespace
     {
 
@@ -123,19 +85,8 @@ namespace javelin::jmap::cache
                 return "null";
             }
 
-            detail::RawCoreCapability raw{
-                .maxSizeUpload = capability->maxSizeUpload,
-                .maxConcurrentUpload = capability->maxConcurrentUpload,
-                .maxSizeRequest = capability->maxSizeRequest,
-                .maxConcurrentRequests = capability->maxConcurrentRequests,
-                .maxCallsInRequest = capability->maxCallsInRequest,
-                .maxObjectsInGet = capability->maxObjectsInGet,
-                .maxObjectsInSet = capability->maxObjectsInSet,
-                .collationAlgorithms = capability->collationAlgorithms,
-            };
-
             std::string buffer;
-            const auto writeError = glz::write_json(raw, buffer);
+            const auto writeError = glz::write_json(*capability, buffer);
             if (writeError)
             {
                 return "null";
@@ -153,7 +104,7 @@ namespace javelin::jmap::cache
                 return std::nullopt;
             }
 
-            detail::RawCoreCapability raw;
+            javelin::jmap::api::CoreCapability raw;
             const auto readError =
                 glz::read<glz::opts{.error_on_unknown_keys = false}>(raw, buffer);
             if (readError)
@@ -161,16 +112,7 @@ namespace javelin::jmap::cache
                 return std::nullopt;
             }
 
-            return javelin::jmap::api::CoreCapability{
-                .maxSizeUpload = raw.maxSizeUpload,
-                .maxConcurrentUpload = raw.maxConcurrentUpload,
-                .maxSizeRequest = raw.maxSizeRequest,
-                .maxConcurrentRequests = raw.maxConcurrentRequests,
-                .maxCallsInRequest = raw.maxCallsInRequest,
-                .maxObjectsInGet = raw.maxObjectsInGet,
-                .maxObjectsInSet = raw.maxObjectsInSet,
-                .collationAlgorithms = std::move(raw.collationAlgorithms),
-            };
+            return raw;
         }
 
         void bindAccount(QSqlQuery& query, const std::string_view localAccountId,
@@ -214,13 +156,7 @@ namespace javelin::jmap::cache
             std::string contactsJson = "null";
             if (account.accountCapabilities.contacts.has_value())
             {
-                const detail::RawContactsCapability raw{
-                    .maxAddressBooksPerCard =
-                        account.accountCapabilities.contacts->maxAddressBooksPerCard,
-                    .mayCreateAddressBook =
-                        account.accountCapabilities.contacts->mayCreateAddressBook,
-                };
-                if (glz::write_json(raw, contactsJson))
+                if (glz::write_json(*account.accountCapabilities.contacts, contactsJson))
                 {
                     contactsJson = "null";
                 }
@@ -232,15 +168,7 @@ namespace javelin::jmap::cache
             std::string calendarsJson = "null";
             if (const auto& capability = account.accountCapabilities.calendars)
             {
-                const detail::RawCalendarsCapability raw{
-                    .maxCalendarsPerEvent = capability->maxCalendarsPerEvent,
-                    .minDateTime = capability->minDateTime,
-                    .maxDateTime = capability->maxDateTime,
-                    .maxExpandedQueryDuration = capability->maxExpandedQueryDuration,
-                    .maxParticipantsPerEvent = capability->maxParticipantsPerEvent,
-                    .mayCreateCalendar = capability->mayCreateCalendar,
-                };
-                if (glz::write_json(raw, calendarsJson))
+                if (glz::write_json(*capability, calendarsJson))
                 {
                     calendarsJson = "null";
                 }
@@ -640,31 +568,17 @@ namespace javelin::jmap::cache
             }
             if (accountQuery.value(8).toInt() != 0)
             {
-                detail::RawContactsCapability raw;
+                javelin::jmap::api::ContactsCapability raw;
                 auto json = accountQuery.value(9).toString().toStdString();
                 if (!glz::read<glz::opts{.error_on_unknown_keys = false}>(raw, json))
-                {
-                    account.accountCapabilities.contacts = javelin::jmap::api::ContactsCapability{
-                        .maxAddressBooksPerCard = raw.maxAddressBooksPerCard,
-                        .mayCreateAddressBook = raw.mayCreateAddressBook,
-                    };
-                }
+                    account.accountCapabilities.contacts = std::move(raw);
             }
             if (accountQuery.value(10).toInt() != 0)
             {
-                detail::RawCalendarsCapability raw;
+                javelin::jmap::api::CalendarsCapability raw;
                 auto json = accountQuery.value(11).toString().toStdString();
                 if (!glz::read<glz::opts{.error_on_unknown_keys = false}>(raw, json))
-                {
-                    account.accountCapabilities.calendars = javelin::jmap::api::CalendarsCapability{
-                        .maxCalendarsPerEvent = raw.maxCalendarsPerEvent,
-                        .minDateTime = std::move(raw.minDateTime),
-                        .maxDateTime = std::move(raw.maxDateTime),
-                        .maxExpandedQueryDuration = std::move(raw.maxExpandedQueryDuration),
-                        .maxParticipantsPerEvent = raw.maxParticipantsPerEvent,
-                        .mayCreateCalendar = raw.mayCreateCalendar,
-                    };
-                }
+                    account.accountCapabilities.calendars = std::move(raw);
             }
             session.accounts.emplace(account.id, std::move(account));
         }

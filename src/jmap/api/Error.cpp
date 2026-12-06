@@ -6,12 +6,6 @@
 namespace
 {
 
-    struct RawMethodError
-    {
-        std::string type;
-        std::optional<std::string> description;
-    };
-
 } // namespace
 
 namespace javelin::jmap::api
@@ -75,7 +69,7 @@ namespace javelin::jmap::api
     ParsedEnvelope<MethodError> parseMethodError(const std::string_view json)
     {
         std::string buffer{json};
-        RawMethodError raw{};
+        MethodError raw{};
         const auto readError = glz::read<glz::opts{.error_on_unknown_keys = false}>(raw, buffer);
         if (readError)
         {
@@ -86,11 +80,7 @@ namespace javelin::jmap::api
         }
 
         return {
-            .value =
-                MethodError{
-                    .type = std::move(raw.type),
-                    .description = std::move(raw.description),
-                },
+            .value = std::move(raw),
             .error = std::nullopt,
         };
     }

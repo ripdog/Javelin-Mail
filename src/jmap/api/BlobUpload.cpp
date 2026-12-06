@@ -10,13 +10,6 @@
 
 namespace
 {
-    struct RawBlobUploadResponse
-    {
-        std::string accountId;
-        std::string blobId;
-        std::string type;
-        std::uint64_t size = 0;
-    };
 
     [[nodiscard]] QUrl uploadUrl(const std::string_view templateUrl,
                                  const std::string_view accountId)
@@ -105,7 +98,7 @@ namespace
                 .httpStatus = response.statusCode,
             };
         }
-        RawBlobUploadResponse raw;
+        BlobUploadResponse raw;
         std::string json = response.body.toStdString();
         const auto parseError = glz::read<glz::opts{.error_on_unknown_keys = false}>(raw, json);
         if (parseError)
@@ -115,12 +108,7 @@ namespace
         if (raw.accountId != expectedAccountId)
             return invalidResponse("The JMAP blob upload response returned the wrong account id");
 
-        return BlobUploadResponse{
-            .accountId = std::move(raw.accountId),
-            .blobId = std::move(raw.blobId),
-            .type = std::move(raw.type),
-            .size = raw.size,
-        };
+        return raw;
     }
 
 } // namespace
