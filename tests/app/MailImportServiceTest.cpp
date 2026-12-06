@@ -775,7 +775,8 @@ TEST_CASE("mail import retry recovers when queuing persistence fails once",
         "WHEN NEW.status='queued' AND (SELECT block FROM retry_gate LIMIT 1)=1 "
         "BEGIN SELECT RAISE(ABORT, 'forced retry queue failure'); END")));
 
-    fixture.service.networkBecameReachable();
+    fixture.scheduler.setNetworkReachable(false);
+    fixture.scheduler.setNetworkReachable(true);
     const bool splitStateObserved = spinUntil(
         [&]
         {
@@ -804,8 +805,8 @@ TEST_CASE("mail import retry recovers when queuing persistence fails once",
     CHECK(fixture.resourceTransport.uploadCalls == 1);
 }
 
-TEST_CASE("mail import authentication requeue recovers when queuing persistence fails once",
-          "[app][mail-import][service][retry][authentication][database]")
+TEST_CASE("mail import resumes when the scheduler restores authentication",
+          "[app][mail-import][service][retry][authentication]")
 {
     std::vector<std::function<void()>> deferred;
     std::vector<std::function<void()>> retries;
@@ -831,34 +832,13 @@ TEST_CASE("mail import authentication requeue recovers when queuing persistence 
                               (*waitingRecord)->progress, (*waitingRecord)->checkpointJson)
                       .has_value());
 
-    QSqlQuery setup{fixture.database.database()};
-    REQUIRE(
-        setup.exec(QStringLiteral("CREATE TEMP TABLE auth_retry_gate(block INTEGER NOT NULL)")));
-    REQUIRE(setup.exec(QStringLiteral("INSERT INTO auth_retry_gate(block) VALUES(1)")));
-    REQUIRE(setup.exec(QStringLiteral(
-        "CREATE TEMP TRIGGER fail_auth_import_requeue BEFORE UPDATE OF status ON background_jobs "
-        "WHEN NEW.status='queued' AND (SELECT block FROM auth_retry_gate LIMIT 1)=1 "
-        "BEGIN SELECT RAISE(ABORT, 'forced auth retry queue failure'); END")));
-
-    fixture.service.authenticationBecameAvailable();
-    REQUIRE(fixture.operation(admission.operationId).status == MailImportStatus::Running);
-    const auto splitJob = fixture.scheduler.find(admission.jobId);
-    const auto* splitRecord = std::get_if<std::optional<WorkRecord>>(&splitJob);
-    REQUIRE(splitRecord != nullptr);
-    REQUIRE(splitRecord->has_value());
-    REQUIRE((*splitRecord)->status == WorkStatus::WaitingForAuth);
-    REQUIRE(retries.size() == 1);
-
-    REQUIRE(setup.exec(QStringLiteral("UPDATE auth_retry_gate SET block=0")));
-    auto retry = std::move(retries.front());
-    retries.clear();
-    retry();
-
+    fixture.scheduler.authenticationRestored();
     const auto queuedJob = fixture.scheduler.find(admission.jobId);
     const auto* queuedRecord = std::get_if<std::optional<WorkRecord>>(&queuedJob);
     REQUIRE(queuedRecord != nullptr);
     REQUIRE(queuedRecord->has_value());
     REQUIRE((*queuedRecord)->status == WorkStatus::Queued);
+    CHECK(retries.empty());
 
     auto runPump = std::move(deferred.front());
     deferred.clear();

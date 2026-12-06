@@ -417,16 +417,13 @@ namespace javelin::app
         QObject::connect(m_accountRuntimeManager.get(), &AccountRuntimeManager::sessionRefreshed,
                          m_mailTransferWorkService.get(), [this](const QString&)
                          { m_mailTransferWorkService->restoreRecoverable(); });
-        QObject::connect(m_accountRuntimeManager.get(), &AccountRuntimeManager::networkReachable,
-                         m_mailTransferWorkService.get(),
-                         &MailTransferWorkService::networkBecameReachable);
         QObject::connect(m_errorCoordinator.get(),
                          &ApplicationErrorCoordinator::authenticationPauseChanged,
-                         m_mailTransferWorkService.get(),
+                         m_workScheduler.get(),
                          [this](const QString&, const bool paused)
                          {
                              if (!paused)
-                                 m_mailTransferWorkService->authenticationBecameAvailable();
+                                 m_workScheduler->authenticationRestored();
                          });
         m_mailExportService = std::make_unique<MailExportService>(
             m_databaseConnection, *m_methodTransport, *m_mailQueryClient, *m_messageContentClient,
@@ -437,16 +434,6 @@ namespace javelin::app
         QObject::connect(m_accountRuntimeManager.get(), &AccountRuntimeManager::sessionRefreshed,
                          m_mailExportService.get(),
                          [this](const QString&) { m_mailExportService->restoreRecoverable(); });
-        QObject::connect(m_accountRuntimeManager.get(), &AccountRuntimeManager::networkReachable,
-                         m_mailExportService.get(), &MailExportService::networkBecameReachable);
-        QObject::connect(m_errorCoordinator.get(),
-                         &ApplicationErrorCoordinator::authenticationPauseChanged,
-                         m_mailExportService.get(),
-                         [this](const QString&, const bool paused)
-                         {
-                             if (!paused)
-                                 m_mailExportService->authenticationBecameAvailable();
-                         });
         m_mailImportService = std::make_unique<MailImportService>(
             m_databaseConnection, *m_transport, *m_methodTransport, *m_accountRuntimeManager,
             *m_workScheduler,
@@ -463,16 +450,6 @@ namespace javelin::app
         QObject::connect(m_accountRuntimeManager.get(), &AccountRuntimeManager::sessionRefreshed,
                          m_mailImportService.get(),
                          [this](const QString&) { m_mailImportService->restoreRecoverable(); });
-        QObject::connect(m_accountRuntimeManager.get(), &AccountRuntimeManager::networkReachable,
-                         m_mailImportService.get(), &MailImportService::networkBecameReachable);
-        QObject::connect(m_errorCoordinator.get(),
-                         &ApplicationErrorCoordinator::authenticationPauseChanged,
-                         m_mailImportService.get(),
-                         [this](const QString&, const bool paused)
-                         {
-                             if (!paused)
-                                 m_mailImportService->authenticationBecameAvailable();
-                         });
         m_mailTransferCommandService = std::make_unique<MailTransferCommandService>(
             m_databaseConnection, *m_transport, *m_methodTransport, *m_messageContentClient,
             *m_accountRuntimeManager, *m_mailTransferHistoryCoordinator,

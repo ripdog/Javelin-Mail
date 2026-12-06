@@ -759,18 +759,6 @@ namespace javelin::app
         schedulePump();
     }
 
-    void MailExportService::networkBecameReachable()
-    {
-        restoreRecoverable();
-        requeueWaiting(false);
-    }
-
-    void MailExportService::authenticationBecameAvailable()
-    {
-        restoreRecoverable();
-        requeueWaiting(true);
-    }
-
     void MailExportService::schedulePump()
     {
         if (m_pumpScheduled)
@@ -835,36 +823,6 @@ namespace javelin::app
         return std::nullopt;
     }
 
-    void MailExportService::requeueWaiting(const bool authentication)
-    {
-        MailExportRepository repository{m_databaseConnection};
-        const auto listed = m_workScheduler.list();
-        const auto* jobs = std::get_if<std::vector<WorkRecord>>(&listed);
-        if (jobs == nullptr)
-            return;
-        for (const auto& job : *jobs)
-        {
-            const auto wanted =
-                authentication ? WorkStatus::WaitingForAuth : WorkStatus::WaitingForNetwork;
-            if (job.kind != WorkKind::MailExport || job.status != wanted)
-                continue;
-            const auto operationId = operationIdFor(job.jobId);
-            if (!operationId.has_value())
-                continue;
-            const auto operationResult = repository.findOperation(*operationId);
-            const auto* operation =
-                std::get_if<std::optional<MailExportOperationRecord>>(&operationResult);
-            if (operation == nullptr || !operation->has_value())
-                continue;
-            static_cast<void>(repository.setStatus(
-                *operationId, (*operation)->manifestSealed ? MailExportStatus::Running
-                                                           : MailExportStatus::Preparing));
-            static_cast<void>(m_workScheduler.update(job.jobId, WorkStatus::Queued, job.progress,
-                                                     job.checkpointJson));
-        }
-        schedulePump();
-    }
-
     QCoro::Task<void> MailExportService::runOne(std::string operationId, std::string jobId)
     {
         const auto guard = qScopeGuard(
@@ -889,7 +847,10 @@ namespace javelin::app
                     repository.setStatus(operationId, MailExportStatus::Running, std::nullopt));
             }
             else if (!(*operation)->manifestSealed &&
-                     (*operation)->status == MailExportStatus::Failed)
+                     ((*operation)->status == MailExportStatus::WaitingForSpace ||
+                      (*operation)->status == MailExportStatus::WaitingForNetwork ||
+                      (*operation)->status == MailExportStatus::WaitingForAuth ||
+                      (*operation)->status == MailExportStatus::Failed))
             {
                 static_cast<void>(
                     repository.setStatus(operationId, MailExportStatus::Preparing, std::nullopt));

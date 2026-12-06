@@ -54,15 +54,12 @@ namespace javelin::app
         [[nodiscard]] QCoro::Task<MailImportStartResult>
         startImport(MailImportIntent intent) override;
         void restoreRecoverable();
-        void networkBecameReachable();
-        void authenticationBecameAvailable();
 
       private:
         void schedulePump();
         void pump();
         [[nodiscard]] std::optional<javelin::jmap::OperationError>
         ensureTracked(std::string_view operationId);
-        void requeueWaiting(bool authentication);
         void scheduleTransientRetry(std::string operationId,
                                     const javelin::jmap::OperationError& error,
                                     bool authentication = false);

@@ -54,8 +54,6 @@ namespace javelin::app
 
         [[nodiscard]] QCoro::Task<MailTransferExecutionResult>
         advanceForeground(std::string operationId);
-        void networkBecameReachable();
-        void authenticationBecameAvailable();
         void restoreRecoverable();
 
       private:
@@ -67,7 +65,6 @@ namespace javelin::app
         void ensureTracked(std::string_view operationId);
         void repairCompletedHistory(const MailTransferOperationRecord& operation,
                                     std::string_view jobId);
-        void requeueWaiting(WorkStatus status);
 
         javelin::jmap::cache::DatabaseConnection& m_databaseConnection;
         javelin::jmap::api::AbstractTransport& m_resourceTransport;

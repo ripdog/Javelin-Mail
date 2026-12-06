@@ -101,7 +101,10 @@ namespace javelin::app
 
         void beginForegroundWork();
         void endForegroundWork();
+        /// Jobs record what they wait for; the scheduler re-queues them when it returns, so a
+        /// worker only has to pump queued jobs.
         void setNetworkReachable(bool reachable);
+        void authenticationRestored();
         [[nodiscard]] bool mayStartBackgroundNetwork() const;
         [[nodiscard]] QString summary() const;
         [[nodiscard]] QMetaObject::Connection connectChanged(QObject* context,
@@ -115,6 +118,7 @@ namespace javelin::app
         [[nodiscard]] std::optional<javelin::jmap::cache::DatabaseError>
         setControlStatus(std::string_view jobId, WorkStatus status, bool pauseRequested);
         [[nodiscard]] bool mayStartNetwork(WorkPriority priority) const;
+        void requeueWaiting(WorkStatus waiting);
 
         javelin::jmap::cache::DatabaseConnection& m_connection;
         int m_foregroundDepth = 0;

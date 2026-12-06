@@ -688,32 +688,6 @@ namespace javelin::app
                 [this](const QString& accountId) { accountConfigured(accountId.toStdString()); });
         connect(&m_accountRuntime, &AccountRuntimeManager::networkReachable, this,
                 &MailMutationApplicationService::networkBecameReachable);
-        connect(
-            &m_errorCoordinator, &ApplicationErrorCoordinator::authenticationPauseChanged, this,
-            [this](const QString& connectionId, const bool paused)
-            {
-                if (paused)
-                    return;
-                const auto listed = m_workScheduler.list();
-                if (const auto* jobs = std::get_if<std::vector<WorkRecord>>(&listed))
-                {
-                    for (const auto& job : *jobs)
-                    {
-                        if (job.kind != WorkKind::TagDeletion ||
-                            job.status != WorkStatus::WaitingForAuth || !job.accountId.has_value())
-                            continue;
-                        const auto settings =
-                            m_accountRuntime.connectionSettingsFor(*job.accountId);
-                        if (settings.has_value() &&
-                            settings->connectionId == connectionId.toStdString())
-                        {
-                            static_cast<void>(m_workScheduler.update(
-                                job.jobId, WorkStatus::Queued, job.progress, job.checkpointJson));
-                        }
-                    }
-                }
-                scheduleTagDeletionPump();
-            });
     }
 
     void MailMutationApplicationService::setThreadMaterializationCoordinator(
@@ -736,21 +710,6 @@ namespace javelin::app
             schedulePendingEmailMutationReplay(accountId);
             scheduleMailboxMutationReconciliation(accountId);
         }
-        const auto listed = m_workScheduler.list();
-        if (const auto* jobs = std::get_if<std::vector<WorkRecord>>(&listed))
-        {
-            for (const auto& job : *jobs)
-            {
-                if (job.kind == WorkKind::TagDeletion &&
-                    job.status == WorkStatus::WaitingForNetwork && job.accountId.has_value() &&
-                    m_accountRuntime.configurationFor(*job.accountId).has_value())
-                {
-                    static_cast<void>(m_workScheduler.update(job.jobId, WorkStatus::Queued,
-                                                             job.progress, job.checkpointJson));
-                }
-            }
-        }
-        scheduleTagDeletionPump();
     }
 
     MessageContentApplicationService::MessageContentApplicationService(

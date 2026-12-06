@@ -2,6 +2,7 @@
 
 #include <KLocalizedString>
 
+#include <QDebug>
 #include <QSqlError>
 #include <QSqlQuery>
 
@@ -503,7 +504,35 @@ namespace javelin::app
         if (m_networkReachable == reachable)
             return;
         m_networkReachable = reachable;
+        if (reachable)
+            requeueWaiting(WorkStatus::WaitingForNetwork);
         Q_EMIT foregroundAvailabilityChanged();
+    }
+
+    void WorkScheduler::authenticationRestored()
+    {
+        requeueWaiting(WorkStatus::WaitingForAuth);
+    }
+
+    void WorkScheduler::requeueWaiting(const WorkStatus waiting)
+    {
+        QSqlQuery query{m_connection.database()};
+        {
+            const javelin::jmap::cache::DatabaseWriteScope writeScope{m_connection};
+            query.prepare(QStringLiteral(
+                "UPDATE background_jobs SET status='queued',updated_at=CURRENT_TIMESTAMP "
+                "WHERE status=:waiting AND pause_requested=0"));
+            query.bindValue(QStringLiteral(":waiting"),
+                            QString::fromStdString(std::string{toString(waiting)}));
+            if (!query.exec())
+            {
+                qWarning().noquote()
+                    << "Could not requeue waiting background jobs" << query.lastError().text();
+                return;
+            }
+        }
+        if (query.numRowsAffected() > 0)
+            Q_EMIT jobsChanged();
     }
 
     bool WorkScheduler::mayStartBackgroundNetwork() const

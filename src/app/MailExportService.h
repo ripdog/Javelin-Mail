@@ -46,15 +46,12 @@ namespace javelin::app
         [[nodiscard]] QCoro::Task<MailExportStartResult>
         startExport(MailExportIntent intent) override;
         void restoreRecoverable();
-        void networkBecameReachable();
-        void authenticationBecameAvailable();
 
       private:
         void schedulePump();
         void pump();
         [[nodiscard]] std::optional<javelin::jmap::OperationError>
         ensureTracked(std::string_view operationId);
-        void requeueWaiting(bool authentication);
         [[nodiscard]] QCoro::Task<void> runOne(std::string operationId, std::string jobId);
         [[nodiscard]] QCoro::Task<void> advanceOne(std::string operationId, std::string jobId);
         [[nodiscard]] QCoro::Task<std::optional<javelin::jmap::OperationError>>

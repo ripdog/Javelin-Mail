@@ -263,18 +263,6 @@ namespace javelin::app
         co_return co_await executeAndTrack(operationId, jobId);
     }
 
-    void MailTransferWorkService::networkBecameReachable()
-    {
-        restoreRecoverable();
-        requeueWaiting(WorkStatus::WaitingForNetwork);
-    }
-
-    void MailTransferWorkService::authenticationBecameAvailable()
-    {
-        restoreRecoverable();
-        requeueWaiting(WorkStatus::WaitingForAuth);
-    }
-
     void MailTransferWorkService::restoreRecoverable()
     {
         m_backgroundEnabled = true;
@@ -484,22 +472,6 @@ namespace javelin::app
         if (const auto* value = std::get_if<std::optional<MailTransferOperationRecord>>(&refreshed);
             value != nullptr && value->has_value())
             m_completionCallback(**value);
-    }
-
-    void MailTransferWorkService::requeueWaiting(const WorkStatus status)
-    {
-        const auto listed = m_workScheduler.list();
-        const auto* jobs = std::get_if<std::vector<WorkRecord>>(&listed);
-        if (jobs == nullptr)
-            return;
-        for (const auto& job : *jobs)
-        {
-            if (job.kind != WorkKind::MailTransfer || job.status != status)
-                continue;
-            static_cast<void>(m_workScheduler.update(job.jobId, WorkStatus::Queued, job.progress,
-                                                     job.checkpointJson));
-        }
-        schedulePump();
     }
 
 } // namespace javelin::app

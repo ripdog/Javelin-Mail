@@ -521,18 +521,6 @@ namespace javelin::app
         schedulePump();
     }
 
-    void MailImportService::networkBecameReachable()
-    {
-        restoreRecoverable();
-        requeueWaiting(false);
-    }
-
-    void MailImportService::authenticationBecameAvailable()
-    {
-        restoreRecoverable();
-        requeueWaiting(true);
-    }
-
     void MailImportService::schedulePump()
     {
         if (m_pumpScheduled)
@@ -593,25 +581,6 @@ namespace javelin::app
             }))
             return javelin::jmap::operationError(*error);
         return std::nullopt;
-    }
-
-    void MailImportService::requeueWaiting(const bool authentication)
-    {
-        const auto listed = m_workScheduler.list();
-        const auto* jobs = std::get_if<std::vector<WorkRecord>>(&listed);
-        if (jobs == nullptr)
-            return;
-        const auto wanted =
-            authentication ? WorkStatus::WaitingForAuth : WorkStatus::WaitingForNetwork;
-        for (const auto& job : *jobs)
-        {
-            if (job.kind != WorkKind::MailImport || job.status != wanted)
-                continue;
-            const auto operationId = operationIdFor(job.jobId);
-            if (!operationId.has_value())
-                continue;
-            requeueWaitingOperation(*operationId, authentication);
-        }
     }
 
     void MailImportService::scheduleTransientRetry(std::string operationId,

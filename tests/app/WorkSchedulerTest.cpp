@@ -657,3 +657,68 @@ TEST_CASE("work scheduler summary exposes progress and blocked work", "[app][wor
                       .has_value());
     CHECK(scheduler.summary() == QStringLiteral("1 background task failed"));
 }
+
+TEST_CASE("work scheduler requeues waiting work when its network or authentication returns",
+          "[app][work-scheduler]")
+{
+    if (QCoreApplication::instance() == nullptr)
+    {
+        static int argc = 1;
+        static char name[] = "work-scheduler-test";
+        static char* argv[]{name, nullptr};
+        static const auto application = std::make_unique<QCoreApplication>(argc, argv);
+        Q_UNUSED(application);
+    }
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid());
+    auto opened = javelin::jmap::cache::DatabaseConnection::open({
+        .connectionName = QStringLiteral("work-scheduler-waits-test"),
+        .databasePath = directory.filePath(QStringLiteral("cache.sqlite3")),
+    });
+    REQUIRE(std::holds_alternative<javelin::jmap::cache::DatabaseConnection>(opened));
+    auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
+    javelin::app::WorkScheduler scheduler{connection, nullptr, std::chrono::milliseconds{0}};
+
+    const auto waiting =
+        [&scheduler](const std::string& jobId, const javelin::app::WorkStatus status)
+    {
+        REQUIRE_FALSE(scheduler
+                          .ensure({.jobId = jobId,
+                                   .parentJobId = std::nullopt,
+                                   .accountId = std::nullopt,
+                                   .kind = javelin::app::WorkKind::MailExport,
+                                   .priority = javelin::app::WorkPriority::Bulk,
+                                   .title = QStringLiteral("Export"),
+                                   .checkpointJson = QStringLiteral("{}")})
+                          .has_value());
+        REQUIRE_FALSE(scheduler.update(jobId, status, {}).has_value());
+    };
+    const auto status = [&scheduler](const std::string& jobId)
+    {
+        const auto found = scheduler.find(jobId);
+        REQUIRE(std::get<std::optional<javelin::app::WorkRecord>>(found).has_value());
+        return std::get<std::optional<javelin::app::WorkRecord>>(found)->status;
+    };
+    waiting("network", javelin::app::WorkStatus::WaitingForNetwork);
+    waiting("auth", javelin::app::WorkStatus::WaitingForAuth);
+    waiting("paused", javelin::app::WorkStatus::WaitingForNetwork);
+    REQUIRE_FALSE(scheduler.pause("paused").has_value());
+
+    int changes = 0;
+    QObject::connect(&scheduler, &javelin::app::WorkScheduler::jobsChanged, &scheduler,
+                     [&changes] { ++changes; });
+    scheduler.authenticationRestored();
+    CHECK(status("auth") == javelin::app::WorkStatus::Queued);
+    CHECK(status("network") == javelin::app::WorkStatus::WaitingForNetwork);
+    CHECK(changes == 1);
+
+    scheduler.setNetworkReachable(false);
+    CHECK(status("network") == javelin::app::WorkStatus::WaitingForNetwork);
+    scheduler.setNetworkReachable(true);
+    CHECK(status("network") == javelin::app::WorkStatus::Queued);
+    CHECK(status("paused") == javelin::app::WorkStatus::Paused);
+    CHECK(changes == 2);
+
+    scheduler.authenticationRestored();
+    CHECK(changes == 2);
+}

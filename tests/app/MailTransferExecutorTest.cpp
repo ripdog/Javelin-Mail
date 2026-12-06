@@ -1444,7 +1444,8 @@ TEST_CASE("recoverable mail transfer resumes from background work after network 
     CHECK(fixture.resourceTransport.sendFromFileCalls == 0);
     CHECK(fixture.methodTransport.importCalls == 0);
 
-    workService.networkBecameReachable();
+    scheduler.setNetworkReachable(false);
+    scheduler.setNetworkReachable(true);
     REQUIRE(spinUntil(
         [&] { return fixture.operation(operationId).status == MailTransferStatus::Complete; }));
 

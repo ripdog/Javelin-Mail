@@ -206,7 +206,7 @@ The principal runtime objects are:
 | `DaemonRemoteActionDispatcher` | daemon | Decodes typed remote actions and routes them to application services |
 | `CommandDispatcher` | daemon | Admits stateful commands, preserves command identity, and separates rejection from later failure |
 | `SettingsRepository` | daemon | Owns the canonical revisioned settings snapshot and migration |
-| `WorkScheduler` | daemon | Prioritizes foreground, synchronization, indexing, offline, and maintenance work |
+| `WorkScheduler` | daemon | Prioritizes foreground, synchronization, indexing, offline, and maintenance work, and requeues jobs waiting for the network or authentication when it returns |
 | `ThreadMaterializationCoordinator` | daemon | Coalesces transient Thread targets from committed query windows and admits prefetch or interactive demand without persistent job rows |
 | `ThreadMembershipMaterializationWorker` | daemon | Fetches represented Thread membership and missing child Emails in explicit negotiated bounded batches, commits through optimistic consistency, and reconciles membership races |
 | `DaemonBackgroundController` | daemon | Composes desktop notification/action routing and fans typed committed background effects into maintenance, offline catch-up, indexing, tray refresh, reminders, delayed sends, and network recovery |
