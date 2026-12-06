@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/CalendarApplicationTypes.h"
 #include "app/MailApplicationTypes.h"
 #include "app/calendar/CalendarReminderMaterializationPort.h"
 #include "app/undo/CalendarHistoryPort.h"
@@ -109,6 +110,12 @@ namespace javelin::app
             std::string ownerAccountId, std::string accountId, std::string calendarId,
             std::unordered_map<std::string, javelin::jmap::calendar::Alert> withTime,
             std::unordered_map<std::string, javelin::jmap::calendar::Alert> withoutTime);
+        /// Applies color changes in order and reports partial failure in one summary.
+        [[nodiscard]] QCoro::Task<CalendarColorBatchResult>
+        setCalendarColors(std::vector<CalendarColorChange> changes);
+        /// Applies default-alert changes in order and reports partial failure in one summary.
+        [[nodiscard]] QCoro::Task<CalendarDefaultAlertsBatchResult>
+        setCalendarsDefaultAlerts(std::vector<CalendarDefaultAlertsChange> changes);
         [[nodiscard]] QCoro::Task<javelin::jmap::calendar::CalendarMutationResult>
         createCalendar(std::string ownerAccountId,
                        javelin::jmap::calendar::CreateCalendarCommand command);

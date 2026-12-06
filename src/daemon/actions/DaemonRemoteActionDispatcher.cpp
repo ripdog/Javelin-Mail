@@ -3,7 +3,7 @@
 
 #include "app/LogStore.h"
 #include "app/PerformanceMetrics.h"
-#include "app/UndoApplicationPorts.h"
+#include "app/undo/UndoManager.h"
 #include "daemon/DaemonServices.h"
 
 #include <QCryptographicHash>
@@ -278,17 +278,17 @@ namespace javelin::app
     DaemonRemoteActionDispatcher::performUndo(const bool redo)
     {
         RemoteUndoExecutionResult result;
-        auto& port = m_services.undoCommandPort();
-        const auto completed = connect(&port, &UndoCommandPort::executionCompleted, this,
+        auto& manager = m_services.undoManager();
+        const auto completed = connect(&manager, &undo::UndoManager::executionCompleted, this,
                                        [&result](QString entryId, undo::HistoryRefreshScope scope)
                                        {
                                            result.completedEntryId = std::move(entryId);
                                            result.refreshScope = std::move(scope);
                                        });
-        const auto failed = connect(&port, &UndoCommandPort::executionFailed, this,
+        const auto failed = connect(&manager, &undo::UndoManager::executionFailed, this,
                                     [&result](undo::HistoryFailure failure)
                                     { result.failure = std::move(failure); });
-        result.succeeded = redo ? co_await port.redo() : co_await port.undo();
+        result.succeeded = redo ? co_await manager.redo() : co_await manager.undo();
         disconnect(completed);
         disconnect(failed);
         co_return result;

@@ -1,20 +1,18 @@
 #include "daemon/actions/DaemonRemoteActionDispatcher.h"
 
 #include "app/AccountRefreshApplicationPorts.h"
-#include "app/CalendarApplicationPorts.h"
 #include "app/CalendarApplicationService.h"
-#include "app/ComposeApplicationPorts.h"
 #include "app/ComposeService.h"
 #include "app/ContactApplicationPorts.h"
 #include "app/DeveloperDiagnostics.h"
 #include "app/DeveloperMaintenance.h"
 #include "app/IdentityApplicationPorts.h"
 #include "app/LogStore.h"
-#include "app/MailApplicationPorts.h"
+#include "app/MailMutationApplicationService.h"
 #include "app/MailQueryApplicationService.h"
-#include "app/MessageContentApplicationPorts.h"
-#include "app/SieveApplicationPorts.h"
-#include "app/UndoApplicationPorts.h"
+#include "app/MailTransferCommandService.h"
+#include "app/MessageContentApplicationService.h"
+#include "app/SieveApplicationService.h"
 #include "app/WorkScheduler.h"
 #include "app/undo/UndoManager.h"
 #include "daemon/DaemonServices.h"
@@ -38,6 +36,12 @@ namespace javelin::app
     using javelin::protocol::CommandId;
     using javelin::protocol::CommandReply;
     using javelin::protocol::RemoteActionCommand;
+
+    namespace
+    {
+        template <typename Value> constexpr bool isTask = false;
+        template <typename Value> constexpr bool isTask<QCoro::Task<Value>> = true;
+    } // namespace
 
     /// Routes every remote action to the daemon service that executes it.
     ///
@@ -93,6 +97,12 @@ namespace javelin::app
             return task;
         }
 
+        /// Some services complete an asynchronously admitted action without suspending.
+        template <typename Result> static QCoro::Task<Result> completed(Result result)
+        {
+            co_return result;
+        }
+
         template <typename Action>
         static std::variant<typename Action::Request, CommandReply>
         decode(Dispatcher& dispatcher, const CommandId& id, const RemoteActionCommand& command)
@@ -111,7 +121,9 @@ namespace javelin::app
             return arguments;
         }
 
-        template <typename Action, auto Service, auto Method>
+        /// `UserOrigin` routes call a member whose last parameter is the command's undo origin;
+        /// every command arriving from the GUI is the user's own.
+        template <typename Action, auto Service, auto Method, bool UserOrigin = false>
         static CommandReply forwardCall(Dispatcher& dispatcher, const CommandId& id,
                                         const RemoteActionCommand& command)
         {
@@ -120,13 +132,24 @@ namespace javelin::app
                 return std::move(*reply);
             auto& service = std::invoke(Service, dispatcher.m_services);
             auto invoke = [&service](auto&&... values)
-            { return std::invoke(Method, service, std::move(values)...); };
+            {
+                if constexpr (UserOrigin)
+                    return std::invoke(Method, service, std::move(values)...,
+                                       undo::CommandOrigin::User);
+                else
+                    return std::invoke(Method, service, std::move(values)...);
+            };
             auto arguments = std::get<typename Action::Request>(std::move(decoded));
 
             if constexpr (Action::admission == actions::AdmissionSemantics::Asynchronous)
             {
-                return dispatcher.launchAction<Action>(
-                    id, staged(dispatcher, std::apply(invoke, std::move(arguments))));
+                auto result = std::apply(invoke, std::move(arguments));
+                if constexpr (isTask<decltype(result)>)
+                    return dispatcher.launchAction<Action>(id,
+                                                           staged(dispatcher, std::move(result)));
+                else
+                    return dispatcher.launchAction<Action>(
+                        id, staged(dispatcher, completed(std::move(result))));
             }
             else if constexpr (std::is_void_v<decltype(std::apply(invoke, std::move(arguments)))>)
             {
@@ -157,8 +180,9 @@ namespace javelin::app
                     MessageSelection selection;
                     selection.emplace_back(SelectedEmail{.emailId = std::move(emailId)});
                     return dispatcher.launchAction<actions::MailQueueSetFlagged>(
-                        id, dispatcher.m_services.mailCommandPort().queueSetMessagesFlagged(
-                                std::move(accountId), std::nullopt, std::move(selection), flagged));
+                        id, dispatcher.m_services.mailMutationApplicationService()
+                                .queueSetMessagesFlagged(std::move(accountId), std::nullopt,
+                                                         std::move(selection), flagged));
                 });
         }
 
@@ -209,9 +233,9 @@ namespace javelin::app
         static CommandReply undoSnapshot(Dispatcher& dispatcher, const CommandId& id,
                                          const RemoteActionCommand&)
         {
-            auto& port = dispatcher.m_services.undoCommandPort();
+            auto& manager = dispatcher.m_services.undoManager();
             return dispatcher.acceptValue<actions::UndoSnapshot>(
-                id, std::tuple{port.state(), port.entries()});
+                id, std::tuple{manager.state(), manager.entries()});
         }
 
         static CommandReply setDaemonLogSubscribed(Dispatcher& dispatcher, const CommandId& id,
@@ -249,6 +273,8 @@ namespace javelin::app
 
         template <typename Action, auto Service, auto Method>
         using Forward = Route<Action, &forwardCall<Action, Service, Method>>;
+        template <typename Action, auto Service, auto Method>
+        using ForwardUserCommand = Route<Action, &forwardCall<Action, Service, Method, true>>;
 
         using S = DaemonServices;
         using CalendarReader = javelin::jmap::calendar::CalendarReader;
@@ -282,48 +308,48 @@ namespace javelin::app
             Forward<actions::CalendarReadEvent, &S::calendarReader, &CalendarReader::event>,
             Forward<actions::CalendarReadParticipantIdentities, &S::calendarReader,
                     &CalendarReader::participantIdentities>,
-            Forward<actions::CalendarRequestRange, &S::calendarCommandPort,
-                    &CalendarCommandPort::requestCalendarRange>,
-            Forward<actions::CalendarCreateEvent, &S::calendarCommandPort,
-                    &CalendarCommandPort::createCalendarEvent>,
-            Forward<actions::CalendarUpdateEvent, &S::calendarCommandPort,
-                    &CalendarCommandPort::updateCalendarEvent>,
-            Forward<actions::CalendarDeleteEvent, &S::calendarCommandPort,
-                    &CalendarCommandPort::deleteCalendarEvent>,
-            Forward<actions::CalendarRespondEvent, &S::calendarCommandPort,
-                    &CalendarCommandPort::respondToCalendarEvent>,
-            Forward<actions::CalendarSetSubscribed, &S::calendarCommandPort,
-                    &CalendarCommandPort::setCalendarSubscribed>,
-            Forward<actions::CalendarSetDefault, &S::calendarCommandPort,
-                    &CalendarCommandPort::setDefaultCalendar>,
-            Forward<actions::CalendarSetColor, &S::calendarCommandPort,
-                    &CalendarCommandPort::setCalendarColor>,
-            Forward<actions::CalendarSetColors, &S::calendarCommandPort,
-                    &CalendarCommandPort::setCalendarColors>,
-            Forward<actions::CalendarSetDefaultAlerts, &S::calendarCommandPort,
-                    &CalendarCommandPort::setCalendarDefaultAlerts>,
-            Forward<actions::CalendarCreate, &S::calendarCommandPort,
-                    &CalendarCommandPort::createCalendar>,
-            Forward<actions::CalendarDelete, &S::calendarCommandPort,
-                    &CalendarCommandPort::deleteCalendar>,
+            Forward<actions::CalendarRequestRange, &S::calendarApplicationService,
+                    &CalendarApplicationService::requestCalendarRange>,
+            Forward<actions::CalendarCreateEvent, &S::calendarApplicationService,
+                    &CalendarApplicationService::createCalendarEvent>,
+            Forward<actions::CalendarUpdateEvent, &S::calendarApplicationService,
+                    &CalendarApplicationService::updateCalendarEvent>,
+            Forward<actions::CalendarDeleteEvent, &S::calendarApplicationService,
+                    &CalendarApplicationService::deleteCalendarEvent>,
+            Forward<actions::CalendarRespondEvent, &S::calendarApplicationService,
+                    &CalendarApplicationService::respondToCalendarEvent>,
+            ForwardUserCommand<actions::CalendarSetSubscribed, &S::calendarApplicationService,
+                               &CalendarApplicationService::setCalendarSubscribed>,
+            Forward<actions::CalendarSetDefault, &S::calendarApplicationService,
+                    &CalendarApplicationService::setDefaultCalendar>,
+            Forward<actions::CalendarSetColor, &S::calendarApplicationService,
+                    &CalendarApplicationService::setCalendarColor>,
+            Forward<actions::CalendarSetColors, &S::calendarApplicationService,
+                    &CalendarApplicationService::setCalendarColors>,
+            Forward<actions::CalendarSetDefaultAlerts, &S::calendarApplicationService,
+                    &CalendarApplicationService::setCalendarsDefaultAlerts>,
+            Forward<actions::CalendarCreate, &S::calendarApplicationService,
+                    &CalendarApplicationService::createCalendar>,
+            Forward<actions::CalendarDelete, &S::calendarApplicationService,
+                    &CalendarApplicationService::deleteCalendar>,
             Forward<actions::CalendarSetVisible, &S::calendarApplicationService,
                     &CalendarApplicationService::setCalendarVisible>,
 
             // Compose
-            Forward<actions::ComposeOpen, &S::composeCommandPort, &ComposeCommandPort::open>,
-            Forward<actions::ComposeLoadSenderIdentities, &S::composeCommandPort,
-                    &ComposeCommandPort::loadSenderIdentities>,
-            Forward<actions::ComposeSaveDraft, &S::composeCommandPort,
-                    &ComposeCommandPort::saveDraft>,
-            Forward<actions::ComposeSend, &S::composeCommandPort, &ComposeCommandPort::send>,
-            Forward<actions::ComposeScheduleSend, &S::composeCommandPort,
-                    &ComposeCommandPort::scheduleSend>,
-            Forward<actions::ComposeCancelDeferredSend, &S::composeCommandPort,
-                    &ComposeCommandPort::cancelDeferredSend>,
-            Forward<actions::ComposeRefreshScheduledSends, &S::composeCommandPort,
-                    &ComposeCommandPort::refreshScheduledSends>,
-            Forward<actions::ComposeCancelScheduledSend, &S::composeCommandPort,
-                    &ComposeCommandPort::cancelScheduledSend>,
+            Forward<actions::ComposeOpen, &S::composeService, &ComposeService::open>,
+            Forward<actions::ComposeLoadSenderIdentities, &S::composeService,
+                    &ComposeService::loadSenderIdentities>,
+            ForwardUserCommand<actions::ComposeSaveDraft, &S::composeService,
+                               &ComposeService::saveDraft>,
+            Forward<actions::ComposeSend, &S::composeService, &ComposeService::send>,
+            Forward<actions::ComposeScheduleSend, &S::composeService,
+                    &ComposeService::scheduleSend>,
+            Forward<actions::ComposeCancelDeferredSend, &S::composeService,
+                    &ComposeService::cancelDeferredSend>,
+            Forward<actions::ComposeRefreshScheduledSends, &S::composeService,
+                    &ComposeService::refreshScheduledSends>,
+            Forward<actions::ComposeCancelScheduledSend, &S::composeService,
+                    &ComposeService::cancelScheduledSend>,
             Forward<actions::ComposeLoadWorkingCopy, &S::composeService,
                     &ComposeService::loadWorkingCopy>,
             Forward<actions::ComposeStoreWorkingCopy, &S::composeService,
@@ -357,40 +383,41 @@ namespace javelin::app
                     &ContactCommandPort::downloadContactMedia>,
 
             // Mail
-            Forward<actions::MailQueueMailboxMutation, &S::mailCommandPort,
-                    &MailCommandPort::queueMailboxSelectionMutation>,
-            Forward<actions::MailTransferAcrossAccounts, &S::mailCommandPort,
-                    &MailCommandPort::transferAcrossAccounts>,
-            Forward<actions::MailQueueDestroy, &S::mailCommandPort,
-                    &MailCommandPort::queueDestroyMessages>,
-            Forward<actions::MailQueueMarkUnread, &S::mailCommandPort,
-                    &MailCommandPort::queueMarkMessagesUnread>,
-            Forward<actions::MailQueueMarkRead, &S::mailCommandPort,
-                    &MailCommandPort::queueMarkEmailRead>,
+            Forward<actions::MailQueueMailboxMutation, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::queueMailboxSelectionMutation>,
+            Forward<actions::MailTransferAcrossAccounts, &S::mailTransferCommandService,
+                    &MailTransferCommandService::transfer>,
+            Forward<actions::MailQueueDestroy, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::queueDestroyMessages>,
+            Forward<actions::MailQueueMarkUnread, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::queueMarkMessagesUnread>,
+            Forward<actions::MailQueueMarkRead, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::queueMarkEmailRead>,
             Route<actions::MailQueueSetFlagged, &setEmailFlagged>,
-            Forward<actions::MailQueueSetSelectionFlagged, &S::mailCommandPort,
-                    &MailCommandPort::queueSetMessagesFlagged>,
-            Forward<actions::MailQueueSetTag, &S::mailCommandPort,
-                    &MailCommandPort::queueSetMessagesTag>,
-            Forward<actions::MailSaveTagDefinition, &S::mailCommandPort,
-                    &MailCommandPort::saveTagDefinition>,
-            Forward<actions::MailDeleteTag, &S::mailCommandPort, &MailCommandPort::deleteTag>,
-            Forward<actions::MailSetMailboxSubscribed, &S::mailCommandPort,
-                    &MailCommandPort::setMailboxSubscribed>,
-            Forward<actions::MailCreateMailbox, &S::mailCommandPort,
-                    &MailCommandPort::createMailbox>,
-            Forward<actions::MailDestroyMailbox, &S::mailCommandPort,
-                    &MailCommandPort::destroyMailbox>,
-            Forward<actions::MailSubmitPending, &S::mailCommandPort,
-                    &MailCommandPort::submitPendingEmailMutations>,
-            Forward<actions::MessageContent, &S::messageContentPort,
-                    &MessageContentPort::requestMessageContent>,
-            Forward<actions::AttachmentDownload, &S::messageContentPort,
-                    &MessageContentPort::requestAttachment>,
-            Forward<actions::MessageSource, &S::messageContentPort,
-                    &MessageContentPort::requestMessageSource>,
-            Forward<actions::SaveMessages, &S::messageContentPort,
-                    &MessageContentPort::saveMessages>,
+            Forward<actions::MailQueueSetSelectionFlagged, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::queueSetMessagesFlagged>,
+            Forward<actions::MailQueueSetTag, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::queueSetMessagesTag>,
+            Forward<actions::MailSaveTagDefinition, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::saveTagDefinition>,
+            Forward<actions::MailDeleteTag, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::deleteTag>,
+            Forward<actions::MailSetMailboxSubscribed, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::setMailboxSubscribed>,
+            Forward<actions::MailCreateMailbox, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::createMailbox>,
+            Forward<actions::MailDestroyMailbox, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::destroyMailbox>,
+            Forward<actions::MailSubmitPending, &S::mailMutationApplicationService,
+                    &MailMutationApplicationService::submitPendingEmailMutations>,
+            Forward<actions::MessageContent, &S::messageContentApplicationService,
+                    &MessageContentApplicationService::requestMessageContent>,
+            Forward<actions::AttachmentDownload, &S::messageContentApplicationService,
+                    &MessageContentApplicationService::requestAttachment>,
+            Forward<actions::MessageSource, &S::messageContentApplicationService,
+                    &MessageContentApplicationService::requestMessageSource>,
+            Forward<actions::SaveMessages, &S::messageContentApplicationService,
+                    &MessageContentApplicationService::saveMessages>,
             Forward<actions::StartMailExport, &S::mailExportPort, &MailExportPort::startExport>,
             Forward<actions::StartMailImport, &S::mailImportPort, &MailImportPort::startImport>,
             Route<actions::MailboxObserve, &observeMailbox>,
@@ -405,16 +432,18 @@ namespace javelin::app
                     &MailQueryApplicationService::ensureThread>,
 
             // Sieve and identities
-            Forward<actions::SieveList, &S::sieveCommandPort,
-                    &SieveCommandPort::requestSieveScripts>,
-            Forward<actions::SieveGet, &S::sieveCommandPort, &SieveCommandPort::requestSieveScript>,
-            Forward<actions::SieveValidate, &S::sieveCommandPort,
-                    &SieveCommandPort::validateSieveScript>,
-            Forward<actions::SieveSave, &S::sieveCommandPort, &SieveCommandPort::saveSieveScript>,
-            Forward<actions::SieveDelete, &S::sieveCommandPort,
-                    &SieveCommandPort::deleteSieveScript>,
-            Forward<actions::SieveActivate, &S::sieveCommandPort,
-                    &SieveCommandPort::setSieveScriptActive>,
+            Forward<actions::SieveList, &S::sieveApplicationService,
+                    &SieveApplicationService::requestSieveScripts>,
+            Forward<actions::SieveGet, &S::sieveApplicationService,
+                    &SieveApplicationService::requestSieveScript>,
+            Forward<actions::SieveValidate, &S::sieveApplicationService,
+                    &SieveApplicationService::validateSieveScript>,
+            Forward<actions::SieveSave, &S::sieveApplicationService,
+                    &SieveApplicationService::saveSieveScript>,
+            Forward<actions::SieveDelete, &S::sieveApplicationService,
+                    &SieveApplicationService::deleteSieveScript>,
+            Forward<actions::SieveActivate, &S::sieveApplicationService,
+                    &SieveApplicationService::setSieveScriptActive>,
             Forward<actions::IdentityList, &S::identityCommandPort,
                     &IdentityCommandPort::requestSenderIdentities>,
             Forward<actions::IdentitySave, &S::identityCommandPort,

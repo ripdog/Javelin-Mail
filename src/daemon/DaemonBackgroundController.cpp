@@ -11,7 +11,6 @@
 #include "app/FullMailSyncService.h"
 #include "app/LocalMaintenanceService.h"
 #include "app/MailApplicationEventsPorts.h"
-#include "app/MailApplicationPorts.h"
 #include "app/MailIndexService.h"
 #include "app/MailMutationApplicationService.h"
 #include "app/MailNotificationService.h"
@@ -94,13 +93,14 @@ namespace javelin::app
                         return;
                     MessageSelection selection;
                     selection.emplace_back(SelectedEmail{.emailId = emailId.toStdString()});
-                    auto task = m_services.mailCommandPort().queueMailboxSelectionMutation({
-                        .accountId = accountId.toStdString(),
-                        .selection = std::move(selection),
-                        .operation = MailboxSelectionOperation::Archive,
-                        .sourceMailboxId = mailboxId.toStdString(),
-                        .destinationMailboxId = std::nullopt,
-                    });
+                    auto task =
+                        m_services.mailMutationApplicationService().queueMailboxSelectionMutation({
+                            .accountId = accountId.toStdString(),
+                            .selection = std::move(selection),
+                            .operation = MailboxSelectionOperation::Archive,
+                            .sourceMailboxId = mailboxId.toStdString(),
+                            .destinationMailboxId = std::nullopt,
+                        });
                     QCoro::connect(
                         std::move(task), this,
                         [this, accountId = accountId.toStdString()](
@@ -127,26 +127,20 @@ namespace javelin::app
             {
                 if (accountId.isEmpty() || emailId.isEmpty())
                     return;
-                auto task = m_services.mailCommandPort().queueMarkEmailRead(accountId.toStdString(),
-                                                                            emailId.toStdString());
-                QCoro::connect(
-                    std::move(task), this,
-                    [this, accountId =
-                               accountId.toStdString()](QueuedMessageSelectionMutationResult result)
-                    {
-                        if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
-                        {
-                            m_notifications->notifyError({}, i18n("Unable to mark message read"),
-                                                         error->message, false, false);
-                            return;
-                        }
-                        const auto& queued = std::get<QueuedMessageSelectionMutation>(result);
-                        if (queued.queuedEmailCount == 0 || queued.queuedMutations.empty())
-                            return;
-                        submitNotificationMutations(
-                            accountId, queued.queuedMutations.front().patch.operationGroupId,
-                            i18n("Unable to mark message read"));
-                    });
+                const auto result = m_services.mailMutationApplicationService().queueMarkEmailRead(
+                    accountId.toStdString(), emailId.toStdString());
+                if (const auto* error = std::get_if<javelin::jmap::OperationError>(&result))
+                {
+                    m_notifications->notifyError({}, i18n("Unable to mark message read"),
+                                                 error->message, false, false);
+                    return;
+                }
+                const auto& queued = std::get<QueuedMessageSelectionMutation>(result);
+                if (queued.queuedEmailCount == 0 || queued.queuedMutations.empty())
+                    return;
+                submitNotificationMutations(accountId.toStdString(),
+                                            queued.queuedMutations.front().patch.operationGroupId,
+                                            i18n("Unable to mark message read"));
             });
         connect(
             m_notifications.get(), &DesktopNotificationController::mailReplyRequested, this,
@@ -540,7 +534,7 @@ namespace javelin::app
     void DaemonBackgroundController::submitNotificationMutations(
         std::string accountId, std::optional<std::string> operationGroupId, QString failureTitle)
     {
-        auto task = m_services.mailCommandPort().submitPendingEmailMutations(
+        auto task = m_services.mailMutationApplicationService().submitPendingEmailMutations(
             std::move(accountId), std::move(operationGroupId));
         QCoro::connect(
             std::move(task), this,

@@ -1,17 +1,14 @@
 #include "daemon/DaemonServices.h"
 
-#include "app/AccountCommandService.h"
 #include "app/AccountRefreshCommandService.h"
 #include "app/AccountRuntimeManager.h"
 #include "app/ApplicationErrorCoordinator.h"
 #include "app/CacheAccessBarrier.h"
 #include "app/CacheLocationProvider.h"
 #include "app/CalendarApplicationService.h"
-#include "app/CalendarCommandService.h"
 #include "app/CalendarInvitationService.h"
 #include "app/CalendarNotificationService.h"
 #include "app/CommandDispatcher.h"
-#include "app/ComposeCommandService.h"
 #include "app/ComposeService.h"
 #include "app/ContactApplicationService.h"
 #include "app/ContactCommandService.h"
@@ -23,7 +20,6 @@
 #include "app/IdentityCommandService.h"
 #include "app/LocalMaintenanceService.h"
 #include "app/MailApplicationEventsService.h"
-#include "app/MailCommandService.h"
 #include "app/MailExportService.h"
 #include "app/MailImportService.h"
 #include "app/MailIndexService.h"
@@ -34,13 +30,10 @@
 #include "app/MailTransferWorkService.h"
 #include "app/MailboxMaintenanceRegistry.h"
 #include "app/MessageContentApplicationService.h"
-#include "app/MessageContentCommandService.h"
 #include "app/MessageNavigationCoordinator.h"
 #include "app/SieveApplicationService.h"
-#include "app/SieveCommandService.h"
 #include "app/ThreadMaterializationCoordinator.h"
 #include "app/ThreadMembershipMaterializationWorker.h"
-#include "app/UndoCommandService.h"
 #include "app/WorkScheduler.h"
 #include "app/undo/AddressBookHistoryExecutor.h"
 #include "app/undo/CalendarHistoryExecutor.h"
@@ -178,7 +171,6 @@ namespace javelin::app
         m_historyRepository =
             std::make_unique<javelin::app::undo::HistoryRepository>(m_databaseConnection);
         m_undoManager = std::make_unique<javelin::app::undo::UndoManager>(*m_historyRepository);
-        m_undoCommandService = std::make_unique<UndoCommandService>(*m_undoManager);
         m_deferredSendRepository = std::make_unique<DeferredSendRepository>(m_databaseConnection);
         if (const auto historyError = m_undoManager->load())
             throw std::runtime_error(historyError->message.toStdString());
@@ -227,7 +219,6 @@ namespace javelin::app
             *m_mailIndexService);
         m_accountRepository =
             std::make_unique<javelin::jmap::cache::AccountRepository>(m_databaseConnection);
-        m_accountCommandService = std::make_unique<AccountCommandService>(*m_accountRepository);
         m_contactRepository =
             std::make_unique<javelin::jmap::cache::ContactRepository>(m_databaseConnection);
         m_contactProtocolClient =
@@ -455,9 +446,6 @@ namespace javelin::app
             *m_accountRuntimeManager, *m_mailTransferHistoryCoordinator,
             m_threadMaterializationCoordinator.get());
         m_mailTransferCommandService->setWorkService(m_mailTransferWorkService.get());
-        m_mailCommandService = std::make_unique<MailCommandService>(
-            *m_mailMutationApplicationService, *m_mailTransferCommandService);
-        m_sieveCommandService = std::make_unique<SieveCommandService>(*m_sieveApplicationService);
         m_identityCommandService = std::make_unique<IdentityCommandService>(
             *m_identityService, *m_accountRepository, *m_accountRuntimeManager, *m_errorCoordinator,
             *m_workScheduler, *m_mailQueryApplicationService);
@@ -491,15 +479,11 @@ namespace javelin::app
                          m_accountRuntimeManager.get(), refreshOwnedIdentityAccounts);
         m_accountRefreshCommandService = std::make_unique<AccountRefreshCommandService>(
             *m_accountRuntimeManager, *m_contactApplicationService);
-        m_messageContentCommandService =
-            std::make_unique<MessageContentCommandService>(*m_messageContentApplicationService);
         m_mailApplicationEventsService = std::make_unique<MailApplicationEventsService>(
             *m_accountRuntimeManager, *m_mailQueryApplicationService,
             *m_mailMutationApplicationService, *m_messageContentApplicationService,
             *m_contactApplicationService);
         m_commandDispatcher = std::make_unique<CommandDispatcher>(*m_accountRefreshCommandService);
-        m_calendarCommandService =
-            std::make_unique<CalendarCommandService>(*m_calendarApplicationService);
         m_deferredSendService = std::make_unique<DeferredSendService>(
             *m_deferredSendRepository, *m_deferredSendSubmitter, *m_accountRuntimeManager,
             *m_undoManager);
@@ -513,7 +497,6 @@ namespace javelin::app
             *m_jmapComposeService, *m_errorCoordinator, *m_workScheduler, *m_accountRuntimeManager,
             *m_mailQueryApplicationService, *m_undoManager, *m_deferredSendService,
             *m_scheduledSendService);
-        m_composeCommandService = std::make_unique<ComposeCommandService>(*m_composeService);
         m_draftHistoryExecutor =
             std::make_unique<javelin::app::undo::DraftHistoryExecutor>(*m_composeService);
         m_undoManager->setExecutor(QStringLiteral("draft"), m_draftHistoryExecutor.get());
@@ -662,11 +645,6 @@ namespace javelin::app
         return *m_accountRepository;
     }
 
-    AccountCommandPort& DaemonServices::accountCommandPort()
-    {
-        return *m_accountCommandService;
-    }
-
     javelin::jmap::cache::DatabaseConnection& DaemonServices::databaseConnection()
     {
         return m_databaseConnection;
@@ -703,11 +681,6 @@ namespace javelin::app
         return *m_calendarReader;
     }
 
-    CalendarCommandPort& DaemonServices::calendarCommandPort()
-    {
-        return *m_calendarCommandService;
-    }
-
     javelin::jmap::cache::IdentityRepository& DaemonServices::identityRepository()
     {
         return *m_identityRepository;
@@ -728,14 +701,9 @@ namespace javelin::app
         return *m_composeService;
     }
 
-    ComposeCommandPort& DaemonServices::composeCommandPort()
+    MailTransferCommandService& DaemonServices::mailTransferCommandService()
     {
-        return *m_composeCommandService;
-    }
-
-    MailCommandPort& DaemonServices::mailCommandPort()
-    {
-        return *m_mailCommandService;
+        return *m_mailTransferCommandService;
     }
 
     MailExportPort& DaemonServices::mailExportPort()
@@ -748,11 +716,6 @@ namespace javelin::app
         return *m_mailImportService;
     }
 
-    SieveCommandPort& DaemonServices::sieveCommandPort()
-    {
-        return *m_sieveCommandService;
-    }
-
     IdentityCommandPort& DaemonServices::identityCommandPort()
     {
         return *m_identityCommandService;
@@ -763,11 +726,6 @@ namespace javelin::app
         return *m_accountRefreshCommandService;
     }
 
-    MessageContentPort& DaemonServices::messageContentPort()
-    {
-        return *m_messageContentCommandService;
-    }
-
     MailApplicationEventsPort& DaemonServices::mailApplicationEvents()
     {
         return *m_mailApplicationEventsService;
@@ -776,11 +734,6 @@ namespace javelin::app
     CommandDispatcher& DaemonServices::commandDispatcher()
     {
         return *m_commandDispatcher;
-    }
-
-    UndoCommandPort& DaemonServices::undoCommandPort()
-    {
-        return *m_undoCommandService;
     }
 
     DeferredSendService& DaemonServices::deferredSendService()

@@ -15,7 +15,6 @@
 #include "app/PerformanceMetrics.h"
 #include "app/ProcessInstanceLock.h"
 #include "app/SettingsRepository.h"
-#include "app/UndoApplicationPorts.h"
 #include "app/WorkScheduler.h"
 #include "app/undo/UndoManager.h"
 #include "daemon/DaemonAccountConfiguration.h"
@@ -1335,7 +1334,7 @@ namespace javelin::app
                         .error = std::move(progress.error),
                     });
                 });
-        connect(&m_services->undoCommandPort(), &UndoCommandPort::historyStateChanged, this,
+        connect(&m_services->undoManager(), &undo::UndoManager::historyStateChanged, this,
                 [this](const undo::HistoryState&)
                 {
                     ++m_epoch.value;
