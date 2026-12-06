@@ -5,6 +5,7 @@
 #include <QWidget>
 
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QStringList>
 #include <QUrl>
 #include <QVector>
@@ -55,6 +56,8 @@ namespace javelin::gui::messageview
         void linkActivated(QUrl url);
 
       private:
+        // The view a page callback may act on: none once the view is being destroyed.
+        [[nodiscard]] static HtmlMessageView* liveView(const QPointer<HtmlMessageView>& guard);
         void applyRemoteContentPolicy(std::function<void()> callback = {});
         void applyDarkModePolicy(std::function<void()> callback = {});
         void awaitRenderedDocument(const QUrl& documentUrl, const QString& readyTitle);
@@ -75,6 +78,7 @@ namespace javelin::gui::messageview
         std::optional<bool> m_darkModeOverride;
         bool m_remoteContentEnabled = false;
         bool m_darkReaderLoaded = false;
+        bool m_destroying = false;
         std::uint64_t m_documentGeneration = 0;
         QString m_expectedDocumentId;
         QUrl m_expectedDocumentUrl;

@@ -369,10 +369,18 @@ namespace javelin::gui::messageview
 
     HtmlMessageView::~HtmlMessageView()
     {
-        if (m_view && m_view->page())
-        {
-            m_view->setPage(nullptr);
-        }
+        // Destroying the page answers its pending JavaScript callbacks. Do it here, while this is
+        // still an HtmlMessageView their guards can name, rather than among the child widgets.
+        m_destroying = true;
+        auto* page = m_view->page();
+        m_view->setPage(nullptr);
+        delete page;
+    }
+
+    HtmlMessageView* HtmlMessageView::liveView(const QPointer<HtmlMessageView>& guard)
+    {
+        auto* view = guard.data();
+        return view != nullptr && !view->m_destroying ? view : nullptr;
     }
 
     void HtmlMessageView::setDocumentHtml(const std::string_view html,
@@ -851,7 +859,7 @@ namespace javelin::gui::messageview
             script, QWebEngineScript::ApplicationWorld,
             [guard, generation, callback = std::move(callback)](const QVariant& result)
             {
-                if (auto* view = guard.data();
+                if (auto* view = liveView(guard);
                     view != nullptr && view->m_documentGeneration == generation)
                 {
                     view->m_darkReaderLoaded = result.toBool();
@@ -881,7 +889,7 @@ namespace javelin::gui::messageview
 )JS"),
             [guard, generation](const QVariant& result)
             {
-                auto* view = guard.data();
+                auto* view = liveView(guard);
                 if (view == nullptr || generation != view->m_documentGeneration ||
                     view->m_documentReadyAccepted)
                 {
@@ -898,12 +906,12 @@ namespace javelin::gui::messageview
                     view->applyRemoteContentPolicy(
                         [guard, documentUrl, readyTitle]
                         {
-                            if (auto* activeView = guard.data())
+                            if (auto* activeView = liveView(guard))
                             {
                                 activeView->applyDarkModePolicy(
                                     [guard, documentUrl, readyTitle]
                                     {
-                                        if (auto* themedView = guard.data())
+                                        if (auto* themedView = liveView(guard))
                                         {
                                             themedView->awaitRenderedDocument(documentUrl,
                                                                               readyTitle);
@@ -923,7 +931,7 @@ namespace javelin::gui::messageview
                 QTimer::singleShot(25, view,
                                    [guard, generation]
                                    {
-                                       if (auto* activeView = guard.data())
+                                       if (auto* activeView = liveView(guard))
                                        {
                                            activeView->probeDocumentReady(generation);
                                        }
