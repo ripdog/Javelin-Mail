@@ -39,6 +39,17 @@ namespace
             m_application = std::make_unique<QCoreApplication>(argc, argv);
         }
 
+        ApplicationGuard(const ApplicationGuard&) = delete;
+        ApplicationGuard& operator=(const ApplicationGuard&) = delete;
+
+        // Destroying the fake port finishes its pending search future, which resumes the waiting
+        // coroutines only through a posted event; deliver it so their frames are freed.
+        ~ApplicationGuard()
+        {
+            QCoreApplication::sendPostedEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+
       private:
         std::unique_ptr<QCoreApplication> m_application;
     };

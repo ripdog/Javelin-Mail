@@ -51,6 +51,17 @@ namespace
             m_application = std::make_unique<QCoreApplication>(argc, argv);
         }
 
+        ApplicationGuard(const ApplicationGuard&) = delete;
+        ApplicationGuard& operator=(const ApplicationGuard&) = delete;
+
+        // Work cancelled while the test tears down resumes its coroutines through posted
+        // events; deliver them so their frames are freed.
+        ~ApplicationGuard()
+        {
+            QCoreApplication::sendPostedEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+
       private:
         std::unique_ptr<QCoreApplication> m_application;
     };
