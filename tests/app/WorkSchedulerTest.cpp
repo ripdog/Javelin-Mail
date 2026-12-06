@@ -7,6 +7,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 TEST_CASE("work scheduler recovers running work and preserves explicit pauses",
           "[app][work-scheduler]")
@@ -679,13 +682,14 @@ TEST_CASE("work scheduler requeues waiting work when its network or authenticati
     auto connection = std::get<javelin::jmap::cache::DatabaseConnection>(std::move(opened));
     javelin::app::WorkScheduler scheduler{connection, nullptr, std::chrono::milliseconds{0}};
 
-    const auto waiting =
-        [&scheduler](const std::string& jobId, const javelin::app::WorkStatus status)
+    const auto waiting = [&scheduler](const std::string& jobId,
+                                      const javelin::app::WorkStatus status,
+                                      std::optional<std::string> accountId = std::nullopt)
     {
         REQUIRE_FALSE(scheduler
                           .ensure({.jobId = jobId,
                                    .parentJobId = std::nullopt,
-                                   .accountId = std::nullopt,
+                                   .accountId = std::move(accountId),
                                    .kind = javelin::app::WorkKind::MailExport,
                                    .priority = javelin::app::WorkPriority::Bulk,
                                    .title = QStringLiteral("Export"),
@@ -701,14 +705,19 @@ TEST_CASE("work scheduler requeues waiting work when its network or authenticati
     };
     waiting("network", javelin::app::WorkStatus::WaitingForNetwork);
     waiting("auth", javelin::app::WorkStatus::WaitingForAuth);
+    waiting("auth-restored", javelin::app::WorkStatus::WaitingForAuth, "restored-account");
+    waiting("auth-still-paused", javelin::app::WorkStatus::WaitingForAuth, "paused-account");
     waiting("paused", javelin::app::WorkStatus::WaitingForNetwork);
     REQUIRE_FALSE(scheduler.pause("paused").has_value());
 
     int changes = 0;
     QObject::connect(&scheduler, &javelin::app::WorkScheduler::jobsChanged, &scheduler,
                      [&changes] { ++changes; });
-    scheduler.authenticationRestored();
+    const std::vector<std::string> stillPaused{"paused-account", "other-paused-account"};
+    scheduler.authenticationRestored(stillPaused);
     CHECK(status("auth") == javelin::app::WorkStatus::Queued);
+    CHECK(status("auth-restored") == javelin::app::WorkStatus::Queued);
+    CHECK(status("auth-still-paused") == javelin::app::WorkStatus::WaitingForAuth);
     CHECK(status("network") == javelin::app::WorkStatus::WaitingForNetwork);
     CHECK(changes == 1);
 
@@ -719,6 +728,10 @@ TEST_CASE("work scheduler requeues waiting work when its network or authenticati
     CHECK(status("paused") == javelin::app::WorkStatus::Paused);
     CHECK(changes == 2);
 
-    scheduler.authenticationRestored();
+    scheduler.authenticationRestored(stillPaused);
     CHECK(changes == 2);
+
+    scheduler.authenticationRestored({});
+    CHECK(status("auth-still-paused") == javelin::app::WorkStatus::Queued);
+    CHECK(changes == 3);
 }

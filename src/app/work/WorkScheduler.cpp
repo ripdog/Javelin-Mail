@@ -5,6 +5,7 @@
 #include <QDebug>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QStringList>
 
 #include <algorithm>
 #include <utility>
@@ -509,21 +510,38 @@ namespace javelin::app
         Q_EMIT foregroundAvailabilityChanged();
     }
 
-    void WorkScheduler::authenticationRestored()
+    void
+    WorkScheduler::authenticationRestored(const std::span<const std::string> stillPausedAccountIds)
     {
-        requeueWaiting(WorkStatus::WaitingForAuth);
+        requeueWaiting(WorkStatus::WaitingForAuth, stillPausedAccountIds);
     }
 
-    void WorkScheduler::requeueWaiting(const WorkStatus waiting)
+    void WorkScheduler::requeueWaiting(const WorkStatus waiting,
+                                       const std::span<const std::string> excludedAccountIds)
     {
+        QStringList excludedPlaceholders;
+        for (std::size_t index = 0; index < excludedAccountIds.size(); ++index)
+            excludedPlaceholders.append(QStringLiteral(":excluded%1").arg(index));
+        QString sql = QStringLiteral(
+            "UPDATE background_jobs SET status='queued',updated_at=CURRENT_TIMESTAMP "
+            "WHERE status=:waiting AND pause_requested=0");
+        if (!excludedPlaceholders.isEmpty())
+        {
+            sql += QStringLiteral(" AND (account_id IS NULL OR account_id NOT IN (%1))")
+                       .arg(excludedPlaceholders.join(QLatin1Char(',')));
+        }
+
         QSqlQuery query{m_connection.database()};
         {
             const javelin::jmap::cache::DatabaseWriteScope writeScope{m_connection};
-            query.prepare(QStringLiteral(
-                "UPDATE background_jobs SET status='queued',updated_at=CURRENT_TIMESTAMP "
-                "WHERE status=:waiting AND pause_requested=0"));
+            query.prepare(sql);
             query.bindValue(QStringLiteral(":waiting"),
                             QString::fromStdString(std::string{toString(waiting)}));
+            for (std::size_t index = 0; index < excludedAccountIds.size(); ++index)
+            {
+                query.bindValue(excludedPlaceholders.at(static_cast<qsizetype>(index)),
+                                QString::fromStdString(excludedAccountIds[index]));
+            }
             if (!query.exec())
             {
                 qWarning().noquote()

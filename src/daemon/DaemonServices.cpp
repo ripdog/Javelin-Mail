@@ -408,14 +408,23 @@ namespace javelin::app
         QObject::connect(m_accountRuntimeManager.get(), &AccountRuntimeManager::sessionRefreshed,
                          m_mailTransferWorkService.get(), [this](const QString&)
                          { m_mailTransferWorkService->restoreRecoverable(); });
-        QObject::connect(m_errorCoordinator.get(),
-                         &ApplicationErrorCoordinator::authenticationPauseChanged,
-                         m_workScheduler.get(),
-                         [this](const QString&, const bool paused)
-                         {
-                             if (!paused)
-                                 m_workScheduler->authenticationRestored();
-                         });
+        QObject::connect(
+            m_errorCoordinator.get(), &ApplicationErrorCoordinator::authenticationPauseChanged,
+            m_workScheduler.get(),
+            [this](const QString&, const bool paused)
+            {
+                if (paused)
+                    return;
+                std::vector<std::string> stillPaused;
+                for (auto& accountId : m_accountRuntimeManager->configuredAccountIds())
+                {
+                    const auto settings = m_accountRuntimeManager->connectionSettingsFor(accountId);
+                    if (settings.has_value() && m_errorCoordinator->authenticationPaused(
+                                                    settings->connectionId, settings->revision))
+                        stillPaused.push_back(std::move(accountId));
+                }
+                m_workScheduler->authenticationRestored(stillPaused);
+            });
         m_mailExportService = std::make_unique<MailExportService>(
             m_databaseConnection, *m_methodTransport, *m_mailQueryClient, *m_messageContentClient,
             *m_accountRuntimeManager, *m_workScheduler);

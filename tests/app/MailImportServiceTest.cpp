@@ -832,7 +832,7 @@ TEST_CASE("mail import resumes when the scheduler restores authentication",
                               (*waitingRecord)->progress, (*waitingRecord)->checkpointJson)
                       .has_value());
 
-    fixture.scheduler.authenticationRestored();
+    fixture.scheduler.authenticationRestored({});
     const auto queuedJob = fixture.scheduler.find(admission.jobId);
     const auto* queuedRecord = std::get_if<std::optional<WorkRecord>>(&queuedJob);
     REQUIRE(queuedRecord != nullptr);

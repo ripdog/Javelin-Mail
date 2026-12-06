@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -104,7 +105,9 @@ namespace javelin::app
         /// Jobs record what they wait for; the scheduler re-queues them when it returns, so a
         /// worker only has to pump queued jobs.
         void setNetworkReachable(bool reachable);
-        void authenticationRestored();
+        /// Re-queues jobs waiting for sign-in, except those of accounts whose sign-in is still
+        /// paused: running them would only fail again with the rejected credentials.
+        void authenticationRestored(std::span<const std::string> stillPausedAccountIds);
         [[nodiscard]] bool mayStartBackgroundNetwork() const;
         [[nodiscard]] QString summary() const;
         [[nodiscard]] QMetaObject::Connection connectChanged(QObject* context,
@@ -118,7 +121,8 @@ namespace javelin::app
         [[nodiscard]] std::optional<javelin::jmap::cache::DatabaseError>
         setControlStatus(std::string_view jobId, WorkStatus status, bool pauseRequested);
         [[nodiscard]] bool mayStartNetwork(WorkPriority priority) const;
-        void requeueWaiting(WorkStatus waiting);
+        void requeueWaiting(WorkStatus waiting,
+                            std::span<const std::string> excludedAccountIds = {});
 
         javelin::jmap::cache::DatabaseConnection& m_connection;
         int m_foregroundDepth = 0;
