@@ -79,8 +79,7 @@ int main(int argc, char* argv[])
     const javelin::app::DaemonProcessOptions options{
         .socket = {.runtimeDirectory = runtime,
                    .socketPath = socketPath,
-                   .limits = {.maximumStringBytes = 4096,
-                              .maximumCollectionItems = 256,
+                   .limits = {.maximumCollectionItems = 256,
                               .maximumAffectedKeys = 64,
                               .maximumMaterializationItems = 500,
                               .maximumFrameBytes = 64 * 1024 * 1024},

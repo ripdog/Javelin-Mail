@@ -57,6 +57,7 @@ namespace javelin::protocol
         friend bool operator==(const InvalidationEpoch&, const InvalidationEpoch&) = default;
     };
 
+    // The numbering is part of the frozen protocol-error layout: append only.
     enum class BoundaryErrorCode : std::uint8_t
     {
         InvalidRequest,
@@ -102,11 +103,9 @@ namespace javelin::protocol
 
     struct BoundaryLimits
     {
-        std::size_t maximumStringBytes = 4096;
         std::size_t maximumCollectionItems = 256;
         std::size_t maximumAffectedKeys = 64;
         std::size_t maximumMaterializationItems = 500;
-        std::size_t maximumWorkspaceBytes = 8 * 1024 * 1024;
         std::size_t maximumFrameBytes = 1024 * 1024;
     };
 } // namespace javelin::protocol

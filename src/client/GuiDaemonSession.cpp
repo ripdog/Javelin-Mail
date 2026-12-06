@@ -144,8 +144,7 @@ namespace javelin::app
         protocol::SocketClientOptions socketOptions{
             .runtimeDirectory = m_options.runtimeDirectory,
             .socketPath = m_options.socketPath,
-            .limits = {.maximumStringBytes = 4096,
-                       .maximumCollectionItems = 256,
+            .limits = {.maximumCollectionItems = 256,
                        .maximumAffectedKeys = 64,
                        .maximumMaterializationItems = 500,
                        .maximumFrameBytes = 64 * 1024 * 1024},

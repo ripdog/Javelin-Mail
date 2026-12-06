@@ -592,138 +592,6 @@ TEST_CASE("materialization requests retain request and scope identity", "[protoc
     CHECK(*handler.cancelledScope == request.scope);
 }
 
-TEST_CASE("endpoint validates bounded values", "[protocol]")
-{
-    RecordingHandler handler;
-    InProcessEndpoint endpoint{handler, {.maximumStringBytes = 8}};
-
-    const auto request = refreshRequest();
-    const auto reply = endpoint.submitCommand(request);
-    const auto* rejected = std::get_if<CommandRejected>(&reply);
-    REQUIRE(rejected != nullptr);
-    CHECK(rejected->error.code == BoundaryErrorCode::ValueTooLarge);
-}
-
-TEST_CASE("settings collections enforce protocol bounds", "[protocol][settings]")
-{
-    RecordingHandler handler;
-    InProcessEndpoint endpoint{handler, {.maximumCollectionItems = 2}};
-    SettingsUpdate update;
-    update.remoteContentSenders =
-        std::vector{QStringLiteral("one@example.test"), QStringLiteral("two@example.test"),
-                    QStringLiteral("three@example.test")};
-
-    const auto reply =
-        endpoint.updateSettings({.baseRevision = {.value = 5}, .update = std::move(update)});
-    const auto* rejected = std::get_if<SettingsUpdateRejected>(&reply);
-    REQUIRE(rejected != nullptr);
-    CHECK(rejected->error.code == BoundaryErrorCode::TooManyValues);
-    CHECK(rejected->error.field == QStringLiteral("update.remoteContentSenders"));
-    CHECK_FALSE(handler.receivedSettingsUpdate.has_value());
-}
-
-TEST_CASE("workspace settings enforce protocol bounds", "[protocol][settings]")
-{
-    RecordingHandler handler;
-    InProcessEndpoint endpoint{handler, {.maximumWorkspaceBytes = 4}};
-    SettingsUpdate update;
-    update.workspace = WorkspaceSettings{
-        .formatVersion = 1,
-        .mainWindowState = QByteArrayLiteral("large"),
-        .composeRichTextDefault = true,
-        .defaultCalendarDestination = {},
-        .emailContextMenuLayout = {QStringLiteral("compose_reply")},
-        .calendarEventContextMenuLayout = {},
-        .favouriteMailboxes = {},
-    };
-
-    const auto reply =
-        endpoint.updateSettings({.baseRevision = {.value = 5}, .update = std::move(update)});
-    const auto* rejected = std::get_if<SettingsUpdateRejected>(&reply);
-    REQUIRE(rejected != nullptr);
-    CHECK(rejected->error.code == BoundaryErrorCode::ValueTooLarge);
-    CHECK(rejected->error.field == QStringLiteral("update.workspace.mainWindowState"));
-    CHECK_FALSE(handler.receivedSettingsUpdate.has_value());
-}
-
-TEST_CASE("email context menu settings enforce collection bounds", "[protocol][settings]")
-{
-    RecordingHandler handler;
-    InProcessEndpoint endpoint{handler, {.maximumCollectionItems = 1}};
-    SettingsUpdate update;
-    update.workspace = WorkspaceSettings{
-        .formatVersion = 1,
-        .mainWindowState = {},
-        .composeRichTextDefault = true,
-        .defaultCalendarDestination = {},
-        .emailContextMenuLayout = {QStringLiteral("compose_reply"),
-                                   QStringLiteral("archive_email")},
-        .calendarEventContextMenuLayout = {},
-        .favouriteMailboxes = {},
-    };
-
-    const auto reply =
-        endpoint.updateSettings({.baseRevision = {.value = 5}, .update = std::move(update)});
-    const auto* rejected = std::get_if<SettingsUpdateRejected>(&reply);
-    REQUIRE(rejected != nullptr);
-    CHECK(rejected->error.code == BoundaryErrorCode::TooManyValues);
-    CHECK(rejected->error.field == QStringLiteral("update.workspace.emailContextMenuLayout"));
-    CHECK_FALSE(handler.receivedSettingsUpdate.has_value());
-}
-
-TEST_CASE("calendar event context menu settings enforce collection bounds", "[protocol][settings]")
-{
-    RecordingHandler handler;
-    InProcessEndpoint endpoint{handler, {.maximumCollectionItems = 1}};
-    SettingsUpdate update;
-    update.workspace = WorkspaceSettings{
-        .formatVersion = 1,
-        .mainWindowState = {},
-        .composeRichTextDefault = true,
-        .defaultCalendarDestination = {},
-        .emailContextMenuLayout = {},
-        .calendarEventContextMenuLayout = {QStringLiteral("calendar_event_edit"),
-                                           QStringLiteral("calendar_event_delete")},
-        .favouriteMailboxes = {},
-    };
-
-    const auto reply =
-        endpoint.updateSettings({.baseRevision = {.value = 5}, .update = std::move(update)});
-    const auto* rejected = std::get_if<SettingsUpdateRejected>(&reply);
-    REQUIRE(rejected != nullptr);
-    CHECK(rejected->error.code == BoundaryErrorCode::TooManyValues);
-    CHECK(rejected->error.field ==
-          QStringLiteral("update.workspace.calendarEventContextMenuLayout"));
-    CHECK_FALSE(handler.receivedSettingsUpdate.has_value());
-}
-
-TEST_CASE("favourite mailbox settings enforce selection bounds", "[protocol][settings]")
-{
-    RecordingHandler handler;
-    InProcessEndpoint endpoint{handler, {.maximumCollectionItems = 1}};
-    SettingsUpdate update;
-    update.workspace = WorkspaceSettings{
-        .formatVersion = 1,
-        .mainWindowState = {},
-        .composeRichTextDefault = true,
-        .defaultCalendarDestination = {},
-        .emailContextMenuLayout = {},
-        .calendarEventContextMenuLayout = {},
-        .favouriteMailboxes = {{.accountId = QStringLiteral("account-1"),
-                                .mailboxIds = {QStringLiteral("inbox"),
-                                               QStringLiteral("projects")}}},
-    };
-
-    const auto reply =
-        endpoint.updateSettings({.baseRevision = {.value = 5}, .update = std::move(update)});
-    const auto* rejected = std::get_if<SettingsUpdateRejected>(&reply);
-    REQUIRE(rejected != nullptr);
-    CHECK(rejected->error.code == BoundaryErrorCode::TooManyValues);
-    CHECK(rejected->error.field ==
-          QStringLiteral("update.workspace.favouriteMailboxes.mailboxIds"));
-    CHECK_FALSE(handler.receivedSettingsUpdate.has_value());
-}
-
 TEST_CASE("favourite mailbox settings reject empty mailbox ids", "[protocol][settings]")
 {
     RecordingHandler handler;
@@ -747,6 +615,47 @@ TEST_CASE("favourite mailbox settings reject empty mailbox ids", "[protocol][set
     CHECK(rejected->error.field ==
           QStringLiteral("update.workspace.favouriteMailboxes.mailboxIds"));
     CHECK_FALSE(handler.receivedSettingsUpdate.has_value());
+}
+
+TEST_CASE("settings updates reject out-of-range values and accept long lists",
+          "[protocol][settings]")
+{
+    RecordingHandler handler;
+    InProcessEndpoint endpoint{handler};
+    const auto rejectedField = [&endpoint](SettingsUpdate update) -> QString
+    {
+        const auto reply =
+            endpoint.updateSettings({.baseRevision = {.value = 5}, .update = std::move(update)});
+        const auto* rejected = std::get_if<SettingsUpdateRejected>(&reply);
+        return rejected == nullptr ? QString{} : rejected->error.field;
+    };
+
+    SettingsUpdate delay;
+    delay.undoSendDelaySeconds = 121;
+    CHECK(rejectedField(std::move(delay)) == QStringLiteral("update.undoSendDelaySeconds"));
+
+    SettingsUpdate destination;
+    destination.workspace = WorkspaceSettings{
+        .formatVersion = 1,
+        .mainWindowState = {},
+        .composeRichTextDefault = true,
+        .defaultCalendarDestination = {.ownerAccountId = QStringLiteral("owner"),
+                                       .accountId = {},
+                                       .calendarId = QStringLiteral("calendar")},
+        .emailContextMenuLayout = {},
+        .calendarEventContextMenuLayout = {},
+        .favouriteMailboxes = {},
+    };
+    CHECK(rejectedField(std::move(destination)) ==
+          QStringLiteral("update.workspace.defaultCalendarDestination.accountId"));
+    CHECK_FALSE(handler.receivedSettingsUpdate.has_value());
+
+    SettingsUpdate senders;
+    senders.remoteContentSenders =
+        std::vector<QString>(1000, QStringLiteral("sender-with-a-long-address@example.test"));
+    CHECK(rejectedField(std::move(senders)).isEmpty());
+    REQUIRE(handler.receivedSettingsUpdate.has_value());
+    CHECK(handler.receivedSettingsUpdate->update.remoteContentSenders->size() == 1000);
 }
 
 TEST_CASE("endpoint exposes settings, handshake, lifecycle and events through typed ports",
