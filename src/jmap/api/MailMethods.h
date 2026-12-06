@@ -665,10 +665,11 @@ namespace javelin::jmap::api
     [[nodiscard]] std::optional<MethodRequest<EmailSubmissionQueryResponse>>
     emailSubmissionQuery(const EmailSubmissionQueryRequest& request);
 
-    // The function that parses the arguments of each response type; ResponseReader requires one.
+    // The function that parses the arguments of each response type. Only the specializations are
+    // defined, so reading a response type that has none fails to link.
     template <typename Response>
     using ResponseParser = ParsedEnvelope<Response> (*)(std::string_view);
-    template <typename Response> inline constexpr ResponseParser<Response> responseParser = nullptr;
+    template <typename Response> extern const ResponseParser<Response> responseParser;
 
     template <>
     inline constexpr ResponseParser<IdentityGetResponse> responseParser<IdentityGetResponse> =

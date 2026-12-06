@@ -118,8 +118,6 @@ namespace javelin::jmap::api
                     continue;
                 }
 
-                static_assert(responseParser<Response> != nullptr,
-                              "ResponseReader needs a responseParser for this response type");
                 const auto parsed = responseParser<Response>(method.arguments);
                 if (!parsed.ok() || !parsed.value.has_value())
                 {
