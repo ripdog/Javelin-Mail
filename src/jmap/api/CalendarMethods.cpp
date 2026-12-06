@@ -1,5 +1,6 @@
 #include "jmap/api/CalendarMethods.h"
 #include "jmap/api/PatchObject.h"
+#include "jmap/api/SetArguments.h"
 
 #include <glaze/glaze.hpp>
 
@@ -381,6 +382,18 @@ namespace javelin::jmap::api::detail
         std::unordered_map<std::string, RawSetError> notDestroyed;
     };
 } // namespace javelin::jmap::api::detail
+
+template <>
+struct glz::meta<javelin::jmap::api::detail::RawCalendarSetRequest>
+    : javelin::jmap::api::OmitEmptySetArguments
+{
+};
+
+template <>
+struct glz::meta<javelin::jmap::api::detail::RawSetRequest>
+    : javelin::jmap::api::OmitEmptySetArguments
+{
+};
 
 #define JAVELIN_GLZ_META(TYPE, ...)                                                                \
     template <> struct glz::meta<javelin::jmap::api::detail::TYPE>                                 \

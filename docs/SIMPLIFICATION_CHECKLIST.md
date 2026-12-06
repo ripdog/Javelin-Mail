@@ -40,9 +40,12 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
       from `ChangesResponse` and parse it directly.
 - [x] Calendar `/set`: evaluated and left alone. Sharing the mail template means moving it into a
       header and adding an enum reader with an unknown fallback, to save about 30 lines.
-- [ ] Request mirrors (`Raw*SetRequest` and friends) omit empty maps, while the public requests
-      would send `{}`; serializing the public types directly changes wire JSON, so leave them
-      unless the wire change is accepted.
+- [x] Request mirrors: the mail and contact /set, /copy, and import requests serialize their
+      public types. `OmitEmptySetArguments` omits an empty `create`, `update`, `destroy`, or
+      `onSuccessUpdateEmail` (RFC 8620 §3.5: null is their default) and writes every other
+      argument; calendar requests, which still convert events and build patches, use the same
+      rule. Contact /set no longer sends empty maps, Email/set no longer sends `"update":{}`, and
+      Mailbox/set always states `onDestroyRemoveEmails`. Net ≈ −390 lines.
 
 ## 3. One mutation journal and generic object undo (~4.6k → ~1.5k, plus ~1.5–2k in undo)
 

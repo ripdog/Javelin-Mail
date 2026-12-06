@@ -1,10 +1,12 @@
 #include "jmap/api/MailMethods.h"
 
+#include "jmap/api/SetArguments.h"
 #include "jmap/domain/MailEntityParsers.h"
 
 #include <glaze/glaze.hpp>
 
 #include <concepts>
+#include <ranges>
 
 namespace
 {
@@ -37,57 +39,6 @@ namespace
         std::string state;
         std::vector<Item> list;
         std::vector<std::string> notFound;
-    };
-
-    struct RawMailboxSetCreate
-    {
-        std::string name;
-        std::optional<std::string> parentId;
-        std::uint64_t sortOrder = 0;
-        bool isSubscribed = true;
-    };
-
-    struct RawMailboxSetUpdate
-    {
-        std::optional<bool> isSubscribed;
-    };
-
-    struct RawMailboxSetRequest
-    {
-        std::string accountId;
-        std::optional<std::string> ifInState;
-        std::optional<std::unordered_map<std::string, RawMailboxSetCreate>> create;
-        std::optional<std::unordered_map<std::string, RawMailboxSetUpdate>> update;
-        std::optional<std::vector<std::string>> destroy;
-        std::optional<bool> onDestroyRemoveEmails;
-    };
-
-    struct RawIdentitySetCreate
-    {
-        std::string name;
-        std::string email;
-        std::vector<javelin::jmap::domain::EmailAddress> replyTo;
-        std::vector<javelin::jmap::domain::EmailAddress> bcc;
-        std::string textSignature;
-        std::string htmlSignature;
-    };
-
-    struct RawIdentitySetUpdate
-    {
-        std::optional<std::string> name;
-        std::optional<std::vector<javelin::jmap::domain::EmailAddress>> replyTo;
-        std::optional<std::vector<javelin::jmap::domain::EmailAddress>> bcc;
-        std::optional<std::string> textSignature;
-        std::optional<std::string> htmlSignature;
-    };
-
-    struct RawIdentitySetRequest
-    {
-        std::string accountId;
-        std::optional<std::string> ifInState;
-        std::optional<std::unordered_map<std::string, RawIdentitySetCreate>> create;
-        std::optional<std::unordered_map<std::string, RawIdentitySetUpdate>> update;
-        std::optional<std::vector<std::string>> destroy;
     };
 
     struct RawChangesRequest
@@ -193,53 +144,6 @@ namespace
         std::optional<std::uint64_t> maxBodyValueBytes;
     };
 
-    struct RawEmailBodyValueCreate
-    {
-        std::string value;
-        bool isTruncated = false;
-    };
-
-    struct RawEmailBodyPartCreate
-    {
-        std::optional<std::string> partId;
-        std::optional<std::string> blobId;
-        std::string type;
-        std::optional<std::string> name;
-        std::optional<std::string> disposition;
-        std::optional<std::string> cid;
-        std::optional<std::vector<RawEmailBodyPartCreate>> subParts;
-    };
-
-    struct RawEmailSetCreate
-    {
-        std::unordered_map<std::string, bool> mailboxIds;
-        std::unordered_map<std::string, bool> keywords;
-        std::optional<std::vector<javelin::jmap::domain::EmailAddress>> from;
-        std::optional<std::vector<javelin::jmap::domain::EmailAddress>> to;
-        std::optional<std::vector<javelin::jmap::domain::EmailAddress>> cc;
-        std::optional<std::vector<javelin::jmap::domain::EmailAddress>> bcc;
-        std::optional<std::vector<javelin::jmap::domain::EmailAddress>> replyTo;
-        std::optional<std::string> subject;
-        std::optional<std::string> receivedAt;
-        std::optional<std::string> sentAt;
-        std::optional<std::vector<std::string>> messageId;
-        std::optional<std::vector<std::string>> inReplyTo;
-        std::optional<std::vector<std::string>> references;
-        std::optional<RawEmailBodyPartCreate> bodyStructure;
-        std::unordered_map<std::string, RawEmailBodyValueCreate> bodyValues;
-    };
-
-    struct RawEmailSetRequest
-    {
-        std::string accountId;
-        std::optional<std::string> ifInState;
-        std::optional<std::unordered_map<std::string, RawEmailSetCreate>> create;
-        std::unordered_map<std::string,
-                           std::unordered_map<std::string, javelin::jmap::api::EmailPatchValue>>
-            update;
-        std::optional<std::vector<std::string>> destroy;
-    };
-
     struct RawCreatedId
     {
         std::string id;
@@ -261,25 +165,6 @@ namespace
         std::optional<std::unordered_map<std::string, javelin::jmap::api::SetError>> notDestroyed;
     };
 
-    struct RawEmailCopyCreate
-    {
-        std::string id;
-        std::optional<std::unordered_map<std::string, bool>> mailboxIds;
-        std::optional<std::unordered_map<std::string, bool>> keywords;
-        std::optional<std::string> receivedAt;
-    };
-
-    struct RawEmailCopyRequest
-    {
-        std::string fromAccountId;
-        std::optional<std::string> ifFromInState;
-        std::string accountId;
-        std::optional<std::string> ifInState;
-        std::unordered_map<std::string, RawEmailCopyCreate> create;
-        bool onSuccessDestroyOriginal = false;
-        std::optional<std::string> destroyFromIfInState;
-    };
-
     struct RawEmailCopyResponse
     {
         std::string fromAccountId;
@@ -288,21 +173,6 @@ namespace
         std::string newState;
         std::optional<std::unordered_map<std::string, javelin::jmap::api::EmailSetCreated>> created;
         std::optional<std::unordered_map<std::string, javelin::jmap::api::SetError>> notCreated;
-    };
-
-    struct RawEmailImport
-    {
-        std::string blobId;
-        std::unordered_map<std::string, bool> mailboxIds;
-        std::unordered_map<std::string, bool> keywords;
-        std::optional<std::string> receivedAt;
-    };
-
-    struct RawEmailImportRequest
-    {
-        std::string accountId;
-        std::optional<std::string> ifInState;
-        std::unordered_map<std::string, RawEmailImport> emails;
     };
 
     struct RawEmailImportResponse
@@ -314,25 +184,6 @@ namespace
         std::optional<std::unordered_map<std::string, javelin::jmap::api::SetError>> notCreated;
     };
 
-    struct RawEnvelopeAddress
-    {
-        std::string email;
-        std::unordered_map<std::string, std::optional<std::string>> parameters;
-    };
-
-    struct RawEmailSubmissionEnvelope
-    {
-        std::optional<RawEnvelopeAddress> mailFrom;
-        std::vector<RawEnvelopeAddress> rcptTo;
-    };
-
-    struct RawEmailSubmissionCreate
-    {
-        std::string identityId;
-        std::string emailId;
-        std::optional<RawEmailSubmissionEnvelope> envelope;
-    };
-
     struct RawEmailSubmissionUpdate
     {
         std::string undoStatus;
@@ -341,11 +192,11 @@ namespace
     struct RawEmailSubmissionSetRequest
     {
         std::string accountId;
-        std::optional<std::unordered_map<std::string, RawEmailSubmissionCreate>> create;
-        std::optional<std::unordered_map<std::string, RawEmailSubmissionUpdate>> update;
-        std::optional<std::unordered_map<
+        std::unordered_map<std::string, javelin::jmap::api::EmailSubmissionCreate> create;
+        std::unordered_map<std::string, RawEmailSubmissionUpdate> update;
+        std::unordered_map<
             std::string,
-            std::unordered_map<std::string, javelin::jmap::api::EmailSubmissionPatchValue>>>
+            std::unordered_map<std::string, javelin::jmap::api::EmailSubmissionPatchValue>>
             onSuccessUpdateEmail;
     };
 
@@ -431,6 +282,28 @@ template <> struct glz::meta<RawEmailQueryFilter>
         "text", &T::text, "from", &T::from, "to", &T::to, "cc", &T::cc, "bcc", &T::bcc, "subject",
         &T::subject, "body", &T::body, "hasKeyword", &T::hasKeyword, "notKeyword", &T::notKeyword,
         "hasAttachment", &T::hasAttachment);
+};
+
+template <>
+struct glz::meta<javelin::jmap::api::MailboxSetRequest> : javelin::jmap::api::OmitEmptySetArguments
+{
+};
+template <>
+struct glz::meta<javelin::jmap::api::IdentitySetRequest> : javelin::jmap::api::OmitEmptySetArguments
+{
+};
+template <>
+struct glz::meta<javelin::jmap::api::EmailSetRequest> : javelin::jmap::api::OmitEmptySetArguments
+{
+};
+template <>
+struct glz::meta<RawEmailSubmissionSetRequest> : javelin::jmap::api::OmitEmptySetArguments
+{
+};
+/// An Email update is its PatchObject.
+template <> struct glz::meta<javelin::jmap::api::EmailSetUpdate>
+{
+    static constexpr auto value = &javelin::jmap::api::EmailSetUpdate::patch;
 };
 
 namespace javelin::jmap::api
@@ -563,32 +436,6 @@ namespace javelin::jmap::api
             return content;
         }
 
-        [[nodiscard]] RawEmailBodyPartCreate
-        convertEmailBodyPartCreate(const EmailBodyPartCreate& part)
-        {
-            std::optional<std::vector<RawEmailBodyPartCreate>> subParts = std::nullopt;
-            if (part.subParts.has_value())
-            {
-                std::vector<RawEmailBodyPartCreate> converted;
-                converted.reserve(part.subParts->size());
-                for (const auto& subPart : *part.subParts)
-                {
-                    converted.push_back(convertEmailBodyPartCreate(subPart));
-                }
-                subParts = std::move(converted);
-            }
-
-            return RawEmailBodyPartCreate{
-                .partId = part.partId,
-                .blobId = part.blobId,
-                .type = part.type,
-                .name = part.name,
-                .disposition = part.disposition,
-                .cid = part.cid,
-                .subParts = std::move(subParts),
-            };
-        }
-
         template <std::derived_from<ChangesResponse> Response>
         [[nodiscard]] ParsedEnvelope<Response> parseChangesAs(std::string_view json)
         {
@@ -647,96 +494,12 @@ namespace javelin::jmap::api
 
     std::optional<std::string> serializeMailboxSetRequest(const MailboxSetRequest& request)
     {
-        std::optional<std::unordered_map<std::string, RawMailboxSetCreate>> create;
-        if (!request.create.empty())
-        {
-            std::unordered_map<std::string, RawMailboxSetCreate> values;
-            values.reserve(request.create.size());
-            for (const auto& [creationId, mailbox] : request.create)
-            {
-                values.emplace(creationId, RawMailboxSetCreate{
-                                               .name = mailbox.name,
-                                               .parentId = mailbox.parentId,
-                                               .sortOrder = mailbox.sortOrder,
-                                               .isSubscribed = mailbox.isSubscribed,
-                                           });
-            }
-            create = std::move(values);
-        }
-
-        std::optional<std::unordered_map<std::string, RawMailboxSetUpdate>> update;
-        if (!request.update.empty())
-        {
-            std::unordered_map<std::string, RawMailboxSetUpdate> values;
-            values.reserve(request.update.size());
-            for (const auto& [mailboxId, patch] : request.update)
-            {
-                values.emplace(mailboxId, RawMailboxSetUpdate{.isSubscribed = patch.isSubscribed});
-            }
-            update = std::move(values);
-        }
-        return serializeMethod(RawMailboxSetRequest{
-            .accountId = request.accountId,
-            .ifInState = request.ifInState,
-            .create = std::move(create),
-            .update = std::move(update),
-            .destroy = request.destroy.empty()
-                           ? std::nullopt
-                           : std::optional<std::vector<std::string>>{request.destroy},
-            .onDestroyRemoveEmails = request.destroy.empty()
-                                         ? std::nullopt
-                                         : std::optional<bool>{request.onDestroyRemoveEmails},
-        });
+        return serializeMethod(request);
     }
 
     std::optional<std::string> serializeIdentitySetRequest(const IdentitySetRequest& request)
     {
-        std::optional<std::unordered_map<std::string, RawIdentitySetCreate>> create;
-        if (!request.create.empty())
-        {
-            std::unordered_map<std::string, RawIdentitySetCreate> values;
-            values.reserve(request.create.size());
-            for (const auto& [creationId, identity] : request.create)
-            {
-                values.emplace(creationId, RawIdentitySetCreate{
-                                               .name = identity.name,
-                                               .email = identity.email,
-                                               .replyTo = identity.replyTo,
-                                               .bcc = identity.bcc,
-                                               .textSignature = identity.textSignature,
-                                               .htmlSignature = identity.htmlSignature,
-                                           });
-            }
-            create = std::move(values);
-        }
-
-        std::optional<std::unordered_map<std::string, RawIdentitySetUpdate>> update;
-        if (!request.update.empty())
-        {
-            std::unordered_map<std::string, RawIdentitySetUpdate> values;
-            values.reserve(request.update.size());
-            for (const auto& [identityId, identity] : request.update)
-            {
-                values.emplace(identityId, RawIdentitySetUpdate{
-                                               .name = identity.name,
-                                               .replyTo = identity.replyTo,
-                                               .bcc = identity.bcc,
-                                               .textSignature = identity.textSignature,
-                                               .htmlSignature = identity.htmlSignature,
-                                           });
-            }
-            update = std::move(values);
-        }
-
-        return serializeMethod(RawIdentitySetRequest{
-            .accountId = request.accountId,
-            .ifInState = request.ifInState,
-            .create = std::move(create),
-            .update = std::move(update),
-            .destroy = request.destroy.empty()
-                           ? std::nullopt
-                           : std::optional<std::vector<std::string>>{request.destroy},
-        });
+        return serializeMethod(request);
     }
 
     [[nodiscard]] RawEmailQueryFilter toRawEmailQueryFilter(const EmailQueryFilter& filter)
@@ -840,177 +603,31 @@ namespace javelin::jmap::api
 
     std::optional<std::string> serializeEmailSetRequest(const EmailSetRequest& request)
     {
-        std::optional<std::unordered_map<std::string, RawEmailSetCreate>> rawCreate = std::nullopt;
-        if (!request.create.empty())
-        {
-            std::unordered_map<std::string, RawEmailSetCreate> converted;
-            converted.reserve(request.create.size());
-            for (const auto& [creationId, create] : request.create)
-            {
-                std::unordered_map<std::string, RawEmailBodyValueCreate> bodyValues;
-                bodyValues.reserve(create.bodyValues.size());
-                for (const auto& [partId, bodyValue] : create.bodyValues)
-                {
-                    bodyValues.emplace(partId, RawEmailBodyValueCreate{
-                                                   .value = bodyValue.value,
-                                                   .isTruncated = bodyValue.isTruncated,
-                                               });
-                }
-
-                converted.emplace(
-                    creationId,
-                    RawEmailSetCreate{
-                        .mailboxIds = create.mailboxIds,
-                        .keywords = create.keywords,
-                        .from = create.from,
-                        .to = create.to,
-                        .cc = create.cc,
-                        .bcc = create.bcc,
-                        .replyTo = create.replyTo,
-                        .subject = create.subject,
-                        .receivedAt = create.receivedAt,
-                        .sentAt = create.sentAt,
-                        .messageId = create.messageId,
-                        .inReplyTo = create.inReplyTo,
-                        .references = create.references,
-                        .bodyStructure =
-                            create.bodyStructure.has_value()
-                                ? std::optional<RawEmailBodyPartCreate>{convertEmailBodyPartCreate(
-                                      *create.bodyStructure)}
-                                : std::nullopt,
-                        .bodyValues = std::move(bodyValues),
-                    });
-            }
-            rawCreate = std::move(converted);
-        }
-
-        std::unordered_map<std::string,
-                           std::unordered_map<std::string, javelin::jmap::api::EmailPatchValue>>
-            rawUpdates;
-        rawUpdates.reserve(request.update.size());
-        for (const auto& [emailId, update] : request.update)
-        {
-            rawUpdates.emplace(emailId, update.patch);
-        }
-
-        return serializeMethod(RawEmailSetRequest{
-            .accountId = request.accountId,
-            .ifInState = request.ifInState,
-            .create = std::move(rawCreate),
-            .update = std::move(rawUpdates),
-            .destroy = request.destroy.empty()
-                           ? std::nullopt
-                           : std::optional<std::vector<std::string>>{request.destroy},
-        });
+        return serializeMethod(request);
     }
 
     std::optional<std::string> serializeEmailCopyRequest(const EmailCopyRequest& request)
     {
-        std::unordered_map<std::string, RawEmailCopyCreate> create;
-        create.reserve(request.create.size());
-        for (const auto& [creationId, value] : request.create)
-        {
-            create.emplace(creationId, RawEmailCopyCreate{
-                                           .id = value.id,
-                                           .mailboxIds = value.mailboxIds,
-                                           .keywords = value.keywords,
-                                           .receivedAt = value.receivedAt,
-                                       });
-        }
-
-        return serializeMethod(RawEmailCopyRequest{
-            .fromAccountId = request.fromAccountId,
-            .ifFromInState = request.ifFromInState,
-            .accountId = request.accountId,
-            .ifInState = request.ifInState,
-            .create = std::move(create),
-            .onSuccessDestroyOriginal = request.onSuccessDestroyOriginal,
-            .destroyFromIfInState = request.destroyFromIfInState,
-        });
+        return serializeMethod(request);
     }
 
     std::optional<std::string> serializeEmailImportRequest(const EmailImportRequest& request)
     {
-        std::unordered_map<std::string, RawEmailImport> emails;
-        emails.reserve(request.emails.size());
-        for (const auto& [creationId, value] : request.emails)
-        {
-            emails.emplace(creationId, RawEmailImport{
-                                           .blobId = value.blobId,
-                                           .mailboxIds = value.mailboxIds,
-                                           .keywords = value.keywords,
-                                           .receivedAt = value.receivedAt,
-                                       });
-        }
-
-        return serializeMethod(RawEmailImportRequest{
-            .accountId = request.accountId,
-            .ifInState = request.ifInState,
-            .emails = std::move(emails),
-        });
+        return serializeMethod(request);
     }
 
     std::optional<std::string>
     serializeEmailSubmissionSetRequest(const EmailSubmissionSetRequest& request)
     {
-        std::unordered_map<std::string, RawEmailSubmissionCreate> create;
-        create.reserve(request.create.size());
-        for (const auto& [creationId, submission] : request.create)
-        {
-            create.emplace(
-                creationId,
-                RawEmailSubmissionCreate{
-                    .identityId = submission.identityId,
-                    .emailId = submission.emailId,
-                    .envelope =
-                        submission.envelope.has_value()
-                            ? std::optional<RawEmailSubmissionEnvelope>{RawEmailSubmissionEnvelope{
-                                  .mailFrom =
-                                      submission.envelope->mailFrom.has_value()
-                                          ? std::optional<RawEnvelopeAddress>{RawEnvelopeAddress{
-                                                .email = submission.envelope->mailFrom->email,
-                                                .parameters =
-                                                    submission.envelope->mailFrom->parameters,
-                                            }}
-                                          : std::nullopt,
-                                  .rcptTo =
-                                      [&submission]()
-                                  {
-                                      std::vector<RawEnvelopeAddress> recipients;
-                                      recipients.reserve(submission.envelope->rcptTo.size());
-                                      for (const auto& recipient : submission.envelope->rcptTo)
-                                      {
-                                          recipients.push_back(RawEnvelopeAddress{
-                                              .email = recipient.email,
-                                              .parameters = recipient.parameters,
-                                          });
-                                      }
-                                      return recipients;
-                                  }(),
-                              }}
-                            : std::nullopt,
-                });
-        }
-
+        // RFC 8621 §7: cancelling is the only update a client may make.
         std::unordered_map<std::string, RawEmailSubmissionUpdate> update;
-        for (const auto& [submissionId, cancel] : request.cancel)
-        {
-            static_cast<void>(cancel);
+        for (const auto& submissionId : request.cancel | std::views::keys)
             update.emplace(submissionId, RawEmailSubmissionUpdate{.undoStatus = "canceled"});
-        }
-
         return serializeMethod(RawEmailSubmissionSetRequest{
             .accountId = request.accountId,
-            .create = create.empty() ? std::nullopt : std::optional{std::move(create)},
-            .update = update.empty() ? std::nullopt : std::optional{std::move(update)},
-            .onSuccessUpdateEmail =
-                request.onSuccessUpdateEmail.empty()
-                    ? std::nullopt
-                    : std::optional<std::unordered_map<
-                          std::string,
-                          std::unordered_map<
-                              std::string, EmailSubmissionPatchValue>>>{request
-                                                                            .onSuccessUpdateEmail},
+            .create = request.create,
+            .update = std::move(update),
+            .onSuccessUpdateEmail = request.onSuccessUpdateEmail,
         });
     }
 

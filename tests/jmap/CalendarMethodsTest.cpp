@@ -1049,7 +1049,7 @@ TEST_CASE("calendar writes preserve locations, override entries and unmodelled p
         REQUIRE(request.has_value());
         const auto begin = request->arguments.find(R"("update":{"e1":)");
         REQUIRE(begin != std::string::npos);
-        const auto end = request->arguments.find(R"(},"destroy")", begin);
+        const auto end = request->arguments.find(R"(},"sendSchedulingMessages")", begin);
         REQUIRE(end != std::string::npos);
         return request->arguments.substr(begin + 15, end - begin - 15);
     };

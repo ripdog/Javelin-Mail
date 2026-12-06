@@ -541,15 +541,14 @@ TEST_CASE("contact set and copy requests keep their wire JSON", "[jmap][contacts
     REQUIRE(addressBooksJson.has_value());
     CHECK(
         *addressBooksJson ==
-        R"({"accountId":"a1","ifInState":"book-state","create":{},"update":{"b1":{"name":"Work"}},"destroy":["b2"],"onDestroyRemoveContents":true,"onSuccessSetIsDefault":"b1"})");
+        R"({"accountId":"a1","ifInState":"book-state","update":{"b1":{"name":"Work"}},"destroy":["b2"],"onDestroyRemoveContents":true,"onSuccessSetIsDefault":"b1"})");
 
     ContactCardSetRequest cards;
     cards.accountId = "a1";
     cards.create.emplace("new-1", ContactDocument{.json = R"({"uid":"u1"})"});
     const auto cardsJson = serializeContactCardSetRequest(cards);
     REQUIRE(cardsJson.has_value());
-    CHECK(*cardsJson ==
-          R"({"accountId":"a1","create":{"new-1":{"uid":"u1"}},"update":{},"destroy":[]})");
+    CHECK(*cardsJson == R"({"accountId":"a1","create":{"new-1":{"uid":"u1"}}})");
 
     ContactCardCopyRequest copy;
     copy.fromAccountId = "a1";

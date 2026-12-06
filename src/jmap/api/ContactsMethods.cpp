@@ -1,6 +1,7 @@
 #include "jmap/api/ContactsMethods.h"
 
 #include "jmap/api/PatchObject.h"
+#include "jmap/api/SetArguments.h"
 
 #include <glaze/glaze.hpp>
 
@@ -21,32 +22,6 @@ namespace javelin::jmap::api::detail
         std::string state;
         std::vector<glz::generic> list;
         std::vector<std::string> notFound;
-    };
-
-    struct RawDocumentSetRequest
-    {
-        std::string accountId;
-        std::optional<std::string> ifInState;
-        std::unordered_map<std::string, glz::raw_json> create;
-        std::unordered_map<std::string, glz::raw_json> update;
-        std::vector<std::string> destroy;
-    };
-
-    struct RawAddressBookSetRequest : RawDocumentSetRequest
-    {
-        bool onDestroyRemoveContents = false;
-        std::optional<std::string> onSuccessSetIsDefault;
-    };
-
-    struct RawContactCardCopyRequest
-    {
-        std::string fromAccountId;
-        std::string accountId;
-        std::optional<std::string> ifFromInState;
-        std::optional<std::string> ifInState;
-        std::unordered_map<std::string, glz::raw_json> create;
-        bool onSuccessDestroyOriginal = false;
-        std::optional<std::string> destroyFromIfInState;
     };
 
     struct RawAddressBookCreate
@@ -102,13 +77,22 @@ template <> struct glz::meta<javelin::jmap::api::ContactCardQueryFilter>
                     "onlineService", &T::onlineService, "address", &T::address, "note", &T::note);
 };
 
-template <> struct glz::meta<javelin::jmap::api::detail::RawAddressBookSetRequest>
+/// A contact document is written as the JSON it holds.
+template <> struct glz::meta<javelin::jmap::api::ContactDocument>
 {
-    using T = javelin::jmap::api::detail::RawAddressBookSetRequest;
-    static constexpr auto value = glz::object(
-        "accountId", &T::accountId, "ifInState", &T::ifInState, "create", &T::create, "update",
-        &T::update, "destroy", &T::destroy, "onDestroyRemoveContents", &T::onDestroyRemoveContents,
-        "onSuccessSetIsDefault", &T::onSuccessSetIsDefault);
+    static constexpr auto value = glz::unquoted<&javelin::jmap::api::ContactDocument::json>;
+};
+
+template <>
+struct glz::meta<javelin::jmap::api::AddressBookSetRequest>
+    : javelin::jmap::api::OmitEmptySetArguments
+{
+};
+
+template <>
+struct glz::meta<javelin::jmap::api::ContactCardSetRequest>
+    : javelin::jmap::api::OmitEmptySetArguments
+{
 };
 
 namespace javelin::jmap::api
@@ -135,18 +119,6 @@ namespace javelin::jmap::api
                 return {.value = std::nullopt, .error = glz::format_error(error, buffer)};
             }
             return {.value = std::move(value), .error = std::nullopt};
-        }
-
-        [[nodiscard]] std::unordered_map<std::string, glz::raw_json>
-        rawDocuments(const std::unordered_map<std::string, ContactDocument>& documents)
-        {
-            std::unordered_map<std::string, glz::raw_json> result;
-            result.reserve(documents.size());
-            for (const auto& [id, document] : documents)
-            {
-                result.emplace(id, document.json);
-            }
-            return result;
         }
 
         [[nodiscard]] std::unordered_map<std::string, ContactDocument>
@@ -193,40 +165,18 @@ namespace javelin::jmap::api
 
     std::optional<std::string> serializeAddressBookSetRequest(const AddressBookSetRequest& request)
     {
-        detail::RawAddressBookSetRequest raw;
-        raw.accountId = request.accountId;
-        raw.ifInState = request.ifInState;
-        raw.create = rawDocuments(request.create);
-        raw.update = rawDocuments(request.update);
-        raw.destroy = request.destroy;
-        raw.onDestroyRemoveContents = request.onDestroyRemoveContents;
-        raw.onSuccessSetIsDefault = request.onSuccessSetIsDefault;
-        return serialize(raw);
+        return serialize(request);
     }
 
     std::optional<std::string> serializeContactCardSetRequest(const ContactCardSetRequest& request)
     {
-        return serialize(detail::RawDocumentSetRequest{
-            .accountId = request.accountId,
-            .ifInState = request.ifInState,
-            .create = rawDocuments(request.create),
-            .update = rawDocuments(request.update),
-            .destroy = request.destroy,
-        });
+        return serialize(request);
     }
 
     std::optional<std::string>
     serializeContactCardCopyRequest(const ContactCardCopyRequest& request)
     {
-        return serialize(detail::RawContactCardCopyRequest{
-            .fromAccountId = request.fromAccountId,
-            .accountId = request.accountId,
-            .ifFromInState = request.ifFromInState,
-            .ifInState = request.ifInState,
-            .create = rawDocuments(request.create),
-            .onSuccessDestroyOriginal = request.onSuccessDestroyOriginal,
-            .destroyFromIfInState = request.destroyFromIfInState,
-        });
+        return serialize(request);
     }
 
     ContactDocument addressBookCreateDocument(const AddressBook& addressBook)

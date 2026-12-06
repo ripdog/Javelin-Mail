@@ -63,7 +63,7 @@ TEST_CASE("mailbox set serializes subscription visibility patches", "[jmap][meth
     REQUIRE(json.has_value());
     CHECK(
         *json ==
-        R"({"accountId":"u1","ifInState":"mailbox-state-1","update":{"mailbox-1":{"isSubscribed":false}}})");
+        R"({"accountId":"u1","ifInState":"mailbox-state-1","update":{"mailbox-1":{"isSubscribed":false}},"onDestroyRemoveEmails":false})");
 }
 
 TEST_CASE("mailbox set serializes top-level mailbox creation", "[jmap][method][mailbox]")
@@ -84,7 +84,7 @@ TEST_CASE("mailbox set serializes top-level mailbox creation", "[jmap][method][m
     REQUIRE(json.has_value());
     CHECK(
         *json ==
-        R"({"accountId":"u1","ifInState":"mailbox-state-1","create":{"new-mailbox":{"name":"Projects","sortOrder":0,"isSubscribed":true}}})");
+        R"({"accountId":"u1","ifInState":"mailbox-state-1","create":{"new-mailbox":{"name":"Projects","sortOrder":0,"isSubscribed":true}},"onDestroyRemoveEmails":false})");
 }
 
 TEST_CASE("mailbox set serializes safe mailbox destruction", "[jmap][method][mailbox]")
@@ -1113,7 +1113,7 @@ TEST_CASE("mail set and copy requests keep their wire JSON", "[jmap][method][mai
     REQUIRE(emailCreateJson.has_value());
     CHECK(
         *emailCreateJson ==
-        R"({"accountId":"u1","create":{"draft":{"mailboxIds":{"drafts":true},"keywords":{"$draft":true},"from":[{"name":"Alice","email":"alice@example.com"}],"subject":"Hello","messageId":["m1@example.com"],"bodyStructure":{"type":"multipart/mixed","subParts":[{"partId":"text","type":"text/plain"},{"blobId":"blob-1","type":"image/png","name":"a.png","disposition":"inline","cid":"c1"}]},"bodyValues":{"text":{"value":"Hi","isTruncated":false}}}},"update":{}})");
+        R"({"accountId":"u1","create":{"draft":{"mailboxIds":{"drafts":true},"keywords":{"$draft":true},"from":[{"name":"Alice","email":"alice@example.com"}],"subject":"Hello","messageId":["m1@example.com"],"bodyStructure":{"type":"multipart/mixed","subParts":[{"partId":"text","type":"text/plain"},{"blobId":"blob-1","type":"image/png","name":"a.png","disposition":"inline","cid":"c1"}]},"bodyValues":{"text":{"value":"Hi","isTruncated":false}}}}})");
 
     EmailSetRequest emailUpdate;
     emailUpdate.accountId = "u1";
