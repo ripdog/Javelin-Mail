@@ -3,12 +3,14 @@
 #include "app/PerformanceMetrics.h"
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
@@ -21,6 +23,12 @@
 
 #include <signal.h>
 #include <sys/types.h>
+
+#ifdef Q_OS_LINUX
+#include <poll.h>
+#include <sys/pidfd.h>
+#include <unistd.h>
+#endif
 
 #ifndef JAVELIN_INSTALL_BINDIR
 #define JAVELIN_INSTALL_BINDIR ""
@@ -60,6 +68,41 @@ namespace javelin::app
         {
             return rejected.error.code == protocol::BoundaryErrorCode::IncompatibleBuild ||
                    rejected.error.code == protocol::BoundaryErrorCode::InvalidProtocol;
+        }
+
+        enum class ProcessStopFailure
+        {
+            Signal,
+            Timeout,
+        };
+
+        /// Sends SIGTERM to a process and blocks until it exits or the timeout passes. The pidfd
+        /// names that exact process, so a reused pid is never signalled, and it becomes readable
+        /// when the process exits, so the wait needs no polling.
+        [[nodiscard]] std::optional<ProcessStopFailure> stopProcess(const pid_t pid,
+                                                                    const int timeoutMilliseconds)
+        {
+#ifdef Q_OS_LINUX
+            const int process = ::pidfd_open(pid, 0);
+            if (process < 0)
+                return errno == ESRCH ? std::nullopt : std::optional{ProcessStopFailure::Signal};
+            const auto closeProcess = qScopeGuard([process] { ::close(process); });
+            if (::pidfd_send_signal(process, SIGTERM, nullptr, 0) != 0 && errno != ESRCH)
+                return ProcessStopFailure::Signal;
+            const QDeadlineTimer deadline{timeoutMilliseconds};
+            pollfd exited{.fd = process, .events = POLLIN, .revents = 0};
+            int ready = 0;
+            do
+                ready = ::poll(&exited, 1, static_cast<int>(deadline.remainingTime()));
+            while (ready < 0 && errno == EINTR);
+            if (ready <= 0)
+                return ProcessStopFailure::Timeout;
+            return std::nullopt;
+#else
+            Q_UNUSED(pid);
+            Q_UNUSED(timeoutMilliseconds);
+            return ProcessStopFailure::Signal;
+#endif
         }
 
         [[nodiscard]] QString systemdUnitName()
@@ -336,27 +379,17 @@ namespace javelin::app
                                QStringLiteral("javelind is from another build and its process "
                                               "cannot be identified to replace it"));
         }
-        const auto pid = static_cast<pid_t>(*processId);
-        if (::kill(pid, SIGTERM) != 0 && errno != ESRCH)
+        if (const auto failure =
+                stopProcess(static_cast<pid_t>(*processId), m_options.startTimeoutMilliseconds))
         {
-            metrics.finish(QStringLiteral("error"), QStringLiteral("stage=terminate"));
+            const bool timedOut = *failure == ProcessStopFailure::Timeout;
+            metrics.finish(timedOut ? QStringLiteral("timeout") : QStringLiteral("error"),
+                           timedOut ? QString{} : QStringLiteral("stage=terminate"));
             return detailError(
                 GuiBootstrapErrorCode::IncompatibleDaemon,
-                QStringLiteral("could not stop javelind %1 from another build").arg(*processId));
-        }
-        QElapsedTimer timer;
-        timer.start();
-        while (::kill(pid, 0) == 0 && timer.elapsed() < m_options.startTimeoutMilliseconds)
-        {
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-            QThread::msleep(20);
-        }
-        if (::kill(pid, 0) == 0)
-        {
-            metrics.finish(QStringLiteral("timeout"));
-            return detailError(
-                GuiBootstrapErrorCode::IncompatibleDaemon,
-                QStringLiteral("javelind %1 from another build did not exit").arg(*processId));
+                (timedOut ? QStringLiteral("javelind %1 from another build did not exit")
+                          : QStringLiteral("could not stop javelind %1 from another build"))
+                    .arg(*processId));
         }
         qInfo().noquote()
             << QStringLiteral("Replaced javelind %1 from another build").arg(*processId);

@@ -327,6 +327,8 @@ TEST_CASE("GUI start replaces a running daemon from another build", "[app][gui][
     const auto error = session.start();
     CHECK_FALSE(error.has_value());
     CHECK(session.isReady());
+    // The old daemon has exited; its parent may not have reaped it yet.
+    processUntil([&] { return ::kill(static_cast<pid_t>(oldDaemon), 0) != 0; });
     CHECK(::kill(static_cast<pid_t>(oldDaemon), 0) != 0);
 
     const auto newDaemon = runningDaemon();
