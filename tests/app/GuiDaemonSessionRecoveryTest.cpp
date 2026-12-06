@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
 #include <QMetaObject>
 #include <QPointer>
 #include <QProcess>
@@ -239,6 +240,21 @@ namespace
         QPointer<SocketDaemonEndpoint> m_endpoint;
     };
 
+    // An exited daemon whose parent has not reaped it is a zombie. Detached processes are
+    // reparented to PID 1, which in a CI container may never reap them.
+    [[nodiscard]] bool processExited(const qint64 pid)
+    {
+        if (::kill(static_cast<pid_t>(pid), 0) != 0)
+            return true;
+        QFile stat{QStringLiteral("/proc/%1/stat").arg(pid)};
+        if (!stat.open(QIODevice::ReadOnly))
+            return true;
+        // The state follows the parenthesized command name, which may itself contain spaces.
+        const auto fields = stat.readAll();
+        const auto nameEnd = fields.lastIndexOf(')');
+        return nameEnd >= 0 && fields.size() > nameEnd + 2 && fields.at(nameEnd + 2) == 'Z';
+    }
+
     template <typename Predicate> void processUntil(Predicate predicate)
     {
         QElapsedTimer timer;
@@ -328,15 +344,15 @@ TEST_CASE("GUI start replaces a running daemon from another build", "[app][gui][
     CHECK_FALSE(error.has_value());
     CHECK(session.isReady());
     // The old daemon has exited; its parent may not have reaped it yet.
-    processUntil([&] { return ::kill(static_cast<pid_t>(oldDaemon), 0) != 0; });
-    CHECK(::kill(static_cast<pid_t>(oldDaemon), 0) != 0);
+    processUntil([&] { return processExited(oldDaemon); });
+    CHECK(processExited(oldDaemon));
 
     const auto newDaemon = runningDaemon();
     REQUIRE(newDaemon.has_value());
     CHECK(*newDaemon != oldDaemon);
     session.stop();
     ::kill(static_cast<pid_t>(*newDaemon), SIGTERM);
-    processUntil([&] { return ::kill(static_cast<pid_t>(*newDaemon), 0) != 0; });
+    processUntil([&] { return processExited(*newDaemon); });
 }
 
 TEST_CASE("GUI bootstrap reports an absent daemon as unavailable immediately",
