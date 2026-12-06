@@ -606,7 +606,11 @@ namespace javelin::gui::shell
         // Only the newest load may present: earlier ones describe a range or cache state that
         // has since been superseded.
         const auto current = [&self, &widget, generation]
-        { return !self.isNull() && !widget.isNull() && generation == self->m_viewGeneration; };
+        {
+            const auto* controller = self.get();
+            return controller != nullptr && !widget.isNull() &&
+                   generation == controller->m_viewGeneration;
+        };
 
         CalendarViewSnapshot view{
             .start = widget->visibleStart(),
