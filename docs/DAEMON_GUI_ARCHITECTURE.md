@@ -988,50 +988,11 @@ Multiple windows inside the one GUI process remain a presentation choice.
 
 ## Build and dependency boundaries
 
-The process split must be enforced by CMake targets.
-
-A suitable target shape is:
-
-```text
-javelin_protocol
-    typed IPC messages and framing
-
-javelin_cache_read
-    read-only query repositories and presentation value types
-
-javelin_daemon_core
-    application coordination, JMAP, synchronization, cache writes,
-    mutation journal, history, settings and background work
-
-javelind
-    daemon bootstrap, socket server, notifications and tray integration
-
-javelin_gui
-    Widgets/WebEngine presentation and command client
-
-javelin
-    GUI bootstrap
-```
-
-`javelind` must not link WebEngine or construct any main-window widget. Direct QtDBus tray integration
-allows it to remain a `QCoreApplication`; using `QSystemTrayIcon` may require a GUI application type
-but still must not pull in the main GUI or WebEngine.
-
-GUI controllers must stop depending directly on concrete daemon services such as
-`MailMutationApplicationService`, `ComposeService`, `CalendarMutationEngine`, `UndoManager`, or
-`WorkScheduler`.
-They consume:
-
-- read-only repositories;
-- typed command and settings clients;
-- cache invalidations; and
-- transient daemon status interfaces.
-
-Within the GUI process, `MainWindow` is a KXMLGUI shell rather than the owner of feature policy.
-Workspace/list-session state, quick filters, mail actions/tags, authentication prompting, and theme
-state are owned by focused controllers. The GUI bootstrap remains the composition root for concrete
-compose, contacts, and calendar dependencies and supplies those feature controllers through typed
-factories; the shell is not given `GuiServices&` or the feature command ports themselves.
+The CMake targets enforce the split; [ARCHITECTURE.md](ARCHITECTURE.md#build-and-module-boundaries)
+lists each target's ownership and the checks that fail configuration. `javelind` remains a
+`QCoreApplication` without Widgets or WebEngine, and GUI controllers consume read-only repositories,
+typed command and settings ports, cache invalidations, and transient status rather than concrete
+daemon services.
 
 ## Required tests
 
@@ -1101,24 +1062,6 @@ compose revision identity, or operation deduplication. When a latency target con
 atomic transition, correctness wins and the transaction is measured and optimized rather than split
 incorrectly.
 
-## Design constraints on existing subsystems
-
-The process split preserves these contracts:
-
-- [ARCHITECTURE.md](ARCHITECTURE.md) governs responsibility layering;
-- [DATABASE_ACCESS.md](DATABASE_ACCESS.md) governs connection and transaction lifetime;
-- [OPTIMISTIC_CONSISTENCY.md](OPTIMISTIC_CONSISTENCY.md) governs mutation and refresh causality;
-- [QUERY_WINDOWS.md](QUERY_WINDOWS.md) governs ordered pagination;
-- [OFFLINE_MAIL_ARCHITECTURE.md](OFFLINE_MAIL_ARCHITECTURE.md) governs offline mirrors and vault
-  policy; and
-- [UNDO_REDO.md](UNDO_REDO.md) governs history execution and delayed send.
-
-The additional process rule is:
-
-> Work that must continue after the GUI exits belongs to daemon-owned services. GUI interaction uses
-> typed IPC, visible state comes from read-only cache queries, and settings come from daemon-owned
-> `QSettings`.
-
 ## Daemon packaging and startup
 
 The Arch package installs both executables and a templated `javelind.service` user unit. The package
@@ -1132,23 +1075,3 @@ The GUI retains the direct launch as a fallback for development builds, non-syst
 installations without the packaged unit. The daemon translates service-manager termination signals
 into its normal graceful shutdown path. The unit is tied to `graphical-session.target`; user lingering
 is not enabled, because the daemon owns desktop-session tray and notification integration.
-
-The architecture does not depend on immediately deciding:
-
-- whether tray integration uses direct StatusNotifierItem QtDBus or `QSystemTrayIcon`;
-- the exact framed IPC encoding;
-- how much affected-key detail is included in cache invalidations;
-- the exact cache reset user experience; or
-- how aggressively obsolete cache windows and incidental history are retained.
-
-These choices must not change the settled shape:
-
-- one GUI process;
-- one daemon operational authority;
-- daemon-owned tray and notifications;
-- daemon-owned `QSettings`;
-- daemon-only SQLite writes;
-- typed bidirectional IPC for commands and replies;
-- read-only SQLite data access from the GUI;
-- rebuildable, non-essential cache storage; and
-- preservation of stable user intent across every cache refresh.

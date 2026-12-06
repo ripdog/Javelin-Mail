@@ -38,8 +38,8 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
       `EmailSetCreated`, and `EmailSubmissionCreated` parsed directly. Net ≈ −260 lines.
 - [x] Mail `/get` and `/changes`: one `RawGetResponse<Item>`; Identity and Email changes derive
       from `ChangesResponse` and parse it directly.
-- [ ] Calendar `/set`: needs a Glaze reader for `CalendarSetErrorType` with an unknown fallback
-      before it can share the template; small gain.
+- [x] Calendar `/set`: evaluated and left alone. Sharing the mail template means moving it into a
+      header and adding an enum reader with an unknown fallback, to save about 30 lines.
 - [ ] Request mirrors (`Raw*SetRequest` and friends) omit empty maps, while the public requests
       would send `{}`; serializing the public types directly changes wire JSON, so leave them
       unless the wire change is accepted.
@@ -95,13 +95,24 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 
 ## 8. Fewer pass-through service layers (judgement call)
 
-- [ ] Evaluate merging the thin per-domain Client/Engine headers into one service object per
-      domain, and splitting `MailApplicationService.cpp` by class.
+- [x] Daemon-side command forwarders removed. Remote actions route straight to the application
+      services; an asynchronous action may now name a member that completes without suspending,
+      and `ForwardUserCommand` supplies the user undo origin. Mail, Compose, Calendar, Sieve,
+      message content, Undo, and Account command services are gone; the calendar batch commands
+      share one helper. The ports remain for the GUI side. Net ≈ −830 lines.
+- [x] Per-domain protocol client, sync engine, and mutation engine headers: kept. Together they are
+      about 500 lines of declarations over focused, separately tested classes; one object per
+      domain would be a 5k-line class with the same code.
+- [ ] Splitting `MailApplicationService.cpp` by class moves code without removing any; not done.
 
 ## 9. Docs and developer tooling
 
 - [x] Removed the implementation plans for shipped features (transfer, export, import, thread
       materialization, signatures). Their acceptance invariants now live in `MAIL_JOBS.md` and a
       short signatures section of `ARCHITECTURE.md`. Net ≈ −3.8k lines.
-- [ ] Remove invariants that ARCHITECTURE.md duplicates from subsystem documents.
-- [ ] Decide whether `UndoRedoAutonomousSuite` and `app/developer` still earn their keep.
+- [x] Trimmed the design-era parts of `DAEMON_GUI_ARCHITECTURE.md` that `ARCHITECTURE.md` or the
+      document's own invariants already state (target sketch, subsystem contract list, undecided
+      choices). The roadmap, calendar plan, developer-options design, and UX checklist still carry
+      open work and stay.
+- [x] `UndoRedoAutonomousSuite` and `app/developer` stay: the suite is the only live-server
+      Undo/Redo coverage, and `app/developer` backs the Developer Options dialog.
