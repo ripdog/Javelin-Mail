@@ -520,6 +520,11 @@ javelin_set_project_warnings(javelin_gui_session)
 javelin_enable_static_analysis(javelin_gui_session)
 javelin_enable_sanitizers(javelin_gui_session)
 target_compile_options(javelin_gui_session PRIVATE -fexceptions)
+# The session decides from its install location whether it may use the packaged user service and
+# replace a daemon from another build.
+target_compile_definitions(javelin_gui_session PRIVATE
+    JAVELIN_INSTALL_BINDIR="${JAVELIN_INSTALL_BINDIR_ABSOLUTE}"
+)
 
 qt_add_executable(javelin)
 javelin_target_sources(javelin DIRECTORIES src/client)

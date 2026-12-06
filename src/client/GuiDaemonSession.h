@@ -43,6 +43,10 @@ namespace javelin::app
         int startTimeoutMilliseconds = 5000;
         int responseTimeoutMilliseconds = 5000;
         bool startDaemonIfMissing = false;
+        /// Whether a starting GUI stops a daemon from another build and starts its own. Only an
+        /// installed GUI does: a build-tree GUI would otherwise take over the installed daemon
+        /// and its cache.
+        bool replaceDaemonFromAnotherBuild = false;
     };
 
     class GuiDaemonSession final : public QObject,
@@ -66,6 +70,8 @@ namespace javelin::app
         void stop();
 
         [[nodiscard]] bool canUseSystemdUserService() const;
+        /// Whether this executable runs from the system directory it was built to be installed in.
+        [[nodiscard]] static bool runsFromInstallDirectory();
 
         [[nodiscard]] bool isReady() const;
         [[nodiscard]] const javelin::protocol::SettingsSnapshot& settings() const override;

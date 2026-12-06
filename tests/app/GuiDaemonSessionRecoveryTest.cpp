@@ -293,30 +293,37 @@ TEST_CASE("GUI start replaces a running daemon from another build", "[app][gui][
     processUntil([&] { return runningDaemon().has_value(); });
     REQUIRE(runningDaemon() == std::optional<qint64>{oldDaemon});
 
+    // The installed GUI never starts a missing daemon unasked but does replace another build's.
+    const javelin::app::GuiDaemonSessionOptions guiOptions{
+        .runtimeDirectory = runtimePath,
+        .socketPath = socketPath,
+        .daemonExecutable = helper,
+        .build = {.application = QStringLiteral("Javelin-Mail"),
+                  .revision = QStringLiteral("test")},
+        .startTimeoutMilliseconds = 5000,
+        .responseTimeoutMilliseconds = 2000,
+        .startDaemonIfMissing = false,
+        .replaceDaemonFromAnotherBuild = true};
     {
-        javelin::app::GuiDaemonSession observer{
-            {.runtimeDirectory = runtimePath,
-             .socketPath = socketPath,
-             .daemonExecutable = helper,
-             .build = {.application = QStringLiteral("Javelin-Mail"),
-                       .revision = QStringLiteral("test")},
-             .startTimeoutMilliseconds = 5000,
-             .responseTimeoutMilliseconds = 2000,
-             .startDaemonIfMissing = false}};
-        const auto refused = observer.start();
+        // A build-tree GUI leaves the installed daemon and its cache alone.
+        auto buildTreeOptions = guiOptions;
+        buildTreeOptions.replaceDaemonFromAnotherBuild = false;
+        javelin::app::GuiDaemonSession buildTree{buildTreeOptions};
+        const auto refused = buildTree.start();
+        REQUIRE(refused.has_value());
+        CHECK(refused->code == javelin::app::GuiBootstrapErrorCode::IncompatibleDaemon);
+        CHECK(runningDaemon() == std::optional<qint64>{oldDaemon});
+    }
+    {
+        // A GUI that only reconnects may be the stale build itself, so it leaves the daemon alone.
+        javelin::app::GuiDaemonSession reconnecting{guiOptions};
+        const auto refused = reconnecting.reconnect();
         REQUIRE(refused.has_value());
         CHECK(refused->code == javelin::app::GuiBootstrapErrorCode::IncompatibleDaemon);
         CHECK(runningDaemon() == std::optional<qint64>{oldDaemon});
     }
 
-    javelin::app::GuiDaemonSession session{{.runtimeDirectory = runtimePath,
-                                            .socketPath = socketPath,
-                                            .daemonExecutable = helper,
-                                            .build = {.application = QStringLiteral("Javelin-Mail"),
-                                                      .revision = QStringLiteral("test")},
-                                            .startTimeoutMilliseconds = 5000,
-                                            .responseTimeoutMilliseconds = 2000,
-                                            .startDaemonIfMissing = true}};
+    javelin::app::GuiDaemonSession session{guiOptions};
     const auto error = session.start();
     CHECK_FALSE(error.has_value());
     CHECK(session.isReady());

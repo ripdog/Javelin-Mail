@@ -453,6 +453,8 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    const bool replacesDaemonFromAnotherBuild =
+        javelin::app::GuiDaemonSession::runsFromInstallDirectory();
     javelin::app::GuiDaemonSession session{
         {.runtimeDirectory = runtime,
          .socketPath = socketPath,
@@ -461,7 +463,8 @@ int main(int argc, char* argv[])
          .build = {.application = QStringLiteral("Javelin-Mail"),
                    .revision = QStringLiteral(JAVELIN_BUILD_REVISION)},
          .startTimeoutMilliseconds = 5000,
-         .startDaemonIfMissing = false}};
+         .startDaemonIfMissing = false,
+         .replaceDaemonFromAnotherBuild = replacesDaemonFromAnotherBuild}};
 
     QDialog recoveryWindow;
     recoveryWindow.setWindowTitle(i18n("Welcome to Javelin Mail"));
@@ -495,16 +498,24 @@ int main(int argc, char* argv[])
     std::vector<javelin::protocol::OpenMailtoRoute> pendingMailtos;
     std::optional<javelin::protocol::ActivationRoute> pendingInitialActivation;
 
-    const auto showRecovery = [&recoveryWindow, recoveryStatus, startDaemon, retry,
-                               &session](const javelin::app::GuiBootstrapError& error)
+    const auto showRecovery =
+        [&recoveryWindow, recoveryStatus, startDaemon, retry, &session,
+         replacesDaemonFromAnotherBuild](const javelin::app::GuiBootstrapError& error)
     {
         const bool offerDaemonStart = offersDaemonStart(error);
         const bool canUseSystemdService = offerDaemonStart && session.canUseSystemdUserService();
-        if (error.code == javelin::app::GuiBootstrapErrorCode::IncompatibleDaemon)
+        if (error.code == javelin::app::GuiBootstrapErrorCode::IncompatibleDaemon &&
+            replacesDaemonFromAnotherBuild)
         {
             recoveryStatus->setText(
                 i18n("Javelin’s background sync service is from a different version of Javelin. "
                      "Quit and reopen Javelin to continue."));
+        }
+        else if (error.code == javelin::app::GuiBootstrapErrorCode::IncompatibleDaemon)
+        {
+            recoveryStatus->setText(
+                i18n("Another build of Javelin’s background sync service is running. Stop it, "
+                     "then retry the connection."));
         }
         else if (canUseSystemdService)
         {

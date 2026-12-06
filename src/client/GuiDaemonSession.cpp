@@ -365,6 +365,11 @@ namespace javelin::app
         return error;
     }
 
+    bool GuiDaemonSession::runsFromInstallDirectory()
+    {
+        return runningFromConfiguredInstallDirectory();
+    }
+
     bool GuiDaemonSession::canUseSystemdUserService() const
     {
         if (!runningFromConfiguredInstallDirectory())
@@ -609,10 +614,11 @@ namespace javelin::app
         }
 
         auto handshake = m_client->hello({.build = m_options.build});
-        // Only a starting GUI replaces a daemon from another build. A GUI that merely reconnects
-        // may itself be the stale build, and replacing from there would stop the current daemon.
+        // Only a starting GUI that is allowed to replaces a daemon from another build. A GUI that
+        // merely reconnects may itself be the stale build, and replacing from there would stop
+        // the current daemon.
         if (const auto* rejected = std::get_if<protocol::HandshakeRejected>(&handshake);
-            rejected != nullptr && allowStart && m_options.startDaemonIfMissing &&
+            rejected != nullptr && allowStart && m_options.replaceDaemonFromAnotherBuild &&
             rejectsAnotherBuild(*rejected))
         {
             if (const auto error = replaceIncompatibleDaemon())
