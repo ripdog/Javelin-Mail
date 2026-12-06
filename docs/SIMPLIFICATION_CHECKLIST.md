@@ -28,6 +28,9 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
       hand-bumped protocol version (a fixed layout marker keeps its slot in the frozen HELLO), the
       per-action schema versions, and the reserved action slot are gone. Aggregates keep their
       self-describing field names as a check for development builds that share a revision.
+- [x] Request validation keeps the checks that guard stored or acted-on values and drops the
+      per-string and per-list size caps, which the frame limit already covers and which rejected
+      more than 256 trusted senders or favourites. Net ≈ −310 lines.
 
 ## 2. JMAP method layer: generic request/response templates (~3–5k lines)
 
@@ -45,7 +48,15 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
       `onSuccessUpdateEmail` (RFC 8620 §3.5: null is their default) and writes every other
       argument; calendar requests, which still convert events and build patches, use the same
       rule. Contact /set no longer sends empty maps, Email/set no longer sends `"update":{}`, and
-      Mailbox/set always states `onDestroyRemoveEmails`. Net ≈ −390 lines.
+      Mailbox/set always states `onDestroyRemoveEmails`. Net ≈ −390 lines. Checked live against
+      Stalwart with throwaway objects.
+- [x] Remaining mirrors: the mail get, changes, query, and queryChanges requests, the query and
+      Email content responses, calendar participant identities, rights, query responses, and
+      result references, the cached session capabilities, blob upload responses, and method
+      errors use their public types (wire and stored JSON unchanged). The mirrors that still
+      convert dates, time zones, enums, nullable maps, or preserved JSON stay. Net ≈ −580 lines.
+- [x] Response traits: a call handle carries its method name, and each response type names its
+      parser in one line instead of a `MethodResponseTraits` block. Net ≈ −180 lines.
 
 ## 3. One mutation journal and generic object undo (~4.6k → ~1.5k, plus ~1.5–2k in undo)
 
