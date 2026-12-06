@@ -49,6 +49,7 @@ target_link_libraries(javelin_cache_read
         Qt::Sql
     PRIVATE
         KF6::Codecs
+        glaze::glaze
 )
 javelin_set_project_warnings(javelin_cache_read)
 javelin_enable_static_analysis(javelin_cache_read)
