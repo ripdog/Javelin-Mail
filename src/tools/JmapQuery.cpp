@@ -300,22 +300,28 @@ int main(int argc, char* argv[])
                 ? static_cast<javelin::jmap::api::JmapMethodTransport&>(preferredTransport)
                 : static_cast<javelin::jmap::api::JmapMethodTransport&>(httpTransport);
         javelin::jmap::api::MethodCaller caller{transport};
+        // Every member is computed before the aggregate is built: GCC's release build otherwise
+        // reports the refresh token as maybe-uninitialized on the path where a later member
+        // initializer throws.
+        std::optional<std::string> refreshToken;
+        if (!credentials.refreshToken.isEmpty())
+            refreshToken = credentials.refreshToken.toStdString();
+        auto apiUrl = session->value().apiUrl;
+        const auto transportPolicy = parser.isSet(QStringLiteral("websocket"))
+                                         ? javelin::jmap::api::JmapTransportPolicy::ForceWebSocket
+                                         : javelin::jmap::api::JmapTransportPolicy::Preferred;
+        auto requestLimits = javelin::jmap::api::coreRequestLimits(session->value());
         const javelin::jmap::api::ApiRequestContext context{
             .credentials = {.accountId = ownerAccountId,
                             .emailAddress = account.loginEmail.toStdString(),
                             .sessionUrl = account.sessionUrl,
                             .token = {.accessToken = credentials.accessToken.toStdString(),
-                                      .refreshToken = credentials.refreshToken.isEmpty()
-                                                          ? std::nullopt
-                                                          : std::optional{credentials.refreshToken
-                                                                              .toStdString()},
+                                      .refreshToken = std::move(refreshToken),
                                       .expiry = std::nullopt},
                             .transportSecurity = account.transportSecurity},
-            .apiUrl = session->value().apiUrl,
-            .transportPolicy = parser.isSet(QStringLiteral("websocket"))
-                                   ? javelin::jmap::api::JmapTransportPolicy::ForceWebSocket
-                                   : javelin::jmap::api::JmapTransportPolicy::Preferred,
-            .requestLimits = javelin::jmap::api::coreRequestLimits(session->value()),
+            .apiUrl = std::move(apiUrl),
+            .transportPolicy = transportPolicy,
+            .requestLimits = std::move(requestLimits),
         };
         int exitCode = 1;
         auto task = [&]() -> QCoro::Task<void>
