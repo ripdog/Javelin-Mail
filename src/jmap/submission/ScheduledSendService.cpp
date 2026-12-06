@@ -659,6 +659,7 @@ namespace javelin::jmap::submission
                 const auto implicitEmailResult = reader.require(
                     javelin::jmap::api::CallHandle<javelin::jmap::api::EmailSetResponse>{
                         .callId = handle.callId,
+                        .name = "Email/set",
                     });
                 const auto* implicitEmail =
                     std::get_if<javelin::jmap::api::EmailSetResponse>(&implicitEmailResult);

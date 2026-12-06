@@ -310,100 +310,43 @@ namespace javelin::jmap::api
     [[nodiscard]] ParsedEnvelope<calendar::CalendarEvent>
     parseCalendarEventDocument(std::string_view accountId, std::string_view json);
 
-    template <> struct MethodResponseTraits<ParticipantIdentityGetResponse>
-    {
-        static constexpr std::string_view methodName = "ParticipantIdentity/get";
-        static ParsedEnvelope<ParticipantIdentityGetResponse> parse(std::string_view json)
-        {
-            return parseParticipantIdentityGetResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarGetResponse>
-    {
-        static constexpr std::string_view methodName = "Calendar/get";
-        static ParsedEnvelope<CalendarGetResponse> parse(std::string_view json)
-        {
-            return parseCalendarGetResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarChangesResponse>
-    {
-        static constexpr std::string_view methodName = "Calendar/changes";
-        static ParsedEnvelope<CalendarChangesResponse> parse(std::string_view json)
-        {
-            return parseCalendarChangesResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarSetResponse>
-    {
-        static constexpr std::string_view methodName = "Calendar/set";
-        static ParsedEnvelope<CalendarSetResponse> parse(std::string_view json)
-        {
-            return parseCalendarSetResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarEventQueryResponse>
-    {
-        static constexpr std::string_view methodName = "CalendarEvent/query";
-        static ParsedEnvelope<CalendarEventQueryResponse> parse(std::string_view json)
-        {
-            return parseCalendarEventQueryResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarEventGetResponse>
-    {
-        static constexpr std::string_view methodName = "CalendarEvent/get";
-        static ParsedEnvelope<CalendarEventGetResponse> parse(std::string_view json)
-        {
-            return parseCalendarEventGetResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarEventTimingGetResponse>
-    {
-        static constexpr std::string_view methodName = "CalendarEvent/get";
-        static ParsedEnvelope<CalendarEventTimingGetResponse> parse(std::string_view json)
-        {
-            return parseCalendarEventTimingGetResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarEventChangesResponse>
-    {
-        static constexpr std::string_view methodName = "CalendarEvent/changes";
-        static ParsedEnvelope<CalendarEventChangesResponse> parse(std::string_view json)
-        {
-            return parseCalendarEventChangesResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarEventSetResponse>
-    {
-        static constexpr std::string_view methodName = "CalendarEvent/set";
-        static ParsedEnvelope<CalendarEventSetResponse> parse(std::string_view json)
-        {
-            return parseCalendarEventSetResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarEventNotificationQueryResponse>
-    {
-        static constexpr std::string_view methodName = "CalendarEventNotification/query";
-        static ParsedEnvelope<CalendarEventNotificationQueryResponse> parse(std::string_view json)
-        {
-            return parseCalendarEventNotificationQueryResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarEventNotificationGetResponse>
-    {
-        static constexpr std::string_view methodName = "CalendarEventNotification/get";
-        static ParsedEnvelope<CalendarEventNotificationGetResponse> parse(std::string_view json)
-        {
-            return parseCalendarEventNotificationGetResponse(json);
-        }
-    };
-    template <> struct MethodResponseTraits<CalendarEventNotificationChangesResponse>
-    {
-        static constexpr std::string_view methodName = "CalendarEventNotification/changes";
-        static ParsedEnvelope<CalendarEventNotificationChangesResponse> parse(std::string_view json)
-        {
-            return parseCalendarEventNotificationChangesResponse(json);
-        }
-    };
+    template <>
+    inline constexpr ResponseParser<ParticipantIdentityGetResponse>
+        responseParser<ParticipantIdentityGetResponse> = &parseParticipantIdentityGetResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarGetResponse> responseParser<CalendarGetResponse> =
+        &parseCalendarGetResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarChangesResponse>
+        responseParser<CalendarChangesResponse> = &parseCalendarChangesResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarSetResponse> responseParser<CalendarSetResponse> =
+        &parseCalendarSetResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarEventQueryResponse>
+        responseParser<CalendarEventQueryResponse> = &parseCalendarEventQueryResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarEventGetResponse>
+        responseParser<CalendarEventGetResponse> = &parseCalendarEventGetResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarEventTimingGetResponse>
+        responseParser<CalendarEventTimingGetResponse> = &parseCalendarEventTimingGetResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarEventChangesResponse>
+        responseParser<CalendarEventChangesResponse> = &parseCalendarEventChangesResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarEventSetResponse>
+        responseParser<CalendarEventSetResponse> = &parseCalendarEventSetResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarEventNotificationQueryResponse>
+        responseParser<CalendarEventNotificationQueryResponse> =
+            &parseCalendarEventNotificationQueryResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarEventNotificationGetResponse>
+        responseParser<CalendarEventNotificationGetResponse> =
+            &parseCalendarEventNotificationGetResponse;
+    template <>
+    inline constexpr ResponseParser<CalendarEventNotificationChangesResponse>
+        responseParser<CalendarEventNotificationChangesResponse> =
+            &parseCalendarEventNotificationChangesResponse;
 } // namespace javelin::jmap::api

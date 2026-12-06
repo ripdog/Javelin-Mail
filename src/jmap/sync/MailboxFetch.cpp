@@ -27,10 +27,8 @@ namespace javelin::jmap::sync
             {
                 co_return OperationError{
                     .code = OperationErrorCode::InvalidRequest,
-                    .message =
-                        QStringLiteral("Failed to encode the %1 request.")
-                            .arg(QString::fromStdString(std::string{
-                                javelin::jmap::api::MethodResponseTraits<Response>::methodName})),
+                    .message = QStringLiteral("Failed to encode the %1 request.")
+                                   .arg(QString::fromLatin1(callId)),
                 };
             }
             javelin::jmap::api::RequestBuilder builder;

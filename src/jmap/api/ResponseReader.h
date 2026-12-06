@@ -100,7 +100,7 @@ namespace javelin::jmap::api
             const auto methods = rawAll(handle.callId);
             if (methods.empty())
             {
-                logResponseReaderError(handle.callId, MethodResponseTraits<Response>::methodName,
+                logResponseReaderError(handle.callId, handle.name,
                                        "The JMAP response did not contain the expected method "
                                        "response");
                 return ResponseReaderError{
@@ -110,7 +110,7 @@ namespace javelin::jmap::api
                 };
             }
 
-            const auto expectedName = std::string{MethodResponseTraits<Response>::methodName};
+            const auto& expectedName = handle.name;
             for (const auto& method : methods)
             {
                 if (method.name != expectedName)
@@ -118,7 +118,9 @@ namespace javelin::jmap::api
                     continue;
                 }
 
-                const auto parsed = MethodResponseTraits<Response>::parse(method.arguments);
+                static_assert(responseParser<Response> != nullptr,
+                              "ResponseReader needs a responseParser for this response type");
+                const auto parsed = responseParser<Response>(method.arguments);
                 if (!parsed.ok() || !parsed.value.has_value())
                 {
                     const auto message =

@@ -1,6 +1,7 @@
 #include "jmap/api/CalendarMethods.h"
 #include "FixtureReader.h"
 #include "jmap/api/PatchObject.h"
+#include "jmap/api/RequestBuilder.h"
 #include "jmap/calendar/CalendarEventEditing.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -153,8 +154,11 @@ TEST_CASE("calendar query serializes an unbounded UID lookup", "[jmap][calendar]
 
 TEST_CASE("calendar event get serializes result-referenced query ids", "[jmap][calendar]")
 {
-    const javelin::jmap::api::CallHandle<javelin::jmap::api::CalendarEventQueryResponse>
-        queryHandle{.callId = "expanded-query"};
+    javelin::jmap::api::RequestBuilder builder;
+    const auto queryHandle = builder.call(
+        javelin::jmap::api::MethodRequest<javelin::jmap::api::CalendarEventQueryResponse>{
+            .name = "CalendarEvent/query", .arguments = "{}"},
+        "expanded-query");
     const auto request = javelin::jmap::api::calendarEventGet({
         .accountId = "a1",
         .ids = std::nullopt,

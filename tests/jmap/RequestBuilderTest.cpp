@@ -51,7 +51,7 @@ TEST_CASE("response reader resolves typed responses by call handle", "[jmap][api
     const javelin::jmap::api::ResponseReader reader{envelope};
     const auto result =
         reader.require(javelin::jmap::api::CallHandle<javelin::jmap::api::EmailQueryResponse>{
-            .callId = "mailbox-query"});
+            .callId = "mailbox-query", .name = "Email/query"});
 
     REQUIRE(std::holds_alternative<javelin::jmap::api::EmailQueryResponse>(result));
     const auto& response = std::get<javelin::jmap::api::EmailQueryResponse>(result);
@@ -78,7 +78,7 @@ TEST_CASE("response reader surfaces method errors by call handle", "[jmap][api][
     const javelin::jmap::api::ResponseReader reader{envelope};
     const auto result = reader.require(
         javelin::jmap::api::CallHandle<javelin::jmap::api::EmailQueryChangesResponse>{
-            .callId = "mailbox-query-changes"});
+            .callId = "mailbox-query-changes", .name = "Email/queryChanges"});
 
     REQUIRE(std::holds_alternative<javelin::jmap::api::ResponseReaderError>(result));
     const auto& error = std::get<javelin::jmap::api::ResponseReaderError>(result);

@@ -19,6 +19,7 @@ namespace javelin::jmap::api
     template <typename Response> struct CallHandle
     {
         std::string callId;
+        std::string name;
     };
 
     class RequestBuilder
@@ -61,7 +62,7 @@ namespace javelin::jmap::api
                 .arguments = request.arguments,
                 .callId = resolvedCallId,
             });
-            return CallHandle<Response>{.callId = std::move(resolvedCallId)};
+            return CallHandle<Response>{.callId = std::move(resolvedCallId), .name = request.name};
         }
 
         [[nodiscard]] RequestEnvelope build() const

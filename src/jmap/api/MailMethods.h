@@ -665,208 +665,80 @@ namespace javelin::jmap::api
     [[nodiscard]] std::optional<MethodRequest<EmailSubmissionQueryResponse>>
     emailSubmissionQuery(const EmailSubmissionQueryRequest& request);
 
-    template <typename Response> struct MethodResponseTraits;
+    // The function that parses the arguments of each response type; ResponseReader requires one.
+    template <typename Response>
+    using ResponseParser = ParsedEnvelope<Response> (*)(std::string_view);
+    template <typename Response> inline constexpr ResponseParser<Response> responseParser = nullptr;
 
-    template <> struct MethodResponseTraits<IdentityGetResponse>
-    {
-        static constexpr std::string_view methodName = "Identity/get";
+    template <>
+    inline constexpr ResponseParser<IdentityGetResponse> responseParser<IdentityGetResponse> =
+        &parseIdentityGetResponse;
 
-        [[nodiscard]] static ParsedEnvelope<IdentityGetResponse> parse(std::string_view json)
-        {
-            return parseIdentityGetResponse(json);
-        }
-    };
+    template <>
+    inline constexpr ResponseParser<IdentityChangesResponse>
+        responseParser<IdentityChangesResponse> = &parseIdentityChangesResponse;
+    template <>
+    inline constexpr ResponseParser<IdentitySetResponse> responseParser<IdentitySetResponse> =
+        &parseIdentitySetResponse;
 
-    template <> struct MethodResponseTraits<IdentityChangesResponse>
-    {
-        static constexpr std::string_view methodName = "Identity/changes";
+    template <>
+    inline constexpr ResponseParser<MailboxGetResponse> responseParser<MailboxGetResponse> =
+        &parseMailboxGetResponse;
 
-        [[nodiscard]] static ParsedEnvelope<IdentityChangesResponse> parse(std::string_view json)
-        {
-            return parseIdentityChangesResponse(json);
-        }
-    };
+    template <>
+    inline constexpr ResponseParser<MailboxQueryResponse> responseParser<MailboxQueryResponse> =
+        &parseMailboxQueryResponse;
 
-    template <> struct MethodResponseTraits<IdentitySetResponse>
-    {
-        static constexpr std::string_view methodName = "Identity/set";
+    template <>
+    inline constexpr ResponseParser<MailboxSetResponse> responseParser<MailboxSetResponse> =
+        &parseMailboxSetResponse;
 
-        [[nodiscard]] static ParsedEnvelope<IdentitySetResponse> parse(std::string_view json)
-        {
-            return parseIdentitySetResponse(json);
-        }
-    };
+    template <>
+    inline constexpr ResponseParser<EmailGetResponse> responseParser<EmailGetResponse> =
+        &parseEmailGetResponse;
 
-    template <> struct MethodResponseTraits<MailboxGetResponse>
-    {
-        static constexpr std::string_view methodName = "Mailbox/get";
+    template <>
+    inline constexpr ResponseParser<ThreadGetResponse> responseParser<ThreadGetResponse> =
+        &parseThreadGetResponse;
 
-        [[nodiscard]] static ParsedEnvelope<MailboxGetResponse> parse(std::string_view json)
-        {
-            return parseMailboxGetResponse(json);
-        }
-    };
+    template <>
+    inline constexpr ResponseParser<EmailQueryResponse> responseParser<EmailQueryResponse> =
+        &parseEmailQueryResponse;
 
-    template <> struct MethodResponseTraits<MailboxQueryResponse>
-    {
-        static constexpr std::string_view methodName = "Mailbox/query";
+    template <>
+    inline constexpr ResponseParser<EmailContentGetResponse>
+        responseParser<EmailContentGetResponse> = &parseEmailContentGetResponse;
+    template <>
+    inline constexpr ResponseParser<EmailQueryChangesResponse>
+        responseParser<EmailQueryChangesResponse> = &parseEmailQueryChangesResponse;
+    template <>
+    inline constexpr ResponseParser<EmailSetResponse> responseParser<EmailSetResponse> =
+        &parseEmailSetResponse;
 
-        [[nodiscard]] static ParsedEnvelope<MailboxQueryResponse> parse(std::string_view json)
-        {
-            return parseMailboxQueryResponse(json);
-        }
-    };
+    template <>
+    inline constexpr ResponseParser<EmailCopyResponse> responseParser<EmailCopyResponse> =
+        &parseEmailCopyResponse;
 
-    template <> struct MethodResponseTraits<MailboxSetResponse>
-    {
-        static constexpr std::string_view methodName = "Mailbox/set";
+    template <>
+    inline constexpr ResponseParser<EmailImportResponse> responseParser<EmailImportResponse> =
+        &parseEmailImportResponse;
 
-        [[nodiscard]] static ParsedEnvelope<MailboxSetResponse> parse(std::string_view json)
-        {
-            return parseMailboxSetResponse(json);
-        }
-    };
+    template <>
+    inline constexpr ResponseParser<EmailSubmissionSetResponse>
+        responseParser<EmailSubmissionSetResponse> = &parseEmailSubmissionSetResponse;
+    template <>
+    inline constexpr ResponseParser<EmailSubmissionGetResponse>
+        responseParser<EmailSubmissionGetResponse> = &parseEmailSubmissionGetResponse;
+    template <>
+    inline constexpr ResponseParser<EmailSubmissionQueryResponse>
+        responseParser<EmailSubmissionQueryResponse> = &parseEmailSubmissionQueryResponse;
+    template <>
+    inline constexpr ResponseParser<EmailChangesResponse> responseParser<EmailChangesResponse> =
+        &parseEmailChangesResponse;
 
-    template <> struct MethodResponseTraits<EmailGetResponse>
-    {
-        static constexpr std::string_view methodName = "Email/get";
-
-        [[nodiscard]] static ParsedEnvelope<EmailGetResponse> parse(std::string_view json)
-        {
-            return parseEmailGetResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<ThreadGetResponse>
-    {
-        static constexpr std::string_view methodName = "Thread/get";
-
-        [[nodiscard]] static ParsedEnvelope<ThreadGetResponse> parse(std::string_view json)
-        {
-            return parseThreadGetResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<EmailQueryResponse>
-    {
-        static constexpr std::string_view methodName = "Email/query";
-
-        [[nodiscard]] static ParsedEnvelope<EmailQueryResponse> parse(std::string_view json)
-        {
-            return parseEmailQueryResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<EmailContentGetResponse>
-    {
-        static constexpr std::string_view methodName = "Email/get";
-
-        [[nodiscard]] static ParsedEnvelope<EmailContentGetResponse> parse(std::string_view json)
-        {
-            return parseEmailContentGetResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<EmailQueryChangesResponse>
-    {
-        static constexpr std::string_view methodName = "Email/queryChanges";
-
-        [[nodiscard]] static ParsedEnvelope<EmailQueryChangesResponse> parse(std::string_view json)
-        {
-            return parseEmailQueryChangesResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<EmailSetResponse>
-    {
-        static constexpr std::string_view methodName = "Email/set";
-
-        [[nodiscard]] static ParsedEnvelope<EmailSetResponse> parse(std::string_view json)
-        {
-            return parseEmailSetResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<EmailCopyResponse>
-    {
-        static constexpr std::string_view methodName = "Email/copy";
-
-        [[nodiscard]] static ParsedEnvelope<EmailCopyResponse> parse(std::string_view json)
-        {
-            return parseEmailCopyResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<EmailImportResponse>
-    {
-        static constexpr std::string_view methodName = "Email/import";
-
-        [[nodiscard]] static ParsedEnvelope<EmailImportResponse> parse(std::string_view json)
-        {
-            return parseEmailImportResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<EmailSubmissionSetResponse>
-    {
-        static constexpr std::string_view methodName = "EmailSubmission/set";
-
-        [[nodiscard]] static ParsedEnvelope<EmailSubmissionSetResponse> parse(std::string_view json)
-        {
-            return parseEmailSubmissionSetResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<EmailSubmissionGetResponse>
-    {
-        static constexpr std::string_view methodName = "EmailSubmission/get";
-
-        [[nodiscard]] static ParsedEnvelope<EmailSubmissionGetResponse> parse(std::string_view json)
-        {
-            return parseEmailSubmissionGetResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<EmailSubmissionQueryResponse>
-    {
-        static constexpr std::string_view methodName = "EmailSubmission/query";
-
-        [[nodiscard]] static ParsedEnvelope<EmailSubmissionQueryResponse>
-        parse(std::string_view json)
-        {
-            return parseEmailSubmissionQueryResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<EmailChangesResponse>
-    {
-        static constexpr std::string_view methodName = "Email/changes";
-
-        [[nodiscard]] static ParsedEnvelope<EmailChangesResponse> parse(std::string_view json)
-        {
-            return parseEmailChangesResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<MailboxChangesResponse>
-    {
-        static constexpr std::string_view methodName = "Mailbox/changes";
-
-        [[nodiscard]] static ParsedEnvelope<MailboxChangesResponse> parse(std::string_view json)
-        {
-            return parseMailboxChangesResponse(json);
-        }
-    };
-
-    template <> struct MethodResponseTraits<ChangesResponse>
-    {
-        static constexpr std::string_view methodName = "";
-
-        [[nodiscard]] static ParsedEnvelope<ChangesResponse> parse(std::string_view json)
-        {
-            return parseChangesResponse(json);
-        }
-    };
+    template <>
+    inline constexpr ResponseParser<MailboxChangesResponse> responseParser<MailboxChangesResponse> =
+        &parseMailboxChangesResponse;
 
     template <typename Response>
     [[nodiscard]] GetRequest::ResultReference resultReference(const CallHandle<Response>& handle,
@@ -874,7 +746,7 @@ namespace javelin::jmap::api
     {
         return GetRequest::ResultReference{
             .resultOf = handle.callId,
-            .name = std::string{MethodResponseTraits<Response>::methodName},
+            .name = handle.name,
             .path = std::move(path),
         };
     }
