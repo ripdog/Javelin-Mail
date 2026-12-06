@@ -11,14 +11,6 @@
 namespace
 {
 
-    struct RawGetRequest
-    {
-        std::string accountId;
-        std::optional<std::vector<std::string>> ids;
-        std::optional<javelin::jmap::api::GetRequest::ResultReference> idsReference;
-        std::optional<std::vector<std::string>> properties;
-    };
-
     struct RawEmailGetRequest
     {
         std::string accountId;
@@ -41,107 +33,12 @@ namespace
         std::vector<std::string> notFound;
     };
 
-    struct RawChangesRequest
-    {
-        std::string accountId;
-        std::string sinceState;
-        std::optional<std::uint64_t> maxChanges;
-    };
-
-    struct RawEmailQueryFilter
-    {
-        std::optional<std::string> operatorName = std::nullopt;
-        std::optional<std::vector<RawEmailQueryFilter>> conditions = std::nullopt;
-        std::optional<std::string> inMailbox = std::nullopt;
-        std::optional<std::string> text = std::nullopt;
-        std::optional<std::string> from = std::nullopt;
-        std::optional<std::string> to = std::nullopt;
-        std::optional<std::string> cc = std::nullopt;
-        std::optional<std::string> bcc = std::nullopt;
-        std::optional<std::string> subject = std::nullopt;
-        std::optional<std::string> body = std::nullopt;
-        std::optional<std::string> hasKeyword = std::nullopt;
-        std::optional<std::string> notKeyword = std::nullopt;
-        std::optional<bool> hasAttachment = std::nullopt;
-    };
-
-    struct RawEmailQuerySort
-    {
-        std::string property;
-        bool isAscending = false;
-    };
-
-    struct RawEmailQueryRequest
-    {
-        std::string accountId;
-        std::optional<RawEmailQueryFilter> filter;
-        std::vector<RawEmailQuerySort> sort;
-        std::optional<std::uint64_t> position;
-        std::optional<std::string> anchor;
-        std::optional<std::int64_t> anchorOffset;
-        std::optional<std::uint64_t> limit;
-        bool collapseThreads = false;
-        bool calculateTotal = false;
-    };
-
     struct RawMailboxQueryRequest
     {
         std::string accountId;
         std::uint64_t position = 0;
         std::optional<std::uint64_t> limit;
         bool calculateTotal = true;
-    };
-
-    struct RawEmailQueryChangesRequest
-    {
-        std::string accountId;
-        std::string sinceQueryState;
-        std::optional<std::uint64_t> maxChanges;
-        std::optional<std::string> upToId;
-        std::optional<RawEmailQueryFilter> filter;
-        std::vector<RawEmailQuerySort> sort;
-        bool collapseThreads = false;
-        bool calculateTotal = false;
-    };
-
-    struct RawEmailContentBodyPart
-    {
-        std::optional<std::string> partId;
-        std::optional<std::string> blobId;
-        std::uint64_t size = 0;
-        std::optional<std::string> name;
-        std::string type;
-        std::optional<std::string> charset;
-        std::optional<std::string> disposition;
-        std::optional<std::string> cid;
-    };
-
-    struct RawEmailBodyValue
-    {
-        bool isEncodingProblem = false;
-        bool isTruncated = false;
-        std::string value;
-    };
-
-    struct RawEmailContent
-    {
-        std::string id;
-        std::vector<RawEmailContentBodyPart> textBody;
-        std::vector<RawEmailContentBodyPart> htmlBody;
-        std::vector<RawEmailContentBodyPart> attachments;
-        std::unordered_map<std::string, RawEmailBodyValue> bodyValues;
-    };
-
-    struct RawEmailContentGetRequest
-    {
-        std::string accountId;
-        std::vector<std::string> ids;
-        std::vector<std::string> properties;
-        std::vector<std::string> bodyProperties;
-        bool fetchTextBodyValues = false;
-        bool fetchHTMLBodyValues = false;
-        bool fetchAllBodyValues = false;
-        std::optional<std::uint64_t> maxBodyValueBytes;
     };
 
     struct RawCreatedId
@@ -225,40 +122,11 @@ namespace
         bool calculateTotal = true;
     };
 
-    struct RawEmailQueryResponse
-    {
-        std::string accountId;
-        std::string queryState;
-        bool canCalculateChanges = false;
-        std::uint64_t position = 0;
-        std::vector<std::string> ids;
-        std::optional<std::uint64_t> total;
-        std::optional<std::uint64_t> limit;
-    };
-
-    struct RawAddedItem
-    {
-        std::string id;
-        std::uint64_t index = 0;
-    };
-
-    struct RawEmailQueryChangesResponse
-    {
-        std::string accountId;
-        std::string oldQueryState;
-        std::string newQueryState;
-        std::vector<RawAddedItem> added;
-        std::vector<std::string> removed;
-        bool hasMoreChanges = false;
-        std::optional<std::uint64_t> total;
-    };
-
 } // namespace
 
-template <> struct glz::meta<RawGetRequest>
+template <> struct glz::meta<javelin::jmap::api::GetRequest>
 {
-    using T = RawGetRequest;
-
+    using T = javelin::jmap::api::GetRequest;
     static constexpr auto value = glz::object("accountId", &T::accountId, "ids", &T::ids, "#ids",
                                               &T::idsReference, "properties", &T::properties);
 };
@@ -273,15 +141,39 @@ template <> struct glz::meta<RawEmailGetRequest>
         "fetchAllBodyValues", &T::fetchAllBodyValues, "maxBodyValueBytes", &T::maxBodyValueBytes);
 };
 
-template <> struct glz::meta<RawEmailQueryFilter>
+template <> struct glz::meta<javelin::jmap::api::EmailQueryFilter>
 {
-    using T = RawEmailQueryFilter;
+    using T = javelin::jmap::api::EmailQueryFilter;
 
     static constexpr auto value = glz::object(
         "operator", &T::operatorName, "conditions", &T::conditions, "inMailbox", &T::inMailbox,
         "text", &T::text, "from", &T::from, "to", &T::to, "cc", &T::cc, "bcc", &T::bcc, "subject",
         &T::subject, "body", &T::body, "hasKeyword", &T::hasKeyword, "notKeyword", &T::notKeyword,
         "hasAttachment", &T::hasAttachment);
+
+    template <class Value>
+    static constexpr bool skip_if(const Value& value, const std::string_view key,
+                                  const glz::meta_context&)
+    {
+        if constexpr (requires { value.empty(); })
+            return key == "conditions" && value.empty();
+        else
+            return false;
+    }
+};
+
+// anchorOffset defaults to 0 and only applies with an anchor (RFC 8620 section 5.5).
+template <> struct glz::meta<javelin::jmap::api::EmailQueryRequest>
+{
+    template <class Value>
+    static constexpr bool skip_if(const Value& value, const std::string_view key,
+                                  const glz::meta_context&)
+    {
+        if constexpr (std::is_same_v<Value, std::int64_t>)
+            return key == "anchorOffset" && value == 0;
+        else
+            return false;
+    }
 };
 
 template <>
@@ -381,61 +273,6 @@ namespace javelin::jmap::api
             };
         }
 
-        [[nodiscard]] EmailContentBodyPart convertBodyPart(const RawEmailContentBodyPart& part)
-        {
-            return EmailContentBodyPart{
-                .partId = part.partId,
-                .blobId = part.blobId,
-                .size = part.size,
-                .name = part.name,
-                .type = part.type,
-                .charset = part.charset,
-                .disposition = part.disposition,
-                .cid = part.cid,
-            };
-        }
-
-        [[nodiscard]] EmailContent convertEmailContent(RawEmailContent raw)
-        {
-            EmailContent content{
-                .id = std::move(raw.id),
-                .textBody = {},
-                .htmlBody = {},
-                .attachments = {},
-                .bodyValues = {},
-            };
-
-            content.textBody.reserve(raw.textBody.size());
-            for (const auto& part : raw.textBody)
-            {
-                content.textBody.push_back(convertBodyPart(part));
-            }
-
-            content.htmlBody.reserve(raw.htmlBody.size());
-            for (const auto& part : raw.htmlBody)
-            {
-                content.htmlBody.push_back(convertBodyPart(part));
-            }
-
-            content.attachments.reserve(raw.attachments.size());
-            for (const auto& part : raw.attachments)
-            {
-                content.attachments.push_back(convertBodyPart(part));
-            }
-
-            for (auto& [partId, bodyValue] : raw.bodyValues)
-            {
-                content.bodyValues.emplace(std::move(partId),
-                                           EmailBodyValue{
-                                               .isEncodingProblem = bodyValue.isEncodingProblem,
-                                               .isTruncated = bodyValue.isTruncated,
-                                               .value = std::move(bodyValue.value),
-                                           });
-            }
-
-            return content;
-        }
-
         template <std::derived_from<ChangesResponse> Response>
         [[nodiscard]] ParsedEnvelope<Response> parseChangesAs(std::string_view json)
         {
@@ -475,21 +312,12 @@ namespace javelin::jmap::api
 
     std::optional<std::string> serializeGetRequest(const GetRequest& request)
     {
-        return serializeMethod(RawGetRequest{
-            .accountId = request.accountId,
-            .ids = request.ids,
-            .idsReference = request.idsReference,
-            .properties = request.properties,
-        });
+        return serializeMethod(request);
     }
 
     std::optional<std::string> serializeChangesRequest(const ChangesRequest& request)
     {
-        return serializeMethod(RawChangesRequest{
-            .accountId = request.accountId,
-            .sinceState = request.sinceState,
-            .maxChanges = request.maxChanges,
-        });
+        return serializeMethod(request);
     }
 
     std::optional<std::string> serializeMailboxSetRequest(const MailboxSetRequest& request)
@@ -502,103 +330,21 @@ namespace javelin::jmap::api
         return serializeMethod(request);
     }
 
-    [[nodiscard]] RawEmailQueryFilter toRawEmailQueryFilter(const EmailQueryFilter& filter)
-    {
-        std::vector<RawEmailQueryFilter> conditions;
-        conditions.reserve(filter.conditions.size());
-        for (const auto& condition : filter.conditions)
-        {
-            conditions.push_back(toRawEmailQueryFilter(condition));
-        }
-
-        return RawEmailQueryFilter{
-            .operatorName = filter.operatorName,
-            .conditions = conditions.empty() ? std::nullopt : std::optional{std::move(conditions)},
-            .inMailbox = filter.inMailbox,
-            .text = filter.text,
-            .from = filter.from,
-            .to = filter.to,
-            .cc = filter.cc,
-            .bcc = filter.bcc,
-            .subject = filter.subject,
-            .body = filter.body,
-            .hasKeyword = filter.hasKeyword,
-            .notKeyword = filter.notKeyword,
-            .hasAttachment = filter.hasAttachment,
-        };
-    }
-
     std::optional<std::string> serializeEmailQueryRequest(const EmailQueryRequest& request)
     {
-        std::vector<RawEmailQuerySort> sort;
-        sort.reserve(request.sort.size());
-        for (const auto& comparator : request.sort)
-        {
-            sort.push_back(RawEmailQuerySort{
-                .property = comparator.property,
-                .isAscending = comparator.isAscending,
-            });
-        }
-
-        return serializeMethod(RawEmailQueryRequest{
-            .accountId = request.accountId,
-            .filter =
-                request.filter.has_value()
-                    ? std::optional<RawEmailQueryFilter>{toRawEmailQueryFilter(*request.filter)}
-                    : std::nullopt,
-            .sort = std::move(sort),
-            .position = request.position,
-            .anchor = request.anchor,
-            .anchorOffset = request.anchor.has_value()
-                                ? std::optional<std::int64_t>{request.anchorOffset}
-                                : std::nullopt,
-            .limit = request.limit,
-            .collapseThreads = request.collapseThreads,
-            .calculateTotal = request.calculateTotal,
-        });
+        return serializeMethod(request);
     }
 
     std::optional<std::string>
     serializeEmailQueryChangesRequest(const EmailQueryChangesRequest& request)
     {
-        std::vector<RawEmailQuerySort> sort;
-        sort.reserve(request.sort.size());
-        for (const auto& comparator : request.sort)
-        {
-            sort.push_back(RawEmailQuerySort{
-                .property = comparator.property,
-                .isAscending = comparator.isAscending,
-            });
-        }
-
-        return serializeMethod(RawEmailQueryChangesRequest{
-            .accountId = request.accountId,
-            .sinceQueryState = request.sinceQueryState,
-            .maxChanges = request.maxChanges,
-            .upToId = request.upToId,
-            .filter =
-                request.filter.has_value()
-                    ? std::optional<RawEmailQueryFilter>{toRawEmailQueryFilter(*request.filter)}
-                    : std::nullopt,
-            .sort = std::move(sort),
-            .collapseThreads = request.collapseThreads,
-            .calculateTotal = request.calculateTotal,
-        });
+        return serializeMethod(request);
     }
 
     std::optional<std::string>
     serializeEmailContentGetRequest(const EmailContentGetRequest& request)
     {
-        return serializeMethod(RawEmailContentGetRequest{
-            .accountId = request.accountId,
-            .ids = request.ids,
-            .properties = request.properties,
-            .bodyProperties = request.bodyProperties,
-            .fetchTextBodyValues = request.fetchTextBodyValues,
-            .fetchHTMLBodyValues = request.fetchHTMLBodyValues,
-            .fetchAllBodyValues = request.fetchAllBodyValues,
-            .maxBodyValueBytes = request.maxBodyValueBytes,
-        });
+        return serializeMethod(request);
     }
 
     std::optional<std::string> serializeEmailSetRequest(const EmailSetRequest& request)
@@ -769,12 +515,12 @@ namespace javelin::jmap::api
                 auto email = javelin::jmap::domain::parseEmail(entityJson);
                 if (!email.ok())
                     return email;
-                const auto content = parseMethod<RawEmailContent>(entityJson);
+                auto content = parseMethod<EmailContent>(entityJson);
                 if (!content.ok())
                     return javelin::jmap::domain::ParsedObject<javelin::jmap::domain::Email>{
                         .value = std::nullopt, .error = content.error};
                 if (!content.value->textBody.empty())
-                    bodyContents.push_back(convertEmailContent(*content.value));
+                    bodyContents.push_back(std::move(*content.value));
                 return email;
             });
         if (!list.ok())
@@ -834,111 +580,22 @@ namespace javelin::jmap::api
 
     ParsedEnvelope<EmailQueryResponse> parseEmailQueryResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailQueryResponse>(json);
-        if (!parsed.ok())
-        {
-            return {
-                .value = std::nullopt,
-                .error = parsed.error,
-            };
-        }
-
-        return {
-            .value =
-                EmailQueryResponse{
-                    .accountId = std::move(parsed.value->accountId),
-                    .queryState = std::move(parsed.value->queryState),
-                    .canCalculateChanges = parsed.value->canCalculateChanges,
-                    .position = parsed.value->position,
-                    .ids = std::move(parsed.value->ids),
-                    .total = parsed.value->total,
-                    .limit = parsed.value->limit,
-                },
-            .error = std::nullopt,
-        };
+        return parseMethod<EmailQueryResponse>(json);
     }
 
     ParsedEnvelope<MailboxQueryResponse> parseMailboxQueryResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailQueryResponse>(json);
-        if (!parsed.ok())
-            return {.value = std::nullopt, .error = parsed.error};
-        return {
-            .value =
-                MailboxQueryResponse{
-                    .accountId = std::move(parsed.value->accountId),
-                    .queryState = std::move(parsed.value->queryState),
-                    .position = parsed.value->position,
-                    .ids = std::move(parsed.value->ids),
-                    .total = parsed.value->total,
-                },
-            .error = std::nullopt,
-        };
+        return parseMethod<MailboxQueryResponse>(json);
     }
 
     ParsedEnvelope<EmailQueryChangesResponse> parseEmailQueryChangesResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailQueryChangesResponse>(json);
-        if (!parsed.ok())
-        {
-            return {
-                .value = std::nullopt,
-                .error = parsed.error,
-            };
-        }
-
-        std::vector<AddedItem> added;
-        added.reserve(parsed.value->added.size());
-        for (const auto& item : parsed.value->added)
-        {
-            added.push_back(AddedItem{
-                .id = item.id,
-                .index = item.index,
-            });
-        }
-
-        return {
-            .value =
-                EmailQueryChangesResponse{
-                    .accountId = std::move(parsed.value->accountId),
-                    .oldQueryState = std::move(parsed.value->oldQueryState),
-                    .newQueryState = std::move(parsed.value->newQueryState),
-                    .added = std::move(added),
-                    .removed = std::move(parsed.value->removed),
-                    .hasMoreChanges = parsed.value->hasMoreChanges,
-                    .total = parsed.value->total,
-                },
-            .error = std::nullopt,
-        };
+        return parseMethod<EmailQueryChangesResponse>(json);
     }
 
     ParsedEnvelope<EmailContentGetResponse> parseEmailContentGetResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawGetResponse<RawEmailContent>>(json);
-        if (!parsed.ok())
-        {
-            return {
-                .value = std::nullopt,
-                .error = parsed.error,
-            };
-        }
-
-        EmailContentGetResponse response{
-            .accountId = std::move(parsed.value->accountId),
-            .state = std::move(parsed.value->state),
-            .list = {},
-            .notFound = std::move(parsed.value->notFound),
-        };
-        response.list.reserve(parsed.value->list.size());
-        for (auto& rawContent : parsed.value->list)
-        {
-            response.list.push_back(convertEmailContent(rawContent));
-        }
-
-        return {
-            .value = std::move(response),
-            .error = std::nullopt,
-        };
+        return parseMethod<EmailContentGetResponse>(json);
     }
 
     ParsedEnvelope<EmailSetResponse> parseEmailSetResponse(std::string_view json)
@@ -1091,20 +748,7 @@ namespace javelin::jmap::api
     ParsedEnvelope<EmailSubmissionQueryResponse>
     parseEmailSubmissionQueryResponse(std::string_view json)
     {
-        const auto parsed = parseMethod<RawEmailQueryResponse>(json);
-        if (!parsed.ok())
-            return {.value = std::nullopt, .error = parsed.error};
-        return {
-            .value =
-                EmailSubmissionQueryResponse{
-                    .accountId = std::move(parsed.value->accountId),
-                    .queryState = std::move(parsed.value->queryState),
-                    .position = parsed.value->position,
-                    .ids = std::move(parsed.value->ids),
-                    .total = parsed.value->total,
-                },
-            .error = std::nullopt,
-        };
+        return parseMethod<EmailSubmissionQueryResponse>(json);
     }
 
     ParsedEnvelope<ChangesResponse> parseChangesResponse(std::string_view json)
