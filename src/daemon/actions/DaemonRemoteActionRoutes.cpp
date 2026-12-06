@@ -479,6 +479,19 @@ namespace javelin::app
              ...);
             return table;
         }
+
+        // Checks ids rather than the table's handlers: sanitizer builds do not treat a function
+        // pointer comparison as a constant expression.
+        template <std::size_t... Index>
+        static consteval bool routesEveryActionOnce(std::index_sequence<Index...>)
+        {
+            std::array<bool, actions::actionCatalog.size()> routed{};
+            bool unique = true;
+            ((unique =
+                  unique && !std::exchange(routed[std::tuple_element_t<Index, Routes>::id], true)),
+             ...);
+            return unique && std::ranges::all_of(routed, std::identity{});
+        }
     };
 
     namespace
@@ -486,12 +499,10 @@ namespace javelin::app
         constexpr auto routeTable = DaemonRemoteActionRoutes::makeTable(
             std::make_index_sequence<std::tuple_size_v<DaemonRemoteActionRoutes::Routes>>{});
 
-        static_assert(std::tuple_size_v<DaemonRemoteActionRoutes::Routes> ==
-                          actions::actionCatalog.size(),
-                      "Every remote action has exactly one route");
-        static_assert(std::ranges::none_of(routeTable,
-                                           [](const auto handler) { return handler == nullptr; }),
-                      "Every remote action has a route");
+        static_assert(
+            DaemonRemoteActionRoutes::routesEveryActionOnce(
+                std::make_index_sequence<std::tuple_size_v<DaemonRemoteActionRoutes::Routes>>{}),
+            "Every remote action has exactly one route");
     } // namespace
 
     CommandReply DaemonRemoteActionDispatcher::dispatchRemote(const CommandId& id,
