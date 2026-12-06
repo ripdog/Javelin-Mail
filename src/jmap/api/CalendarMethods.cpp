@@ -12,33 +12,6 @@
 
 namespace javelin::jmap::api::detail
 {
-    struct RawParticipantIdentity
-    {
-        std::string id;
-        std::string name;
-        std::string calendarAddress;
-        bool isDefault = false;
-    };
-
-    struct RawParticipantIdentityGetResponse
-    {
-        std::string accountId;
-        std::string state;
-        std::vector<RawParticipantIdentity> list;
-        std::vector<std::string> notFound;
-    };
-
-    struct RawCalendarRights
-    {
-        bool mayReadFreeBusy = false;
-        bool mayReadItems = false;
-        bool mayWriteAll = false;
-        bool mayWriteOwn = false;
-        bool mayUpdatePrivate = false;
-        bool mayRSVP = false;
-        bool mayShare = false;
-        bool mayDelete = false;
-    };
 
     struct RawCalendar
     {
@@ -55,7 +28,7 @@ namespace javelin::jmap::api::detail
         // that unknown triggers and properties survive (RFC 8984 §4.5.2).
         std::optional<std::unordered_map<std::string, glz::raw_json>> defaultAlertsWithTime;
         std::optional<std::unordered_map<std::string, glz::raw_json>> defaultAlertsWithoutTime;
-        RawCalendarRights myRights;
+        calendar::CalendarRights myRights;
     };
 
     struct RawCalendarGetResponse
@@ -97,29 +70,11 @@ namespace javelin::jmap::api::detail
         bool calculateTotal = true;
     };
 
-    struct RawQueryResponse
-    {
-        std::string accountId;
-        std::string queryState;
-        bool canCalculateChanges = false;
-        std::uint64_t position = 0;
-        std::vector<std::string> ids;
-        std::optional<std::uint64_t> total;
-        std::optional<std::uint64_t> limit;
-    };
-
-    struct RawResultReference
-    {
-        std::string resultOf;
-        std::string name;
-        std::string path;
-    };
-
     struct RawEventGetRequest
     {
         std::string accountId;
         std::optional<std::vector<std::string>> ids;
-        std::optional<RawResultReference> idsReference;
+        std::optional<GetRequest::ResultReference> idsReference;
         std::optional<std::vector<std::string>> properties;
         std::optional<std::string> recurrenceOverridesBefore;
         std::optional<std::string> recurrenceOverridesAfter;
@@ -252,19 +207,11 @@ namespace javelin::jmap::api::detail
         std::vector<std::string> notFound;
     };
 
-    struct RawCalendarEventNotificationPerson
-    {
-        std::string name;
-        std::optional<std::string> email;
-        std::optional<std::string> principalId;
-        std::optional<std::string> calendarAddress;
-    };
-
     struct RawCalendarEventNotification
     {
         std::string id;
         std::string created;
-        RawCalendarEventNotificationPerson changedBy;
+        calendar::CalendarEventNotificationPerson changedBy;
         std::optional<std::string> comment;
         std::string type;
         std::string calendarEventId;
@@ -303,17 +250,6 @@ namespace javelin::jmap::api::detail
         std::uint64_t position = 0;
         std::optional<std::uint64_t> limit;
         bool calculateTotal = true;
-    };
-
-    struct RawCalendarEventNotificationQueryResponse
-    {
-        std::string accountId;
-        std::string queryState;
-        bool canCalculateChanges = false;
-        std::uint64_t position = 0;
-        std::vector<std::string> ids;
-        std::optional<std::uint64_t> total;
-        std::optional<std::uint64_t> limit;
     };
 
     struct RawSetError
@@ -402,8 +338,6 @@ struct glz::meta<javelin::jmap::api::detail::RawSetRequest>
         static constexpr auto value = glz::object(__VA_ARGS__);                                    \
     }
 
-JAVELIN_GLZ_META(RawParticipantIdentity, "id", &T::id, "name", &T::name, "calendarAddress",
-                 &T::calendarAddress, "isDefault", &T::isDefault);
 JAVELIN_GLZ_META(RawEventGetRequest, "accountId", &T::accountId, "ids", &T::ids, "#ids",
                  &T::idsReference, "properties", &T::properties, "recurrenceOverridesBefore",
                  &T::recurrenceOverridesBefore, "recurrenceOverridesAfter",
@@ -466,18 +400,6 @@ namespace javelin::jmap::api
                 return {.value = std::nullopt, .error = glz::format_error(error, buffer)};
             }
             return {.value = std::move(value), .error = std::nullopt};
-        }
-
-        calendar::CalendarRights rights(const detail::RawCalendarRights& value)
-        {
-            return {.mayReadFreeBusy = value.mayReadFreeBusy,
-                    .mayReadItems = value.mayReadItems,
-                    .mayWriteAll = value.mayWriteAll,
-                    .mayWriteOwn = value.mayWriteOwn,
-                    .mayUpdatePrivate = value.mayUpdatePrivate,
-                    .mayRSVP = value.mayRSVP,
-                    .mayShare = value.mayShare,
-                    .mayDelete = value.mayDelete};
         }
 
         std::string frequency(const calendar::RecurrenceFrequency value)
@@ -1554,12 +1476,7 @@ namespace javelin::jmap::api
         const auto arguments = serialize(detail::RawEventGetRequest{
             .accountId = request.accountId,
             .ids = request.ids,
-            .idsReference = request.idsReference ? std::optional{detail::RawResultReference{
-                                                       .resultOf = request.idsReference->resultOf,
-                                                       .name = request.idsReference->name,
-                                                       .path = request.idsReference->path,
-                                                   }}
-                                                 : std::nullopt,
+            .idsReference = request.idsReference,
             .properties = request.properties,
             .recurrenceOverridesBefore =
                 request.recurrenceOverridesBefore
@@ -1581,12 +1498,7 @@ namespace javelin::jmap::api
         const auto arguments = serialize(detail::RawEventGetRequest{
             .accountId = request.accountId,
             .ids = request.ids,
-            .idsReference = request.idsReference ? std::optional{detail::RawResultReference{
-                                                       .resultOf = request.idsReference->resultOf,
-                                                       .name = request.idsReference->name,
-                                                       .path = request.idsReference->path,
-                                                   }}
-                                                 : std::nullopt,
+            .idsReference = request.idsReference,
             .properties = std::vector<std::string>{"id", "utcStart", "utcEnd"},
             .recurrenceOverridesBefore = std::nullopt,
             .recurrenceOverridesAfter = std::nullopt,
@@ -1709,20 +1621,7 @@ namespace javelin::jmap::api
     ParsedEnvelope<ParticipantIdentityGetResponse>
     parseParticipantIdentityGetResponse(std::string_view json)
     {
-        auto raw = parseRaw<detail::RawParticipantIdentityGetResponse>(json);
-        if (!raw.ok())
-            return {.value = std::nullopt, .error = raw.error};
-        ParticipantIdentityGetResponse result{.accountId = raw.value->accountId,
-                                              .state = raw.value->state,
-                                              .list = {},
-                                              .notFound = raw.value->notFound};
-        result.list.reserve(raw.value->list.size());
-        for (const auto& identity : raw.value->list)
-            result.list.push_back({.id = identity.id,
-                                   .name = identity.name,
-                                   .calendarAddress = identity.calendarAddress,
-                                   .isDefault = identity.isDefault});
-        return {.value = std::move(result), .error = std::nullopt};
+        return parseRaw<ParticipantIdentityGetResponse>(json);
     }
 
     ParsedEnvelope<CalendarGetResponse> parseCalendarGetResponse(std::string_view json)
@@ -1751,7 +1650,7 @@ namespace javelin::jmap::api
                                 : std::nullopt,
                 .defaultAlertsWithTime = {},
                 .defaultAlertsWithoutTime = {},
-                .myRights = rights(item.myRights)};
+                .myRights = item.myRights};
             if (!appendAlerts(item.defaultAlertsWithTime, parsed.defaultAlertsWithTime) ||
                 !appendAlerts(item.defaultAlertsWithoutTime, parsed.defaultAlertsWithoutTime))
                 return {.value = std::nullopt,
@@ -1812,18 +1711,7 @@ namespace javelin::jmap::api
     ParsedEnvelope<CalendarEventQueryResponse>
     parseCalendarEventQueryResponse(std::string_view json)
     {
-        auto raw = parseRaw<detail::RawQueryResponse>(json);
-        if (!raw.ok())
-            return {.value = std::nullopt, .error = raw.error};
-        return {.value = CalendarEventQueryResponse{.accountId = std::move(raw.value->accountId),
-                                                    .queryState = std::move(raw.value->queryState),
-                                                    .canCalculateChanges =
-                                                        raw.value->canCalculateChanges,
-                                                    .position = raw.value->position,
-                                                    .ids = std::move(raw.value->ids),
-                                                    .total = raw.value->total,
-                                                    .limit = raw.value->limit},
-                .error = std::nullopt};
+        return parseRaw<CalendarEventQueryResponse>(json);
     }
 
     ParsedEnvelope<CalendarEventGetResponse> parseCalendarEventGetResponse(std::string_view json)
@@ -1911,19 +1799,7 @@ namespace javelin::jmap::api
     ParsedEnvelope<CalendarEventNotificationQueryResponse>
     parseCalendarEventNotificationQueryResponse(std::string_view json)
     {
-        auto raw = parseRaw<detail::RawCalendarEventNotificationQueryResponse>(json);
-        if (!raw.ok())
-            return {.value = std::nullopt, .error = raw.error};
-        return {.value =
-                    CalendarEventNotificationQueryResponse{
-                        .accountId = std::move(raw.value->accountId),
-                        .queryState = std::move(raw.value->queryState),
-                        .canCalculateChanges = raw.value->canCalculateChanges,
-                        .position = raw.value->position,
-                        .ids = std::move(raw.value->ids),
-                        .total = raw.value->total,
-                        .limit = raw.value->limit},
-                .error = std::nullopt};
+        return parseRaw<CalendarEventNotificationQueryResponse>(json);
     }
 
     ParsedEnvelope<CalendarEventNotificationGetResponse>
@@ -1958,10 +1834,7 @@ namespace javelin::jmap::api
                 .accountId = result.accountId,
                 .id = item.id,
                 .created = {.value = item.created},
-                .changedBy = {.name = item.changedBy.name,
-                              .email = item.changedBy.email,
-                              .principalId = item.changedBy.principalId,
-                              .calendarAddress = item.changedBy.calendarAddress},
+                .changedBy = item.changedBy,
                 .comment = item.comment,
                 .type = *parsedType,
                 .calendarEventId = item.calendarEventId,
