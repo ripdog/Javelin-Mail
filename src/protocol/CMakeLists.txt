@@ -1,30 +1,18 @@
-add_library(javelin_protocol STATIC
-    ProtocolValidation.cpp
-    ProtocolValidation.h
-    ProtocolTypes.h
-    ActionContract.h
-    ActivationContract.h
-    BoundaryEventContract.h
-    CacheContract.h
-    DaemonRequestHandler.h
-    HandshakeContract.h
-    SettingsContract.h
-    LocalActivationClient.cpp
-    LocalActivationClient.h
-    LocalActivationServer.cpp
-    LocalActivationServer.h
-    LocalDaemonClient.cpp
-    LocalDaemonClient.h
-    LocalDaemonServer.cpp
-    LocalDaemonServer.h
-    SocketFrameCodec.cpp
-    SocketFrameCodec.h
-    SocketSecurity.cpp
-    SocketSecurity.h
-    SocketWireCodec.cpp
-    SocketWireCodecInternal.h
-    WireCodec.h
-)
+if(BUILD_TESTING)
+    # Test-only protocol adapter. It deliberately is not part of the production protocol library.
+    add_library(javelin_protocol_test_support STATIC)
+    javelin_target_sources(javelin_protocol_test_support FILES
+        src/protocol/InProcessEndpoint.cpp
+        src/protocol/InProcessEndpoint.h
+    )
+    target_link_libraries(javelin_protocol_test_support PUBLIC javelin_protocol)
+    javelin_set_project_warnings(javelin_protocol_test_support)
+    javelin_enable_static_analysis(javelin_protocol_test_support)
+    javelin_enable_sanitizers(javelin_protocol_test_support)
+endif()
+
+add_library(javelin_protocol STATIC)
+javelin_target_sources(javelin_protocol DIRECTORIES src/protocol)
 target_include_directories(javelin_protocol PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
 )

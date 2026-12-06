@@ -130,8 +130,11 @@ The CMake graph enforces the architectural split:
   remote application-port adapters live under `src/client/`; the `javelin` executable remains
   composition/bootstrap only.
 
-Configuration fails when a production `.cpp` has more than one target owner, production GUI sources
-access canonical `QSettings`, GUI targets link `javelin_jmap` or `javelin_daemon_core`, shared
+Sources are not listed by hand: the small shared targets name their files, and the broad targets
+(`javelin_protocol`, `javelin_jmap`, `javelin_translation`, `javelin_gui`, `javelin_daemon_core`,
+and the `javelin` executable) take the remaining files in their directories (see
+`cmake/SourceOwnership.cmake`). Configuration fails when two targets claim the same file, GUI sources
+include daemon or transport internals, production GUI sources access canonical `QSettings`, GUI targets link `javelin_jmap` or `javelin_daemon_core`, shared
 mail/application targets gain transport or Widgets/WebEngine dependencies, or daemon sources acquire
 Widgets/WebEngine dependencies. Test targets additionally reject direct production `.cpp` sources.
 

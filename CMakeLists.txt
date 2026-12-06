@@ -30,6 +30,7 @@ include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
 include(cmake/StaticAnalysis.cmake)
 include(cmake/Sanitizers.cmake)
+include(cmake/SourceOwnership.cmake)
 include(CTest)
 
 # 1. Find Qt6 FIRST
@@ -82,7 +83,8 @@ set(JAVELIN_FASTTEXT_LANGUAGE_MODEL_PATH
 add_subdirectory(src/protocol)
 add_subdirectory(src/storage)
 
-add_library(javelin_observability STATIC
+add_library(javelin_observability STATIC)
+javelin_target_sources(javelin_observability FILES
     src/observability/LogStore.cpp
     src/app/LogStore.h
     src/observability/PerformanceMetrics.cpp
@@ -98,7 +100,8 @@ javelin_enable_sanitizers(javelin_observability)
 
 # QObject application contracts are shared by the daemon and GUI process. Keeping their
 # metaobjects in one target avoids each executable/test graph regenerating the same contract code.
-add_library(javelin_app_contracts STATIC
+add_library(javelin_app_contracts STATIC)
+javelin_target_sources(javelin_app_contracts FILES
     src/app/CalendarApplicationPorts.h
     src/app/MailApplicationEventsPorts.h
     src/app/MessageListSession.h
@@ -120,7 +123,8 @@ javelin_enable_sanitizers(javelin_app_contracts)
 
 # Server-independent mail/cache model shared by the protocol stack and the GUI process. It may
 # touch SQLite, but it has no transport or Widgets/WebEngine dependency.
-add_library(javelin_mail_model STATIC
+add_library(javelin_mail_model STATIC)
+javelin_target_sources(javelin_mail_model FILES
     src/jmap/api/PatchObject.cpp
     src/jmap/api/PatchObject.h
     src/jmap/api/AccountCapabilityDetails.cpp
@@ -209,7 +213,8 @@ javelin_enable_sanitizers(javelin_mail_model)
 
 # Application-side list/navigation services are used by both process compositions. They depend on
 # the local mail model and typed application contracts, but not on daemon transports or GUI widgets.
-add_library(javelin_app_shared STATIC
+add_library(javelin_app_shared STATIC)
+javelin_target_sources(javelin_app_shared FILES
     src/app/messages/MailboxSession.cpp
     src/app/MailboxSession.h
     src/app/messages/OutboxSession.cpp
@@ -242,261 +247,8 @@ javelin_set_project_warnings(javelin_app_shared)
 javelin_enable_static_analysis(javelin_app_shared)
 javelin_enable_sanitizers(javelin_app_shared)
 
-add_library(javelin_jmap STATIC
-    src/jmap/sync/MailCacheRevision.cpp
-    src/jmap/sync/MailCacheRevision.h
-    src/jmap/EmailMutation.h
-    src/jmap/render/HtmlBodyEmbedding.cpp
-    src/jmap/submission/DraftInlineImageStorage.cpp
-    src/jmap/submission/DraftInlineImageStorage.h
-    src/jmap/render/HtmlBodyEmbedding.h
-    src/jmap/api/CalendarMethods.cpp
-    src/jmap/api/CalendarMethods.h
-    src/jmap/calendar/CalendarTypes.h
-    src/jmap/calendar/CalendarCommandTypes.h
-    src/jmap/calendar/CalendarColor.cpp
-    src/jmap/calendar/CalendarColor.h
-    src/jmap/calendar/CalendarService.cpp
-    src/jmap/calendar/CalendarCacheReader.h
-    src/jmap/calendar/CalendarMutationEngine.h
-    src/jmap/calendar/CalendarProtocolClient.h
-    src/jmap/calendar/CalendarReader.h
-    src/jmap/calendar/CalendarSyncEngine.h
-    src/storage/calendar/CalendarRepository.cpp
-    src/jmap/cache/CalendarRepository.h
-    src/jmap/sync/PreferredStateChangeSource.cpp
-    src/jmap/sync/PreferredStateChangeSource.h
-    src/jmap/sync/EmailMutationQueue.cpp
-    src/jmap/sync/EmailMutationQueue.h
-    src/jmap/api/Cancellation.cpp
-    src/jmap/api/Cancellation.h
-    src/storage/messages/SearchWindowRepository.cpp
-    src/jmap/cache/SearchWindowRepository.h
-    src/storage/messages/MailboxWindowRepository.cpp
-    src/jmap/cache/MailboxWindowRepository.h
-    src/storage/sync/NotificationRepository.cpp
-    src/jmap/cache/NotificationRepository.h
-    src/storage/sync/NotificationDispatchRepository.cpp
-    src/jmap/cache/NotificationDispatchRepository.h
-    src/storage/calendar/CalendarNotificationRepository.cpp
-    src/jmap/cache/CalendarNotificationRepository.h
-    src/storage/calendar/CalendarInvitationRepository.cpp
-    src/jmap/cache/CalendarInvitationRepository.h
-    src/jmap/sync/StateChangeSource.h
-    src/jmap/sync/MailboxInterestRegistry.cpp
-    src/jmap/sync/MailboxInterestRegistry.h
-    src/jmap/api/SessionDiscovery.cpp
-    src/jmap/api/SessionDiscovery.h
-    src/jmap/api/ContactsMethods.cpp
-    src/jmap/api/ContactsMethods.h
-    src/jmap/api/Error.cpp
-    src/jmap/api/Error.h
-    src/jmap/api/BlobUpload.cpp
-    src/jmap/api/BlobUpload.h
-    src/jmap/api/MailMethods.cpp
-    src/jmap/api/MailMethods.h
-    src/jmap/api/MethodCaller.cpp
-    src/jmap/api/MethodCaller.h
-    src/jmap/api/JmapMethodTransport.cpp
-    src/jmap/api/JmapMethodTransport.h
-    src/jmap/api/MethodEnvelope.cpp
-    src/jmap/api/MethodEnvelope.h
-    src/jmap/api/PatchObject.cpp
-    src/jmap/api/PatchObject.h
-    src/jmap/api/RequestBuilder.h
-    src/jmap/api/ResponseReader.h
-    src/jmap/api/Session.cpp
-    src/jmap/api/Session.h
-    src/jmap/api/SessionClient.cpp
-    src/jmap/api/SessionClient.h
-    src/jmap/api/SessionParser.cpp
-    src/jmap/api/SessionParser.h
-    src/jmap/contacts/ContactTypes.cpp
-    src/jmap/contacts/ContactTypes.h
-    src/jmap/contacts/ContactInterchange.cpp
-    src/jmap/contacts/ContactInterchange.h
-    src/jmap/contacts/ContactResults.h
-    src/jmap/contacts/ContactService.cpp
-    src/jmap/contacts/ContactMediaService.h
-    src/jmap/contacts/ContactMutationEngine.h
-    src/jmap/contacts/ContactProtocolClient.h
-    src/jmap/contacts/ContactSyncEngine.h
-    src/jmap/contacts/ContactIdentityLookup.cpp
-    src/jmap/contacts/ContactIdentityLookup.h
-    src/jmap/api/ConcurrencyLimitedTransport.cpp
-    src/jmap/api/ConcurrencyLimitedTransport.h
-    src/jmap/api/Transport.cpp
-    src/jmap/api/Transport.h
-    src/storage/account/AccountRepository.cpp
-    src/jmap/cache/AccountRepository.h
-    src/storage/account/AccountReadRepository.cpp
-    src/jmap/cache/AccountReadRepository.h
-    src/storage/messages/MailTagReadRepository.cpp
-    src/jmap/cache/MailTagReadRepository.h
-    src/jmap/cache/MailTagReader.h
-    src/storage/messages/MailboxStatisticsReadRepository.cpp
-    src/jmap/cache/MailboxStatisticsReadRepository.h
-    src/jmap/cache/MailboxStatisticsReader.h
-    src/storage/messages/MailboxMessageReadRepository.cpp
-    src/jmap/cache/MailboxMessageReadRepository.h
-    src/jmap/cache/MailboxMessageReader.h
-    src/storage/messages/MailboxFilterReadRepository.cpp
-    src/jmap/cache/MailboxFilterReadRepository.h
-    src/jmap/cache/MailboxFilterReader.h
-    src/storage/messages/MailboxReadRepository.cpp
-    src/jmap/cache/MailboxReadRepository.h
-    src/storage/compose/ComposeSessionRepository.cpp
-    src/jmap/cache/ComposeSessionRepository.h
-    src/storage/contacts/ContactRepository.cpp
-    src/jmap/cache/ContactRepository.h
-    src/jmap/cache/ContactReader.h
-    src/storage/messages/MessageListReadSupport.cpp
-    src/jmap/cache/MessageListReadSupport.h
-    src/jmap/cache/MessageListReadTypes.h
-    src/storage/messages/MessageSummaryReadRepository.cpp
-    src/jmap/cache/MessageSummaryReadRepository.h
-    src/jmap/cache/MessageSummaryReader.h
-    src/storage/messages/SearchWindowReadRepository.cpp
-    src/jmap/cache/SearchWindowReadRepository.h
-    src/storage/messages/MailboxWindowReadRepository.cpp
-    src/jmap/cache/MailboxWindowReadRepository.h
-    src/storage/messages/QueryWindowReadRepository.cpp
-    src/jmap/cache/QueryWindowReadRepository.h
-    src/jmap/cache/QueryWindowReader.h
-    src/storage/messages/ThreadReadRepository.cpp
-    src/jmap/cache/ThreadReadRepository.h
-    src/jmap/cache/ThreadReader.h
-    src/storage/messages/EmailRepository.cpp
-    src/jmap/cache/EmailRepository.h
-    src/jmap/cache/MailVault.h
-    src/jmap/cache/EmailListSortSql.h
-    src/storage/messages/MailSearchIndex.cpp
-    src/jmap/cache/MailSearchIndex.h
-    src/storage/messages/MailSearchReadRepository.cpp
-    src/jmap/cache/MailSearchReadRepository.h
-    src/jmap/cache/MailSearchReader.h
-    src/storage/identity/IdentityRepository.cpp
-    src/jmap/cache/IdentityRepository.h
-    src/jmap/cache/IdentityReader.h
-    src/storage/messages/MailboxRepository.cpp
-    src/jmap/cache/MailboxRepository.h
-    src/jmap/cache/MessageContentTypes.h
-    src/jmap/cache/MessageViewService.h
-    src/jmap/cache/MessageViewReader.h
-    src/jmap/cache/MimeMessageParser.h
-    src/jmap/cache/RawMessageSourceRepository.h
-    src/storage/messages/RawMessageSourceRepository.cpp
-    src/storage/account/SessionRepository.cpp
-    src/jmap/cache/SessionRepository.h
-    src/storage/sieve/SieveRepository.cpp
-    src/jmap/cache/SieveRepository.h
-    src/storage/sync/JmapTransportPreferenceRepository.cpp
-    src/jmap/cache/JmapTransportPreferenceRepository.h
-    src/storage/compose/SubmissionRepository.cpp
-    src/jmap/cache/SubmissionRepository.h
-    src/storage/sync/SyncStateRepository.cpp
-    src/jmap/cache/SyncStateRepository.h
-    src/storage/messages/ThreadRepository.cpp
-    src/jmap/cache/ThreadRepository.h
-    src/jmap/domain/MailEntities.h
-    src/jmap/domain/MailEntityParsers.cpp
-    src/jmap/domain/MailEntityParsers.h
-    src/jmap/query/MessageGrouping.cpp
-    src/jmap/query/MessageGrouping.h
-    src/jmap/query/EmailListSort.h
-    src/jmap/query/QueryDiff.cpp
-    src/jmap/query/QueryDiff.h
-    src/jmap/render/HtmlMessageDocumentBuilder.h
-    src/jmap/render/InlineMessageUrl.h
-    src/jmap/search/EmailSearch.cpp
-    src/jmap/search/EmailSearch.h
-    src/jmap/sync/LongPollWorker.cpp
-    src/jmap/sync/LongPollWorker.h
-    src/jmap/sync/EventSourceLongPoll.cpp
-    src/jmap/sync/EventSourceLongPoll.h
-    src/jmap/sync/PushProtocol.cpp
-    src/jmap/sync/PushProtocol.h
-    src/jmap/sync/PushActivityTracker.cpp
-    src/jmap/sync/PushActivityTracker.h
-    src/jmap/sync/PushStreamSession.cpp
-    src/jmap/sync/PushStreamSession.h
-    src/jmap/sync/WebSocketPushChannel.cpp
-    src/jmap/sync/WebSocketPushChannel.h
-    src/jmap/sync/ConsistencyDomain.cpp
-    src/jmap/sync/ConsistencyDomain.h
-    src/jmap/sync/MailDeltaRefreshExecutor.cpp
-    src/jmap/sync/MailDeltaRefreshExecutor.h
-    src/jmap/sync/MailboxRefreshExecutor.cpp
-    src/jmap/sync/MailboxRefreshExecutor.h
-    src/jmap/sync/MailboxStateRefreshExecutor.cpp
-    src/jmap/sync/MailboxStateRefreshExecutor.h
-    src/jmap/sync/MailboxFetch.cpp
-    src/jmap/sync/MailboxFetch.h
-    src/jmap/sync/MailboxQueryDescriptor.cpp
-    src/jmap/sync/MailboxQueryDescriptor.h
-    src/jmap/sync/MutationJournal.cpp
-    src/jmap/sync/MutationJournal.h
-    src/jmap/sync/TypedMutationRecord.h
-    src/jmap/sync/EmailMutationJournal.cpp
-    src/jmap/sync/EmailMutationJournal.h
-    src/jmap/sync/MailboxMutationJournal.cpp
-    src/jmap/sync/MailboxMutationJournal.h
-    src/jmap/contacts/ContactMutationJournal.cpp
-    src/jmap/contacts/ContactMutationJournal.h
-    src/jmap/calendar/CalendarMutationJournal.cpp
-    src/jmap/calendar/CalendarMutationJournal.h
-    src/jmap/identity/IdentityCommandTypes.h
-    src/jmap/identity/IdentityMutationJournal.cpp
-    src/jmap/identity/IdentityMutationJournal.h
-    src/jmap/identity/IdentityService.cpp
-    src/jmap/identity/IdentityService.h
-    src/jmap/contacts/AddressBookMutationJournal.cpp
-    src/jmap/contacts/AddressBookMutationJournal.h
-    src/jmap/sync/SyncPlanner.cpp
-    src/jmap/sync/SyncPlanner.h
-    src/jmap/sync/SyncReconciler.cpp
-    src/jmap/sync/SyncReconciler.h
-    src/jmap/auth/AccessTokenResolver.cpp
-    src/jmap/auth/AccessTokenResolver.h
-    src/jmap/auth/Auth.cpp
-    src/jmap/auth/Auth.h
-    src/jmap/auth/AccountOnboardingService.cpp
-    src/jmap/auth/AccountOnboardingService.h
-    src/app/OnboardingTypes.h
-    src/jmap/JmapCore.cpp
-    src/jmap/AccountBootstrapClient.h
-    src/jmap/MessageContentClient.h
-    src/jmap/api/LiveConnectionSettings.h
-    src/jmap/api/TransportSecurity.h
-    src/jmap/api/SessionRefreshClient.h
-    src/jmap/query/MailQueryClient.h
-    src/jmap/query/MailQueryMaterializer.h
-    src/jmap/sync/EmailMutationEngine.h
-    src/jmap/sync/MailboxMutationEngine.h
-    src/jmap/OperationError.cpp
-    src/jmap/OperationError.h
-    src/jmap/submission/ComposeService.cpp
-    src/jmap/submission/ComposeService.h
-    src/jmap/submission/ScheduledSendService.cpp
-    src/jmap/submission/ScheduledSendService.h
-    src/jmap/submission/ComposeRevisionGate.h
-    src/jmap/submission/ComposeTypes.h
-    src/jmap/submission/DraftSnapshotSerialization.h
-    src/jmap/submission/DraftMutationJournal.cpp
-    src/jmap/submission/DraftMutationJournal.h
-    src/jmap/sieve/SieveService.cpp
-    src/jmap/sieve/SieveMutationEngine.h
-    src/jmap/sieve/SieveProtocolClient.h
-    src/jmap/sieve/SieveMutationJournal.cpp
-    src/jmap/sieve/SieveMutationJournal.h
-    src/jmap/sieve/SieveTypes.h
-)
-# The mail model is listed above for source discoverability, but it has one production owner.
-# Remove those entries from the protocol target and consume the model through its target instead.
-get_target_property(javelin_jmap_sources javelin_jmap SOURCES)
-get_target_property(javelin_mail_model_sources javelin_mail_model SOURCES)
-list(REMOVE_ITEM javelin_jmap_sources ${javelin_mail_model_sources})
-set_property(TARGET javelin_jmap PROPERTY SOURCES ${javelin_jmap_sources})
+add_library(javelin_jmap STATIC)
+javelin_target_sources(javelin_jmap DIRECTORIES src/jmap src/storage)
 target_include_directories(javelin_jmap PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
 )
@@ -520,32 +272,20 @@ javelin_set_project_warnings(javelin_jmap)
 javelin_enable_static_analysis(javelin_jmap)
 javelin_enable_sanitizers(javelin_jmap)
 
-add_library(javelin_translation STATIC
-    src/gui/translation/TranslationTypes.h
-    src/gui/translation/TranslationSettingsPolicy.cpp
-    src/gui/translation/TranslationSettingsStore.h
-    src/gui/translation/TranslationSettingsStore.cpp
-    src/gui/translation/TranslationCache.h
-    src/gui/translation/TranslationCache.cpp
-    src/gui/translation/TranslationBackend.h
-    src/gui/translation/GoogleTranslationBackend.h
-    src/gui/translation/GoogleTranslationBackend.cpp
-    src/gui/translation/TranslationService.h
-    src/gui/translation/TranslationService.cpp
-    src/gui/translation/LanguageDetection.h
-    src/gui/translation/LanguageDetection.cpp
-    src/gui/translation/FastTextLanguageDetector.h
-    src/gui/translation/FastTextLanguageDetector.cpp
+set(javelin_bergamot_sources
+    src/gui/translation/TranslationModelManifest.h
+    src/gui/translation/TranslationModelManifest.cpp
+    src/gui/translation/TranslationModelStore.h
+    src/gui/translation/TranslationModelStore.cpp
+    src/gui/translation/BergamotTranslationBackend.h
+    src/gui/translation/BergamotTranslationBackend.cpp
 )
+add_library(javelin_translation STATIC)
 if(JAVELIN_ENABLE_BERGAMOT_TRANSLATION)
-    target_sources(javelin_translation PRIVATE
-        src/gui/translation/TranslationModelManifest.h
-        src/gui/translation/TranslationModelManifest.cpp
-        src/gui/translation/TranslationModelStore.h
-        src/gui/translation/TranslationModelStore.cpp
-        src/gui/translation/BergamotTranslationBackend.h
-        src/gui/translation/BergamotTranslationBackend.cpp
-    )
+    javelin_target_sources(javelin_translation DIRECTORIES src/gui/translation)
+else()
+    javelin_target_sources(javelin_translation DIRECTORIES src/gui/translation
+        EXCLUDE ${javelin_bergamot_sources})
 endif()
 target_include_directories(javelin_translation PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
@@ -594,264 +334,8 @@ javelin_set_project_warnings(javelin_translation)
 javelin_enable_static_analysis(javelin_translation)
 javelin_enable_sanitizers(javelin_translation)
 
-add_library(javelin_gui STATIC
-    src/gui/shell/AccountActionPolicy.cpp
-    src/gui/shell/AccountActionPolicy.h
-    src/gui/shell/MailExportController.cpp
-    src/gui/shell/MailExportController.h
-    src/gui/shell/MailImportController.cpp
-    src/gui/shell/MailImportController.h
-    src/gui/shell/MessageTransferDestinationMenu.cpp
-    src/gui/shell/MessageTransferDestinationMenu.h
-    src/gui/shell/MessageTransferDestinationPresentation.cpp
-    src/gui/shell/MessageTransferDestinationPresentation.h
-    src/gui/compose/AddressSuggestionStore.cpp
-    src/gui/compose/AddressSuggestionStore.h
-    src/gui/messageview/InlineMessageSchemeHandler.cpp
-    src/gui/messageview/InlineMessageSchemeHandler.h
-    src/app/MessageSubject.h
-    src/gui/tasks/WorkTaskModel.cpp
-    src/gui/tasks/WorkTaskModel.h
-    src/app/WorkTaskPort.h
-    src/gui/IconUtils.cpp
-    src/gui/IconUtils.h
-    src/gui/developer/DeveloperOptionsDialog.cpp
-    src/gui/developer/DeveloperOptionsDialog.h
-    src/gui/logging/LogViewerDialog.cpp
-    src/gui/logging/LogViewerDialog.h
-    src/gui/mailboxes/MailboxFavourites.cpp
-    src/gui/mailboxes/MailboxFavourites.h
-    src/gui/mailboxes/MailboxPresentation.cpp
-    src/gui/mailboxes/MailboxPresentation.h
-    src/gui/mailboxes/MailboxPropertiesDialog.cpp
-    src/gui/mailboxes/MailboxPropertiesDialog.h
-    src/gui/mailboxes/MailboxSelection.cpp
-    src/gui/mailboxes/MailboxSelection.h
-    src/gui/compose/ComposeTabWidget.cpp
-    src/gui/compose/ComposeTabWidget.h
-    src/gui/compose/AttachmentController.cpp
-    src/gui/compose/AttachmentController.h
-    src/gui/compose/ComposeAutosaveController.cpp
-    src/gui/compose/ComposeAutosaveController.h
-    src/gui/compose/ComposeIdentityController.cpp
-    src/gui/compose/ComposeIdentityController.h
-    src/gui/compose/InlineImageController.cpp
-    src/gui/compose/InlineImageController.h
-    src/gui/compose/ComposeRecipientController.cpp
-    src/gui/compose/ComposeRecipientController.h
-    src/gui/compose/IdentityPresentation.cpp
-    src/gui/compose/IdentityPresentation.h
-    src/gui/compose/SignatureController.cpp
-    src/gui/compose/SignatureController.h
-    src/gui/compose/SignatureTrackingPolicy.cpp
-    src/gui/compose/SignatureTrackingPolicy.h
-    src/gui/compose/SendingIdentitiesDialog.cpp
-    src/gui/compose/SendingIdentitiesDialog.h
-    src/gui/compose/UndoSendDialog.cpp
-    src/gui/compose/UndoSendDialog.h
-    src/gui/identity/IdentityManagerDialog.cpp
-    src/gui/identity/IdentityManagerDialog.h
-    src/gui/compose/ComposeUiPreferences.cpp
-    src/gui/compose/ComposeUiPreferences.h
-    src/gui/compose/ComposerInlineImageCodec.cpp
-    src/gui/compose/ComposerInlineImageCodec.h
-    src/gui/compose/JavelinComposerEdit.cpp
-    src/gui/compose/JavelinComposerEdit.h
-    src/gui/compose/ComposeBodyConverter.cpp
-    src/gui/compose/ComposeBodyConverter.h
-    src/gui/contacts/AddressBookController.cpp
-    src/gui/contacts/AddressBookController.h
-    src/gui/contacts/ContactDetailsView.cpp
-    src/gui/contacts/ContactDetailsView.h
-    src/gui/contacts/ContactEditor.cpp
-    src/gui/contacts/ContactEditor.h
-    src/gui/contacts/ContactGroupController.cpp
-    src/gui/contacts/ContactGroupController.h
-    src/gui/contacts/ContactPhotoController.cpp
-    src/gui/contacts/ContactPhotoController.h
-    src/gui/contacts/ContactsBrowser.cpp
-    src/gui/contacts/ContactsBrowser.h
-    src/gui/contacts/ContactsManagerWidget.cpp
-    src/gui/contacts/ContactsManagerWidget.h
-    src/gui/contacts/ContactsViewState.h
-    src/gui/widgets/EmailAddressLineEdit.cpp
-    src/gui/widgets/EmailAddressLineEdit.h
-    src/gui/calendar/MonthCalendarWidget.cpp
-    src/gui/calendar/MonthCalendarWidget.h
-    src/gui/calendar/CalendarDefaultNotificationsDialog.cpp
-    src/gui/calendar/CalendarDefaultNotificationsDialog.h
-    src/gui/calendar/CalendarNotificationEditor.cpp
-    src/gui/calendar/CalendarNotificationEditor.h
-    src/gui/calendar/MonthCalendarLayout.cpp
-    src/gui/calendar/MonthCalendarLayout.h
-    src/gui/calendar/CalendarTimeGrid.cpp
-    src/gui/calendar/CalendarTimeGrid.h
-    src/gui/calendar/CalendarTimeline.cpp
-    src/gui/calendar/CalendarTimeline.h
-    src/gui/calendar/CalendarViewMode.cpp
-    src/gui/calendar/CalendarViewMode.h
-    src/gui/calendar/DayAgendaDialog.cpp
-    src/gui/calendar/DayAgendaDialog.h
-    src/gui/calendar/CalendarEventContextMenuEditorDialog.cpp
-    src/gui/calendar/CalendarEventContextMenuEditorDialog.h
-    src/gui/calendar/CalendarEventContextMenuLayout.cpp
-    src/gui/calendar/CalendarEventContextMenuLayout.h
-    src/gui/calendar/EventDialog.cpp
-    src/gui/calendar/EventDialog.h
-    src/gui/calendar/CalendarPresentation.cpp
-    src/gui/calendar/CalendarPresentation.h
-    src/gui/calendar/RecurrenceDialog.cpp
-    src/gui/calendar/RecurrenceDialog.h
-    src/gui/calendar/RecurrencePattern.cpp
-    src/gui/calendar/RecurrencePattern.h
-    src/gui/mailboxes/MailboxTreeDelegate.cpp
-    src/gui/mailboxes/MailboxTreeDelegate.h
-    src/gui/mailboxes/MailboxTreeModel.cpp
-    src/gui/mailboxes/MailboxTreeModel.h
-    src/gui/mailboxes/MailboxTreeView.cpp
-    src/gui/mailboxes/MailboxTreeView.h
-    src/gui/messages/InfiniteScroll.h
-    src/gui/messages/MessageListWindowPersistence.h
-    src/gui/messages/MessageListModel.cpp
-    src/gui/messages/MessageListModel.h
-    src/gui/messages/MessageListPanePresenter.cpp
-    src/gui/messages/MessageListPanePresenter.h
-    src/gui/messages/MessageListDelegate.cpp
-    src/gui/messages/MessageListDelegate.h
-    src/gui/messages/MessageDragListView.cpp
-    src/gui/messages/MessageDragListView.h
-    src/gui/messages/MessageDragPayload.cpp
-    src/gui/messages/MessageDragPayload.h
-    src/gui/messages/MessageActionSelection.cpp
-    src/gui/messages/MessageActionSelection.h
-    src/gui/messages/MessageSelectionRestoration.cpp
-    src/gui/messages/MessageSelectionRestoration.h
-    src/gui/messageview/HtmlMessageView.cpp
-    src/gui/messageview/HtmlMessageView.h
-    src/gui/messageview/MessageAttachmentPanel.cpp
-    src/gui/messageview/MessageAttachmentPanel.h
-    src/gui/messageview/MessageBannerCoordinator.cpp
-    src/gui/messageview/MessageBannerCoordinator.h
-    src/gui/messageview/MessageBodyPresenter.cpp
-    src/gui/messageview/MessageBodyPresenter.h
-    src/gui/messageview/MessageReaderActions.cpp
-    src/gui/messageview/MessageReaderActions.h
-    src/gui/messageview/MessageReaderCommandController.cpp
-    src/gui/messageview/MessageReaderCommandController.h
-    src/gui/messageview/MessageTranslationController.cpp
-    src/gui/messageview/MessageTranslationController.h
-    src/gui/messageview/RemoteContentController.cpp
-    src/gui/messageview/RemoteContentController.h
-    src/gui/messageview/MessageViewContainer.cpp
-    src/gui/messageview/MessageViewContainer.h
-    src/gui/messageview/MessageViewPresentation.h
-    src/gui/messageview/PlainTextLinkifier.cpp
-    src/gui/messageview/PlainTextLinkifier.h
-    src/gui/search/SearchDialog.cpp
-    src/gui/search/SearchDialog.h
-    src/gui/search/SearchSessionPersistence.cpp
-    src/gui/search/SearchSessionPersistence.h
-    src/gui/settings/PreferencesDialog.cpp
-    src/gui/settings/PreferencesDialog.h
-    src/gui/settings/PreferencesPages.cpp
-    src/gui/settings/PreferencesPages.h
-    src/gui/onboarding/FirstRunWizard.cpp
-    src/gui/onboarding/FirstRunWizard.h
-    src/gui/shell/ElidingLabel.cpp
-    src/gui/shell/ElidingLabel.h
-    src/gui/shell/FocusedCommandRouter.cpp
-    src/gui/shell/FocusedCommandRouter.h
-    src/gui/shell/MessageFileUtils.cpp
-    src/gui/shell/MessageFileUtils.h
-    src/gui/shell/MessageFileController.cpp
-    src/gui/shell/MessageFileController.h
-    src/gui/shell/MessageCommandController.cpp
-    src/gui/shell/MessageCommandController.h
-    src/gui/shell/MessageListTabController.cpp
-    src/gui/shell/MessageListTabController.h
-    src/gui/shell/MessageListTabPolicy.cpp
-    src/gui/shell/MessageListTabPolicy.h
-    src/gui/shell/TabActivationPolicy.cpp
-    src/gui/shell/TabActivationPolicy.h
-    src/gui/shell/TabPersistence.cpp
-    src/gui/shell/TabPersistencePolicy.cpp
-    src/gui/shell/TabPersistence.h
-    src/gui/shell/TabWorkspace.cpp
-    src/gui/shell/TabWorkspacePolicy.cpp
-    src/gui/shell/TabWorkspace.h
-    src/gui/shell/TabBarPresenter.cpp
-    src/gui/shell/TabBarPresenter.h
-    src/gui/shell/MainWindowStateStore.cpp
-    src/gui/shell/MainWindowStateStore.h
-    src/gui/shell/ReadingPaneLayout.cpp
-    src/gui/shell/ReadingPaneLayout.h
-    src/gui/shell/LayeredStatusBar.cpp
-    src/gui/shell/LayeredStatusBar.h
-    src/gui/shell/MainWindow.cpp
-    src/gui/shell/MainWindow.h
-    src/gui/shell/CalendarTabController.cpp
-    src/gui/shell/CalendarTabController.h
-    src/gui/shell/ContactsTabController.cpp
-    src/gui/shell/ContactsTabController.h
-    src/gui/shell/ComposeTabController.cpp
-    src/gui/shell/ComposeTabController.h
-    src/gui/shell/ComposeTabPolicy.cpp
-    src/gui/shell/ComposeTabPolicy.h
-    src/gui/shell/MessageActionPolicy.cpp
-    src/gui/shell/MessageActionPolicy.h
-    src/gui/shell/EmailContextMenuLayout.cpp
-    src/gui/shell/EmailContextMenuLayout.h
-    src/gui/shell/EmailContextMenuEditorDialog.cpp
-    src/gui/shell/EmailContextMenuEditorDialog.h
-    src/gui/shell/MessageListPresentationPolicy.cpp
-    src/gui/shell/MessageListPresentationPolicy.h
-    src/gui/shell/MessageListTabBindingPresenter.cpp
-    src/gui/shell/MessageListTabBindingPresenter.h
-    src/gui/shell/MessageListTabPresenter.cpp
-    src/gui/shell/MessageListTabPresenter.h
-    src/gui/shell/MessageNavigationController.cpp
-    src/gui/shell/MessageNavigationController.h
-    src/gui/shell/MessageNavigationPolicy.cpp
-    src/gui/shell/MessageNavigationPolicy.h
-    src/gui/settings/ConnectionSettings.h
-    src/gui/settings/ConnectionSettingsAdapter.cpp
-    src/gui/settings/ConnectionSettingsAdapter.h
-    src/gui/shell/AccountRefreshController.cpp
-    src/gui/shell/AccountRefreshController.h
-    src/gui/shell/AuthenticationPromptCoordinator.cpp
-    src/gui/shell/AuthenticationPromptCoordinator.h
-    src/gui/shell/MessageContentController.cpp
-    src/gui/shell/MessageContentController.h
-    src/gui/shell/MessageReaderBinding.cpp
-    src/gui/shell/MessageReaderBinding.h
-    src/gui/shell/MessageReaderWindow.cpp
-    src/gui/shell/MessageReaderWindow.h
-    src/gui/shell/MessageResponseActions.cpp
-    src/gui/shell/MessageResponseActions.h
-    src/gui/shell/MessageSelectionController.cpp
-    src/gui/shell/MessageSelectionController.h
-    src/gui/shell/QuickFilterController.cpp
-    src/gui/shell/QuickFilterController.h
-    src/gui/shell/MailActionController.cpp
-    src/gui/shell/MailActionController.h
-    src/gui/shell/MailWorkspaceController.cpp
-    src/gui/shell/MailWorkspaceController.h
-    src/gui/shell/ThemeController.cpp
-    src/gui/shell/ThemeController.h
-    src/gui/sieve/SieveEditorDialog.cpp
-    src/gui/sieve/SieveEditorDialog.h
-    src/gui/tasks/TaskCenterDialog.cpp
-    src/gui/tasks/TaskCenterDialog.h
-)
-target_sources(javelin_gui PRIVATE
-    src/app/SettingsApplicationPorts.h
-    src/gui/messages/MessageConfirmationPresentation.cpp
-    src/gui/messages/MessageConfirmationPresentation.h
-    src/gui/messageview/MessageAppearance.cpp
-    src/gui/messageview/MessageAppearance.h
-    src/gui/settings/GuiSettings.cpp
-    src/gui/settings/GuiSettings.h
-)
+add_library(javelin_gui STATIC)
+javelin_target_sources(javelin_gui DIRECTORIES src/gui)
 qt_add_resources(javelin_gui "javelin_darkreader"
     PREFIX "/vendor/darkreader"
     BASE "res/vendor/darkreader"
@@ -859,160 +343,24 @@ qt_add_resources(javelin_gui "javelin_darkreader"
         "res/vendor/darkreader/darkreader.js"
 )
 
-file(GLOB_RECURSE javelin_gui_boundary_sources CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/*.h"
-)
-foreach(gui_source IN LISTS javelin_gui_boundary_sources)
-    file(READ "${gui_source}" gui_source_contents)
-    if(gui_source_contents MATCHES "#include \"jmap/api/(Transport|MethodEnvelope)\\.h\"" OR
-       gui_source_contents MATCHES "#include \"jmap/cache/(AccountRepository|ContactRepository|IdentityRepository|MessageViewService|QueryService|Database)\\.h\"" OR
-       gui_source_contents MATCHES "#include \"jmap/calendar/(CalendarCacheReader|CalendarProtocolClient|CalendarSyncEngine|CalendarMutationEngine)\\.h\"" OR
-       gui_source_contents MATCHES "#include \"jmap/contacts/(ContactProtocolClient|ContactSyncEngine|ContactMutationEngine|ContactMediaService)\\.h\"" OR
-       gui_source_contents MATCHES "#include \"jmap/sieve/(SieveProtocolClient|SieveMutationEngine)\\.h\"" OR
-       gui_source_contents MATCHES "javelin::jmap::cache::Database(Connection|Transaction|WriteScope)" OR
-       gui_source_contents MATCHES "#include \"jmap/sync/(MailboxRefreshExecutor|MailboxStateRefreshExecutor)\\.h\"" OR
-       gui_source_contents MATCHES "#include \"app/(AccountRuntimeManager|MailQueryApplicationService|MailMutationApplicationService|MessageContentApplicationService|MailNotificationService|ContactApplicationService|CalendarApplicationService|SieveApplicationService)\\.h\"" OR
-       gui_source_contents MATCHES "javelin::app::(AccountRuntimeManager|MailQueryApplicationService|MailMutationApplicationService|MessageContentApplicationService|MailNotificationService|ContactApplicationService|CalendarApplicationService|SieveApplicationService)" OR
-       gui_source_contents MATCHES "#include \"app/MailApplicationService\\.h\"" OR
-       gui_source_contents MATCHES "javelin::app::MailApplicationService" OR
-       gui_source_contents MATCHES "AccountSyncConfiguration" OR
-       gui_source_contents MATCHES "javelin::jmap::MailboxPage(Result|Summary)" OR
-       gui_source_contents MATCHES "javelin::jmap::MessageSearch(Result|Summary)" OR
-       gui_source_contents MATCHES "javelin::jmap::LiveConnectionSettings" OR
-       gui_source_contents MATCHES "javelin::jmap::api::((AddressBook|ContactCard)(Set|Copy)Request|ContactDocument)" OR
-       gui_source_contents MATCHES "javelin::jmap::submission::ComposeService" OR
-       gui_source_contents MATCHES "javelin::app::(AccountSyncCoordinator|LongPoll(Service|Coordinator|AccountConfiguration))" OR
-       gui_source_contents MATCHES "#include \"app/(DaemonServices|ProcessServices|WorkScheduler|MessageNavigationCoordinator)\\.h\"" OR
-       gui_source_contents MATCHES "javelin::app::(DaemonServices|ProcessServices|WorkScheduler|MessageNavigationCoordinator|UndoManager)")
-        message(FATAL_ERROR "GUI boundary violation in ${gui_source}")
-    endif()
-endforeach()
-
-set(javelin_main_window_shell_sources
-    src/gui/shell/MainWindow.cpp
-    src/gui/shell/MainWindow.h
-)
-foreach(main_window_source IN LISTS javelin_main_window_shell_sources)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${main_window_source}" main_window_source_contents)
-    if(main_window_source_contents MATCHES
-           "quickFilterPinned|pinnedQuickFilter|lastQuickFilter|authenticationRequiredAccount|authenticationPromptOpen|paletteRefreshPending" OR
-       main_window_source_contents MATCHES
-           "javelin::jmap::cache::ContactReader|javelin::jmap::calendar::CalendarReader|javelin::app::(CalendarCommandPort|ContactCommandPort|ComposeCommandPort)" OR
-       main_window_source_contents MATCHES
-           "setSelectionFlagged|setSelectionJunk|markSelectionUnread|archiveSelection|populateDestinationMenus|saveTagDefinition|listEmailKeywordMemberships")
-        message(FATAL_ERROR
-                "MainWindow must remain a shell; feature policy belongs in focused GUI controllers: ${main_window_source}")
-    endif()
-endforeach()
-
-set(javelin_contacts_gui_sources
-    src/gui/contacts/ContactsManagerWidget.cpp
-    src/gui/contacts/ContactsManagerWidget.h
-    src/gui/shell/ContactsTabController.cpp
-    src/gui/shell/ContactsTabController.h
-)
-foreach(contacts_gui_source IN LISTS javelin_contacts_gui_sources)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${contacts_gui_source}" contacts_gui_source_contents)
-    if(contacts_gui_source_contents MATCHES "javelin::app::(ContactCommandService|ContactApplicationService|MailApplicationService)")
-        message(FATAL_ERROR "Contacts GUI must depend on application ports: ${contacts_gui_source}")
-    endif()
-endforeach()
-
-set(javelin_mail_command_gui_sources
-    src/gui/shell/MessageCommandController.cpp
-    src/gui/shell/MessageCommandController.h
-)
-foreach(mail_command_gui_source IN LISTS javelin_mail_command_gui_sources)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${mail_command_gui_source}"
-         mail_command_gui_source_contents)
-    if(mail_command_gui_source_contents MATCHES
-       "javelin::app::(MailApplicationService|MailMutationApplicationService)|app/(MailApplicationService|MailMutationApplicationService)\\.h")
-        message(FATAL_ERROR
-                "Message command GUI must depend on MailCommandPort: ${mail_command_gui_source}")
-    endif()
-endforeach()
-
-set(javelin_compose_command_gui_sources
-    src/gui/compose/ComposeTabWidget.cpp
-    src/gui/compose/ComposeTabWidget.h
-    src/gui/compose/AttachmentController.cpp
-    src/gui/compose/AttachmentController.h
-    src/gui/compose/ComposeAutosaveController.cpp
-    src/gui/compose/ComposeAutosaveController.h
-    src/gui/compose/ComposeIdentityController.cpp
-    src/gui/compose/ComposeIdentityController.h
-    src/gui/compose/InlineImageController.cpp
-    src/gui/compose/InlineImageController.h
-    src/gui/compose/ComposeRecipientController.cpp
-    src/gui/compose/ComposeRecipientController.h
-    src/gui/compose/SignatureController.cpp
-    src/gui/compose/SignatureController.h
-    src/gui/shell/ComposeTabController.cpp
-    src/gui/shell/ComposeTabController.h
-)
-foreach(compose_command_gui_source IN LISTS javelin_compose_command_gui_sources)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${compose_command_gui_source}"
-         compose_command_gui_source_contents)
-    if(compose_command_gui_source_contents MATCHES
-       "javelin::app::ComposeService|app/ComposeService\\.h")
-        message(FATAL_ERROR
-                "Compose GUI must depend on ComposeCommandPort: ${compose_command_gui_source}")
-    endif()
-endforeach()
-
-set(javelin_calendar_command_gui_sources
-    src/gui/shell/CalendarTabController.cpp
-    src/gui/shell/CalendarTabController.h
-)
-foreach(calendar_command_gui_source IN LISTS javelin_calendar_command_gui_sources)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${calendar_command_gui_source}"
-         calendar_command_gui_source_contents)
-    if(calendar_command_gui_source_contents MATCHES
-       "javelin::app::(MailApplicationService|CalendarApplicationService)|app/(MailApplicationService|CalendarApplicationService)\\.h")
-        message(FATAL_ERROR
-                "Calendar GUI must depend on CalendarCommandPort: ${calendar_command_gui_source}")
-    endif()
-endforeach()
-
-set(javelin_sieve_command_gui_sources
-    src/gui/sieve/SieveEditorDialog.cpp
-    src/gui/sieve/SieveEditorDialog.h
-)
-foreach(sieve_command_gui_source IN LISTS javelin_sieve_command_gui_sources)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${sieve_command_gui_source}"
-         sieve_command_gui_source_contents)
-    if(sieve_command_gui_source_contents MATCHES
-       "javelin::app::(MailApplicationService|SieveApplicationService)|app/(MailApplicationService|SieveApplicationService)\.h")
-        message(FATAL_ERROR
-                "Sieve GUI must depend on SieveCommandPort: ${sieve_command_gui_source}")
-    endif()
-endforeach()
-
-set(javelin_refresh_content_gui_sources
-    src/gui/shell/AccountRefreshController.cpp
-    src/gui/shell/AccountRefreshController.h
-    src/gui/shell/MessageContentController.cpp
-    src/gui/shell/MessageContentController.h
-    src/gui/shell/MessageFileController.cpp
-    src/gui/shell/MessageFileController.h
-    src/gui/shell/MessageFileUtils.cpp
-    src/gui/shell/MessageFileUtils.h
-)
-foreach(refresh_content_gui_source IN LISTS javelin_refresh_content_gui_sources)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${refresh_content_gui_source}"
-         refresh_content_gui_source_contents)
-    if(refresh_content_gui_source_contents MATCHES
-       "javelin::app::(MailApplicationService|AccountRuntimeManager|MailQueryApplicationService|MessageContentApplicationService)|app/(MailApplicationService|AccountRuntimeManager|MailQueryApplicationService|MessageContentApplicationService)\.h")
-        message(FATAL_ERROR
-                "Refresh/content GUI must depend on application ports: ${refresh_content_gui_source}")
-    endif()
-endforeach()
-
-target_sources(javelin_gui PRIVATE
-    src/gui/accessibility/AccessibleFactory.h
-    src/gui/calendar/CalendarEventButton.cpp
-    src/gui/calendar/CalendarEventButton.h
+javelin_forbid_source_patterns(javelin_gui
+    MESSAGE "The GUI renders cache state and talks to the daemon through application ports"
+    PATTERNS
+        "#include \"(daemon|desktop)/"
+        "#include \"jmap/api/(Transport|MethodEnvelope)\\.h\""
+        "#include \"jmap/cache/(AccountRepository|ContactRepository|IdentityRepository|MessageViewService)\\.h\""
+        "#include \"jmap/calendar/Calendar(CacheReader|ProtocolClient|SyncEngine|MutationEngine)\\.h\""
+        "#include \"jmap/contacts/Contact(ProtocolClient|SyncEngine|MutationEngine|MediaService)\\.h\""
+        "#include \"jmap/sieve/Sieve(ProtocolClient|MutationEngine)\\.h\""
+        "#include \"jmap/sync/Mailbox(State)?RefreshExecutor\\.h\""
+        "javelin::jmap::cache::Database(Connection|Transaction|WriteScope)"
+        "app/(AccountRuntimeManager|Mail(Query|Mutation)?ApplicationService|MessageContentApplicationService|MailNotificationService|(Contact|Calendar|Sieve)ApplicationService|ComposeService|WorkScheduler|MessageNavigationCoordinator)\\.h"
+        "javelin::app::(AccountRuntimeManager|Mail(Query|Mutation)?ApplicationService|MessageContentApplicationService|MailNotificationService|(Contact|Calendar|Sieve)ApplicationService|ContactCommandService|ComposeService|AccountSyncCoordinator|DaemonServices|WorkScheduler|MessageNavigationCoordinator|UndoManager)"
+        "AccountSyncConfiguration"
+        "javelin::jmap::(MailboxPage|MessageSearch)(Result|Summary)"
+        "javelin::jmap::LiveConnectionSettings"
+        "javelin::jmap::api::((AddressBook|ContactCard)(Set|Copy)Request|ContactDocument)"
+        "javelin::jmap::submission::ComposeService"
 )
 target_include_directories(javelin_gui PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
@@ -1050,211 +398,38 @@ javelin_enable_sanitizers(javelin_gui)
 # QCoro uses exceptions internally
 target_compile_options(javelin_gui PRIVATE -fexceptions)
 
-add_library(javelin_daemon_core STATIC
-    src/app/FileNameUtils.h
-    src/app/MailSaveNaming.h
-    src/app/RawMailMaterializer.h
-    src/app/messages/RawMailMaterializer.cpp
-    src/app/MailExportApplicationPorts.h
-    src/app/MailExportRepository.h
-    src/app/MailExportService.h
-    src/app/MailExportWriter.h
-    src/app/messages/MailExportRepository.cpp
-    src/app/messages/MailExportService.cpp
-    src/app/messages/MailExportWriter.cpp
-    src/app/MailImportApplicationPorts.h
-    src/app/MailImportPlanner.h
-    src/app/MailImportRepository.h
-    src/app/MailImportService.h
-    src/app/MailImportSource.h
-    src/app/messages/MailImportPlanner.cpp
-    src/app/messages/MailImportRepository.cpp
-    src/app/messages/MailImportService.cpp
-    src/app/messages/MailImportSource.cpp
-    src/app/AccountApplicationPorts.h
-    src/app/DeveloperDiagnostics.h
-    src/app/developer/DeveloperDiagnosticsService.cpp
-    src/app/DeveloperDiagnosticsService.h
-    src/app/DeveloperMaintenance.h
-    src/app/developer/DeveloperMaintenanceService.cpp
-    src/app/DeveloperMaintenanceService.h
-    src/app/messages/MailboxMaintenanceRegistry.cpp
-    src/app/MailboxMaintenanceRegistry.h
-    src/app/account/AccountCredentialStore.cpp
-    src/app/AccountCredentialStore.h
-    src/app/account/KWalletAccountCredentialStore.cpp
-    src/app/account/AccountCommandService.cpp
-    src/app/AccountCommandService.h
-    src/app/AccountRefreshApplicationPorts.h
-    src/app/account/AccountRefreshCommandService.cpp
-    src/app/AccountRefreshCommandService.h
-    src/app/runtime/CommandDispatcher.cpp
-    src/app/CommandDispatcher.h
-    src/app/runtime/CacheInvalidationPublisher.cpp
-    src/app/CacheInvalidationPublisher.h
-    src/app/RefreshGeneration.h
-    src/app/messages/MailApplicationEventsService.cpp
-    src/app/MailApplicationEventsService.h
-    src/app/AccountConnectionProvider.h
-    src/app/AccountConnectionSettings.h
-    src/app/runtime/ApplicationErrorCoordinator.cpp
-    src/app/ApplicationErrorCoordinator.h
-    src/app/calendar/CalendarNotificationService.cpp
-    src/app/CalendarNotificationService.h
-    src/app/calendar/CalendarInvitationService.cpp
-    src/app/CalendarInvitationService.h
-    src/app/calendar/CalendarCommandService.cpp
-    src/app/CalendarCommandService.h
-    src/app/ContactApplicationPorts.h
-    src/app/MailApplicationTypes.h
-    src/app/MailApplicationPorts.h
-    src/app/MailQueryRefreshPort.h
-    src/app/messages/MailCommandService.cpp
-    src/app/MailCommandService.h
-    src/app/MessageContentApplicationPorts.h
-    src/app/messages/MessageContentCommandService.cpp
-    src/app/MessageContentCommandService.h
-    src/app/MessageListCacheRead.h
-    src/app/MessageSubject.h
-    src/app/MailboxTreeCacheRead.h
-    src/app/MessageListSessionFactory.h
-    src/app/SieveApplicationPorts.h
-    src/app/SieveScriptPresentation.h
-    src/app/sieve/SieveCommandService.cpp
-    src/app/SieveCommandService.h
-    src/app/IdentityApplicationPorts.h
-    src/app/identity/IdentityCommandService.cpp
-    src/app/IdentityCommandService.h
-    src/app/undo/UndoCommandService.cpp
-    src/app/UndoCommandService.h
-    src/app/compose/ComposeService.cpp
-    src/app/ComposeService.h
-    src/app/ComposeApplicationPorts.h
-    src/app/compose/ComposeCommandService.cpp
-    src/app/ComposeCommandService.h
-    src/app/compose/ComposePreferences.cpp
-    src/app/ComposePreferences.h
-    src/app/compose/DeferredSendRepository.cpp
-    src/app/DeferredSendRepository.h
-    src/app/messages/MailTransferRepository.cpp
-    src/app/MailTransferRepository.h
-    src/app/messages/MailTransferPlanning.cpp
-    src/app/MailTransferPlanning.h
-    src/app/messages/MailTransferApplicationService.cpp
-    src/app/MailTransferApplicationService.h
-    src/app/messages/MailTransferCommandService.cpp
-    src/app/MailTransferCommandService.h
-    src/app/messages/MailTransferWorkService.cpp
-    src/app/MailTransferWorkService.h
-    src/app/messages/MailTransferExecutor.cpp
-    src/app/MailTransferExecutor.h
-    src/app/compose/DeferredSendService.cpp
-    src/app/DeferredSendService.h
-    src/app/contacts/ContactCommandPreparation.cpp
-    src/app/ContactCommandPreparation.h
-    src/app/ContactCommands.h
-    src/app/contacts/ContactCommandService.cpp
-    src/app/ContactCommandService.h
-    src/desktop/notifications/DesktopAuthActionExecutor.cpp
-    src/desktop/notifications/DesktopAuthActionExecutor.h
-    src/desktop/notifications/DesktopNotificationController.cpp
-    src/desktop/notifications/DesktopNotificationController.h
-    src/desktop/notifications/KdeNotificationIntegration.cpp
-    src/desktop/notifications/KdeNotificationIntegration.h
-    src/app/messages/FullMailSyncService.cpp
-    src/app/FullMailSyncService.h
-    src/app/undo/HistoryRepository.cpp
-    src/app/undo/HistoryRepository.h
-    src/app/undo/HistorySerialization.cpp
-    src/app/undo/HistorySerialization.h
-    src/app/undo/HistoryTypes.cpp
-    src/app/undo/HistoryTypes.h
-    src/app/undo/HistoryCommandExecutor.h
-    src/app/undo/DraftHistoryExecutor.cpp
-    src/app/undo/DraftHistoryExecutor.h
-    src/app/undo/DraftHistoryPort.h
-    src/app/undo/CalendarHistoryExecutor.cpp
-    src/app/undo/CalendarHistoryExecutor.h
-    src/app/undo/CalendarHistoryPort.h
-    src/app/undo/CalendarPreferenceExecutor.cpp
-    src/app/undo/CalendarPreferenceExecutor.h
-    src/app/undo/CalendarPreferencePort.h
-    src/app/undo/AddressBookHistoryExecutor.cpp
-    src/app/undo/AddressBookHistoryExecutor.h
-    src/app/undo/AddressBookHistoryPort.h
-    src/app/undo/ContactHistoryExecutor.cpp
-    src/app/undo/ContactHistoryExecutor.h
-    src/app/undo/ContactHistoryPort.h
-    src/app/undo/MailHistoryExecutor.cpp
-    src/app/undo/MailHistoryExecutor.h
-    src/app/undo/MailHistoryPort.h
-    src/app/undo/MailTransferHistoryCoordinator.cpp
-    src/app/undo/MailTransferHistoryCoordinator.h
-    src/app/undo/MailTransferHistoryExecutor.cpp
-    src/app/undo/MailTransferHistoryExecutor.h
-    src/app/undo/MailTransferHistoryPort.h
-    src/app/undo/MailTransferHistoryService.cpp
-    src/app/undo/MailTransferHistoryService.h
-    src/app/undo/SieveHistoryExecutor.cpp
-    src/app/undo/SieveHistoryExecutor.h
-    src/app/undo/SieveHistoryPort.h
-    src/app/undo/UndoManager.cpp
-    src/app/undo/UndoManager.h
-    src/app/runtime/LocalMaintenanceService.cpp
-    src/app/LocalMaintenanceService.h
-    src/app/account/AccountSyncCoordinator.cpp
-    src/app/account/AccountSyncCoordinator.h
-    src/app/account/EndpointRetryGate.cpp
-    src/app/account/EndpointRetryGate.h
-    src/app/account/OAuthRefreshSingleFlight.cpp
-    src/app/OAuthRefreshSingleFlight.h
-    src/app/messages/MailApplicationService.cpp
-    src/app/messages/MailNotificationService.cpp
-    src/app/MailNotificationDeliveryPort.h
-    src/app/AccountRuntimeManager.h
-    src/app/CalendarApplicationService.h
-    src/app/ContactApplicationService.h
-    src/app/MailMutationApplicationService.h
-    src/app/MailNotificationService.h
-    src/app/MailQueryApplicationService.h
-    src/app/MessageContentApplicationService.h
-    src/app/SieveApplicationService.h
-    src/app/messages/EmailMutationBatchSubmitter.cpp
-    src/app/EmailMutationBatchSubmitter.h
-    src/app/messages/ThreadMaterializationCoordinator.cpp
-    src/app/ThreadMaterializationCoordinator.h
-    src/app/messages/ThreadMembershipMaterializationWorker.cpp
-    src/app/ThreadMembershipMaterializationWorker.h
-    src/app/messages/MailboxSelectionMutation.cpp
-    src/app/MailboxSelectionMutation.h
-    src/app/messages/MailboxSyncCoverage.cpp
-    src/app/MailboxSyncCoverage.h
-    src/app/messages/MailIndexService.cpp
-    src/app/MailIndexService.h
-    src/app/messages/MessageSelection.cpp
-    src/app/MessageSelection.h
-    src/daemon/DaemonAccountConfiguration.cpp
-    src/daemon/DaemonAccountConfiguration.h
-    src/daemon/DaemonBackgroundController.cpp
-    src/daemon/DaemonBackgroundController.h
-    src/daemon/NetworkReachabilityPolicy.h
-    src/daemon/DaemonProcess.cpp
-    src/daemon/DaemonProcess.h
-    src/daemon/actions/DaemonRemoteActionDispatcher.cpp
-    src/daemon/actions/DaemonRemoteActionDispatcher.h
-    src/daemon/actions/DaemonRemoteActionRoutes.cpp
-    src/app/RemoteActionTypes.h
-    src/app/OnboardingTypes.h
-    src/daemon/DaemonServices.cpp
-    src/daemon/DaemonServices.h
-    src/desktop/tray/DaemonTrayController.cpp
-    src/desktop/tray/DaemonTrayController.h
-    src/app/settings/SettingsRepository.cpp
-    src/app/SettingsRepository.h
-    src/app/work/WorkScheduler.cpp
-    src/app/WorkScheduler.h
-    src/app/WorkTaskPort.h
+# The exact build identity: the GUI and daemon refuse to talk across builds, so every commit and
+# every dirty tree gets its own revision.
+set(JAVELIN_BUILD_REVISION_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/BuildRevision.h")
+add_custom_target(javelin_build_revision
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+        -DVERSION=${PROJECT_VERSION}
+        -DOUTPUT=${JAVELIN_BUILD_REVISION_HEADER}
+        -P ${PROJECT_SOURCE_DIR}/cmake/BuildRevision.cmake
+    BYPRODUCTS ${JAVELIN_BUILD_REVISION_HEADER}
+    COMMENT "Recording the build revision"
+    VERBATIM
 )
+
+qt_add_executable(javelind)
+javelin_target_sources(javelind FILES src/daemon/main.cpp)
+target_link_libraries(javelind
+    PRIVATE
+        javelin_daemon_core
+        Qt::Core
+        KF6::I18n
+)
+target_compile_definitions(javelind PRIVATE JAVELIN_APP_VERSION="${PROJECT_VERSION}")
+target_include_directories(javelind PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_dependencies(javelind javelin_build_revision)
+target_compile_options(javelind PRIVATE -fexceptions)
+javelin_set_project_warnings(javelind)
+javelin_enable_static_analysis(javelind)
+javelin_enable_sanitizers(javelind)
+
+add_library(javelin_daemon_core STATIC)
+javelin_target_sources(javelin_daemon_core DIRECTORIES src/app src/daemon src/desktop)
 target_include_directories(javelin_daemon_core PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
 )
@@ -1315,48 +490,13 @@ get_target_property(javelin_gui_links javelin_gui LINK_LIBRARIES)
 if(javelin_gui_links MATCHES "javelin_daemon_core|javelin_jmap")
     message(FATAL_ERROR "javelin_gui must not link daemon or JMAP transport targets")
 endif()
-get_target_property(javelin_daemon_core_sources javelin_daemon_core SOURCES)
-foreach(daemon_source IN LISTS javelin_daemon_core_sources)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${daemon_source}")
-        file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${daemon_source}" daemon_source_contents)
-        if(daemon_source_contents MATCHES "QWebEngine|QWidget|QApplication|MainWindow")
-            message(FATAL_ERROR "Daemon boundary violation in ${daemon_source}")
-        endif()
-    endif()
-endforeach()
-
-# The exact build identity: the GUI and daemon refuse to talk across builds, so every commit and
-# every dirty tree gets its own revision.
-set(JAVELIN_BUILD_REVISION_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/BuildRevision.h")
-add_custom_target(javelin_build_revision
-    COMMAND ${CMAKE_COMMAND}
-        -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
-        -DVERSION=${PROJECT_VERSION}
-        -DOUTPUT=${JAVELIN_BUILD_REVISION_HEADER}
-        -P ${PROJECT_SOURCE_DIR}/cmake/BuildRevision.cmake
-    BYPRODUCTS ${JAVELIN_BUILD_REVISION_HEADER}
-    COMMENT "Recording the build revision"
-    VERBATIM
+javelin_forbid_source_patterns(javelin_daemon_core
+    MESSAGE "The daemon has no widgets or web views"
+    PATTERNS "QWebEngine|QWidget|QApplication|MainWindow" "#include \"(gui|client)/"
 )
 
-qt_add_executable(javelind
-    src/daemon/main.cpp
-)
-target_link_libraries(javelind
-    PRIVATE
-        javelin_daemon_core
-        Qt::Core
-        KF6::I18n
-)
-target_compile_definitions(javelind PRIVATE JAVELIN_APP_VERSION="${PROJECT_VERSION}")
-target_include_directories(javelind PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-add_dependencies(javelind javelin_build_revision)
-target_compile_options(javelind PRIVATE -fexceptions)
-javelin_set_project_warnings(javelind)
-javelin_enable_static_analysis(javelind)
-javelin_enable_sanitizers(javelind)
-
-add_library(javelin_gui_session STATIC
+add_library(javelin_gui_session STATIC)
+javelin_target_sources(javelin_gui_session FILES
     src/client/GuiDaemonSession.cpp
     src/client/GuiDaemonSession.h
     src/client/GuiMailApplicationEvents.cpp
@@ -1381,23 +521,8 @@ javelin_enable_static_analysis(javelin_gui_session)
 javelin_enable_sanitizers(javelin_gui_session)
 target_compile_options(javelin_gui_session PRIVATE -fexceptions)
 
-qt_add_executable(javelin
-    src/app/DeveloperDiagnostics.h
-    src/app/DeveloperMaintenance.h
-    src/client/GuiServices.cpp
-    src/client/GuiServices.h
-    src/app/MessageListMaterializationPort.h
-    src/app/RemoteActionTypes.h
-    src/app/OnboardingApplicationPorts.h
-    src/app/OnboardingTypes.h
-    src/client/RemoteOnboardingPort.cpp
-    src/client/RemoteOnboardingPort.h
-    src/client/RemoteApplicationPorts.cpp
-    src/client/RemoteApplicationPorts.h
-    src/client/ScheduledSendRefreshAdapter.cpp
-    src/client/ScheduledSendRefreshAdapter.h
-    src/client/main.cpp
-)
+qt_add_executable(javelin)
+javelin_target_sources(javelin DIRECTORIES src/client)
 target_link_libraries(javelin
     PRIVATE
         javelin_protocol
@@ -1482,60 +607,6 @@ if(javelin_app_shared_links MATCHES "javelin_(jmap|daemon_core)|Qt::(Network|Wid
     message(FATAL_ERROR "javelin_app_shared must remain usable by both process compositions")
 endif()
 
-# Phase 9 source-ownership guard. A production implementation belongs to exactly one target;
-# other layers consume it through target links rather than recompiling the same .cpp file.
-set(javelin_production_source_targets
-    javelin_protocol
-    javelin_cache_read
-    javelin_observability
-    javelin_app_contracts
-    javelin_mail_model
-    javelin_app_shared
-    javelin_jmap
-    javelin_translation
-    javelin_gui
-    javelin_daemon_core
-    javelin_gui_session
-    javelin
-    javelind
-)
-set(javelin_owned_production_sources)
-set(javelin_owned_production_source_targets)
-foreach(production_target IN LISTS javelin_production_source_targets)
-    get_target_property(production_sources ${production_target} SOURCES)
-    get_target_property(production_source_dir ${production_target} SOURCE_DIR)
-    foreach(production_source IN LISTS production_sources)
-        if(IS_ABSOLUTE "${production_source}")
-            set(production_source_path "${production_source}")
-        else()
-            get_filename_component(production_source_path
-                "${production_source_dir}/${production_source}" ABSOLUTE)
-        endif()
-        get_filename_component(production_source_extension "${production_source_path}" EXT)
-        string(FIND "${production_source_path}" "${PROJECT_SOURCE_DIR}/src/"
-            production_source_prefix)
-        if(NOT production_source_extension STREQUAL ".cpp" OR
-           NOT production_source_prefix EQUAL 0)
-            continue()
-        endif()
-
-        list(FIND javelin_owned_production_sources "${production_source_path}"
-            production_source_index)
-        if(production_source_index GREATER_EQUAL 0)
-            list(GET javelin_owned_production_source_targets ${production_source_index}
-                production_source_owner)
-            if(NOT production_source_owner STREQUAL production_target)
-                message(FATAL_ERROR
-                    "Production source has multiple owners: ${production_source_path} "
-                    "(${production_source_owner}, ${production_target})")
-            endif()
-        else()
-            list(APPEND javelin_owned_production_sources "${production_source_path}")
-            list(APPEND javelin_owned_production_source_targets "${production_target}")
-        endif()
-    endforeach()
-endforeach()
-
 # Phase 10 physical ownership guard. Application implementations live in focused feature/runtime
 # directories, while cache persistence implementations live under storage rather than jmap/cache.
 file(GLOB javelin_app_root_implementations CONFIGURE_DEPENDS
@@ -1551,30 +622,14 @@ if(javelin_legacy_cache_implementations)
         "Cache persistence implementations belong under src/storage: ${javelin_legacy_cache_implementations}")
 endif()
 
-function(javelin_assert_gui_settings_boundary target)
-    get_target_property(target_sources ${target} SOURCES)
-    foreach(source IN LISTS target_sources)
-        if(IS_ABSOLUTE "${source}")
-            set(source_path "${source}")
-        else()
-            set(source_path "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
-        endif()
-        if(NOT EXISTS "${source_path}")
-            continue()
-        endif()
-        file(RELATIVE_PATH relative_source "${CMAKE_CURRENT_SOURCE_DIR}" "${source_path}")
-        file(READ "${source_path}" source_contents)
-        if(source_contents MATCHES "QSettings" AND
-           NOT relative_source STREQUAL "src/gui/translation/TranslationSettingsStore.cpp")
-            message(FATAL_ERROR
-                    "Production GUI source accesses canonical QSettings: ${relative_source}")
-        endif()
-    endforeach()
-endfunction()
-
-javelin_assert_gui_settings_boundary(javelin_translation)
-javelin_assert_gui_settings_boundary(javelin_gui)
-javelin_assert_gui_settings_boundary(javelin)
+# Canonical settings belong to the daemon; only the translation cache keeps GUI-local settings.
+foreach(target IN ITEMS javelin_translation javelin_gui javelin)
+    javelin_forbid_source_patterns(${target}
+        MESSAGE "Production GUI source accesses canonical QSettings"
+        PATTERNS "QSettings"
+        EXCEPT src/gui/translation/TranslationSettingsStore.cpp
+    )
+endforeach()
 
 qt_add_executable(jmap-transport-benchmark
     src/tools/JmapTransportBenchmark.cpp

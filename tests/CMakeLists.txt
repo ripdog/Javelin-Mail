@@ -49,20 +49,6 @@ function(javelin_enable_test_localization target)
     target_link_libraries(${target} PRIVATE KF6::I18n)
 endfunction()
 
-# Test-only protocol adapter. It deliberately is not part of the production protocol library.
-add_library(javelin_protocol_test_support STATIC
-    ${PROJECT_SOURCE_DIR}/src/protocol/InProcessEndpoint.cpp
-    ${PROJECT_SOURCE_DIR}/src/protocol/InProcessEndpoint.h
-)
-target_include_directories(javelin_protocol_test_support
-    PUBLIC
-        ${PROJECT_SOURCE_DIR}/src
-)
-target_link_libraries(javelin_protocol_test_support PUBLIC javelin_protocol)
-javelin_set_project_warnings(javelin_protocol_test_support)
-javelin_enable_static_analysis(javelin_protocol_test_support)
-javelin_enable_sanitizers(javelin_protocol_test_support)
-
 add_library(javelin_test_support STATIC
     FixtureReader.cpp
     FixtureReader.h

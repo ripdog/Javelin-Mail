@@ -83,12 +83,15 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
 
 ## 7. CMake (~1.5–2k lines)
 
-- [ ] Each library takes its sources from its own directories. Blocked on layout: `src/app`,
-      `src/app/messages`, `src/app/runtime`, `src/client`, `jmap/api`, and `jmap/calendar` each
-      feed more than one target, so globbing needs file moves or per-target exception lists.
+- [x] Each library takes its sources from its own directories. No file moves were needed: the
+      small shared targets claim their files by name first, then the broad targets take the rest
+      of their directories. Compiled and moc ownership is identical to the hand lists.
 - [x] Remove the hand-maintained `JAVELIN_FORMAT_FILES` list: nothing had read it since the
       format targets switched to a glob. Net −832 lines.
-- [ ] Replace the multiple-owner guard with directory-level boundary checks.
+- [x] Replace the multiple-owner guard with directory-level boundary checks. A second claim on a
+      file now fails in the claim itself; the GUI checks collapse into one pattern list. A generic
+      "includes must come from linked targets" rule was tried and rejected: header-only types
+      legitimately cross target lines about 140 times. Net −967 lines with the item above.
 
 ## 8. Fewer pass-through service layers (judgement call)
 
