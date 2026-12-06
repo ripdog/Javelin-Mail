@@ -26,7 +26,7 @@
 
 #ifdef Q_OS_LINUX
 #include <poll.h>
-#include <sys/pidfd.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #endif
 
@@ -78,16 +78,18 @@ namespace javelin::app
 
         /// Sends SIGTERM to a process and blocks until it exits or the timeout passes. The pidfd
         /// names that exact process, so a reused pid is never signalled, and it becomes readable
-        /// when the process exits, so the wait needs no polling.
+        /// when the process exits, so the wait needs no polling. The calls go through syscall(2)
+        /// because the Flatpak runtime's glibc predates the pidfd wrappers.
         [[nodiscard]] std::optional<ProcessStopFailure> stopProcess(const pid_t pid,
                                                                     const int timeoutMilliseconds)
         {
 #ifdef Q_OS_LINUX
-            const int process = ::pidfd_open(pid, 0);
+            const auto process = static_cast<int>(::syscall(SYS_pidfd_open, pid, 0U));
             if (process < 0)
                 return errno == ESRCH ? std::nullopt : std::optional{ProcessStopFailure::Signal};
             const auto closeProcess = qScopeGuard([process] { ::close(process); });
-            if (::pidfd_send_signal(process, SIGTERM, nullptr, 0) != 0 && errno != ESRCH)
+            if (::syscall(SYS_pidfd_send_signal, process, SIGTERM, nullptr, 0U) != 0 &&
+                errno != ESRCH)
                 return ProcessStopFailure::Signal;
             const QDeadlineTimer deadline{timeoutMilliseconds};
             pollfd exited{.fd = process, .events = POLLIN, .revents = 0};
