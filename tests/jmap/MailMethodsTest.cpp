@@ -1058,3 +1058,118 @@ TEST_CASE("email get parses metadata and the selected body including content val
     CHECK_FALSE(body.bodyValues.at("1").isEncodingProblem);
     CHECK(body.bodyValues.at("1").value == "<p>Login code: 123456</p>");
 }
+
+TEST_CASE("mail set and copy requests keep their wire JSON", "[jmap][method][mail][wire]")
+{
+    using namespace javelin::jmap::api;
+    javelin::jmap::domain::EmailAddress alice;
+    alice.name = "Alice";
+    alice.email = "alice@example.com";
+
+    IdentitySetRequest identity;
+    identity.accountId = "u1";
+    identity.ifInState = "identity-state";
+    IdentitySetCreate identityCreate;
+    identityCreate.name = "Alice";
+    identityCreate.email = "alice@example.com";
+    identityCreate.replyTo = {alice};
+    identityCreate.htmlSignature = "<p>A</p>";
+    identity.create.emplace("new-1", identityCreate);
+    IdentitySetUpdate identityUpdate;
+    identityUpdate.name = "Al";
+    identityUpdate.bcc = std::vector{alice};
+    identity.update.emplace("id-1", identityUpdate);
+    identity.destroy = {"id-2"};
+    const auto identityJson = serializeIdentitySetRequest(identity);
+    REQUIRE(identityJson.has_value());
+    CHECK(
+        *identityJson ==
+        R"({"accountId":"u1","ifInState":"identity-state","create":{"new-1":{"name":"Alice","email":"alice@example.com","replyTo":[{"name":"Alice","email":"alice@example.com"}],"bcc":[],"textSignature":"","htmlSignature":"<p>A</p>"}},"update":{"id-1":{"name":"Al","bcc":[{"name":"Alice","email":"alice@example.com"}]}},"destroy":["id-2"]})");
+
+    EmailBodyPartCreate text;
+    text.partId = "text";
+    text.type = "text/plain";
+    EmailBodyPartCreate image;
+    image.blobId = "blob-1";
+    image.type = "image/png";
+    image.name = "a.png";
+    image.disposition = "inline";
+    image.cid = "c1";
+    EmailBodyPartCreate mixed;
+    mixed.type = "multipart/mixed";
+    mixed.subParts = std::vector{text, image};
+    EmailSetCreate draft;
+    draft.mailboxIds = {{"drafts", true}};
+    draft.keywords = {{"$draft", true}};
+    draft.from = std::vector{alice};
+    draft.subject = "Hello";
+    draft.messageId = std::vector<std::string>{"m1@example.com"};
+    draft.bodyStructure = mixed;
+    draft.bodyValues.emplace("text", EmailBodyValueCreate{.value = "Hi", .isTruncated = false});
+    EmailSetRequest emailCreate;
+    emailCreate.accountId = "u1";
+    emailCreate.create.emplace("draft", draft);
+    const auto emailCreateJson = serializeEmailSetRequest(emailCreate);
+    REQUIRE(emailCreateJson.has_value());
+    CHECK(
+        *emailCreateJson ==
+        R"({"accountId":"u1","create":{"draft":{"mailboxIds":{"drafts":true},"keywords":{"$draft":true},"from":[{"name":"Alice","email":"alice@example.com"}],"subject":"Hello","messageId":["m1@example.com"],"bodyStructure":{"type":"multipart/mixed","subParts":[{"partId":"text","type":"text/plain"},{"blobId":"blob-1","type":"image/png","name":"a.png","disposition":"inline","cid":"c1"}]},"bodyValues":{"text":{"value":"Hi","isTruncated":false}}}},"update":{}})");
+
+    EmailSetRequest emailUpdate;
+    emailUpdate.accountId = "u1";
+    emailUpdate.ifInState = "email-state";
+    emailUpdate.update.emplace("e1", EmailSetUpdate{.patch = {{"keywords/$seen", true}}});
+    emailUpdate.destroy = {"e2"};
+    const auto emailUpdateJson = serializeEmailSetRequest(emailUpdate);
+    REQUIRE(emailUpdateJson.has_value());
+    CHECK(
+        *emailUpdateJson ==
+        R"({"accountId":"u1","ifInState":"email-state","update":{"e1":{"keywords/$seen":true}},"destroy":["e2"]})");
+
+    EmailCopyRequest copy;
+    copy.fromAccountId = "u1";
+    copy.ifFromInState = "from-state";
+    copy.accountId = "u2";
+    EmailCopyCreate copyCreate;
+    copyCreate.id = "e1";
+    copyCreate.mailboxIds = std::unordered_map<std::string, bool>{{"inbox", true}};
+    copyCreate.receivedAt = "2026-01-01T00:00:00Z";
+    copy.create.emplace("c1", copyCreate);
+    const auto copyJson = serializeEmailCopyRequest(copy);
+    REQUIRE(copyJson.has_value());
+    CHECK(
+        *copyJson ==
+        R"({"fromAccountId":"u1","ifFromInState":"from-state","accountId":"u2","create":{"c1":{"id":"e1","mailboxIds":{"inbox":true},"receivedAt":"2026-01-01T00:00:00Z"}},"onSuccessDestroyOriginal":false})");
+
+    EmailImportRequest import;
+    import.accountId = "u1";
+    import.ifInState = "email-state";
+    EmailImport imported;
+    imported.blobId = "blob-1";
+    imported.mailboxIds = {{"inbox", true}};
+    import.emails.emplace("i1", imported);
+    const auto importJson = serializeEmailImportRequest(import);
+    REQUIRE(importJson.has_value());
+    CHECK(
+        *importJson ==
+        R"({"accountId":"u1","ifInState":"email-state","emails":{"i1":{"blobId":"blob-1","mailboxIds":{"inbox":true},"keywords":{}}}})");
+
+    EmailSubmissionSetRequest submission;
+    submission.accountId = "u1";
+    EmailSubmissionCreate submissionCreate;
+    submissionCreate.identityId = "id-1";
+    submissionCreate.emailId = "e1";
+    EmailSubmissionEnvelope envelope;
+    envelope.mailFrom =
+        EnvelopeAddress{.email = "alice@example.com", .parameters = {{"HOLDFOR", "60"}}};
+    envelope.rcptTo.push_back(EnvelopeAddress{.email = "bob@example.com", .parameters = {}});
+    submissionCreate.envelope = envelope;
+    submission.create.emplace("s1", submissionCreate);
+    submission.cancel.emplace("s0", EmailSubmissionCancel{});
+    submission.onSuccessUpdateEmail["#s1"] = {{"keywords/$draft", nullptr}};
+    const auto submissionJson = serializeEmailSubmissionSetRequest(submission);
+    REQUIRE(submissionJson.has_value());
+    CHECK(
+        *submissionJson ==
+        R"({"accountId":"u1","create":{"s1":{"identityId":"id-1","emailId":"e1","envelope":{"mailFrom":{"email":"alice@example.com","parameters":{"HOLDFOR":"60"}},"rcptTo":[{"email":"bob@example.com","parameters":{}}]}}},"update":{"s0":{"undoStatus":"canceled"}},"onSuccessUpdateEmail":{"#s1":{"keywords/$draft":null}}})");
+}

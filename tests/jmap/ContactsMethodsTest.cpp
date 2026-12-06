@@ -526,3 +526,39 @@ TEST_CASE("contact starring preserves document extensions and removes legacy imp
     CHECK(unstarredJson.find("important") == std::string::npos);
     CHECK(unstarredJson.find(R"("other":true)") != std::string::npos);
 }
+
+TEST_CASE("contact set and copy requests keep their wire JSON", "[jmap][contacts][protocol][wire]")
+{
+    using namespace javelin::jmap::api;
+    AddressBookSetRequest addressBooks;
+    addressBooks.accountId = "a1";
+    addressBooks.ifInState = "book-state";
+    addressBooks.update.emplace("b1", ContactDocument{.json = R"({"name":"Work"})"});
+    addressBooks.destroy = {"b2"};
+    addressBooks.onDestroyRemoveContents = true;
+    addressBooks.onSuccessSetIsDefault = "b1";
+    const auto addressBooksJson = serializeAddressBookSetRequest(addressBooks);
+    REQUIRE(addressBooksJson.has_value());
+    CHECK(
+        *addressBooksJson ==
+        R"({"accountId":"a1","ifInState":"book-state","create":{},"update":{"b1":{"name":"Work"}},"destroy":["b2"],"onDestroyRemoveContents":true,"onSuccessSetIsDefault":"b1"})");
+
+    ContactCardSetRequest cards;
+    cards.accountId = "a1";
+    cards.create.emplace("new-1", ContactDocument{.json = R"({"uid":"u1"})"});
+    const auto cardsJson = serializeContactCardSetRequest(cards);
+    REQUIRE(cardsJson.has_value());
+    CHECK(*cardsJson ==
+          R"({"accountId":"a1","create":{"new-1":{"uid":"u1"}},"update":{},"destroy":[]})");
+
+    ContactCardCopyRequest copy;
+    copy.fromAccountId = "a1";
+    copy.accountId = "a2";
+    copy.ifInState = "card-state";
+    copy.create.emplace("c1", ContactDocument{.json = R"({"id":"card-1"})"});
+    const auto copyJson = serializeContactCardCopyRequest(copy);
+    REQUIRE(copyJson.has_value());
+    CHECK(
+        *copyJson ==
+        R"({"fromAccountId":"a1","accountId":"a2","ifInState":"card-state","create":{"c1":{"id":"card-1"}},"onSuccessDestroyOriginal":false})");
+}
