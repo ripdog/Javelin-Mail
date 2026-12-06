@@ -60,19 +60,20 @@ Out of scope: the daemon/GUI process split, the optimistic-consistency core, and
       address-book membership remapping, Sieve activation, calendar parsing); a generic version
       would be a set of hooks no shorter than the code it replaces.
 
-## 4. One durable mail-job pipeline for transfer, import, and export (~4–6k lines)
+## 4. One durable mail-job pipeline for transfer, import, and export
 
-- [ ] Shared job/item tables and runner: source (account selection or files) → raw RFC 5322 in
-      the vault → sink (account mailbox or files).
-- [ ] Express cross-account transfer as export-to-vault, import-to-account, and optional source
-      removal, keeping deduplication and partial-failure undo semantics.
+- [x] Evaluated and rejected. The item tables share almost nothing: transfer tracks source and
+      destination Email state and undo recreation, export tracks file and mbox offsets, import
+      tracks file offsets, upload, and creation phases. One table would trade typed,
+      CHECK-constrained columns for a generic payload. Transfer cannot be export-to-vault plus
+      import either: same-session transfer uses `Email/copy`, and Move cleanup and Undo have
+      no import equivalent. The duplicated operation runner (pump, job sync, tracking) is about
+      40 lines per service; extracting it would save about 60.
 
-## 5. `WorkScheduler` owns network and authentication waits (~0.5–1k lines)
+## 5. `WorkScheduler` owns network and authentication waits
 
-Do together with item 4: each job service keeps its own wait statuses, requeue, and pump loop.
-
-- [ ] `WorkScheduler` requeues `WaitingForNetwork` / `WaitingForAuth` jobs itself; services only
-      declare what a job waits for, instead of each listening for reachability and auth signals.
+- [x] The scheduler requeues jobs waiting for the network or sign-in when it returns; import,
+      export, transfer, and tag deletion only pump queued jobs. Net ≈ −90 lines.
 
 ## 6. Collapse the database migrations into one baseline (~2.4k lines)
 
